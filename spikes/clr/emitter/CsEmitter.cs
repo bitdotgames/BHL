@@ -52,6 +52,12 @@ public class CsEmitter : AST_Visitor
   NativeManifest _manifest;
   //NOTE: the class currently being emitted, so a coro method's frame can type its __this
   string _cls_name;
+  //NOTE: a plain func's locals that a coro lambda captures by reference - they live in a
+  //      holder object both the func and the lambda's frame point at, since there's no frame
+  //      to reach through and the lambda may outlive the call
+  Dictionary<Symbol, string> _held = new Dictionary<Symbol, string>();
+  string _holder;
+  string _held_cls;
 
   class CoroSM
   {
@@ -74,6 +80,8 @@ public class CsEmitter : AST_Visitor
     public bool has_this;
     //NOTE: a paral branch's return is the enclosing func's, a lambda's is its own
     public bool own_return;
+    //NOTE: the holder class it reaches the enclosing func's captured locals through
+    public string holder_cls;
     //NOTE: whether it reaches an enclosing frame at all - a lambda capturing only by copy
     //      doesn't, which is what lets one be made in a plain func and outlive the call
     public bool has_parent_ref;
@@ -363,6 +371,9 @@ public class CsEmitter : AST_Visitor
   string Name(Symbol s)
   {
     string n;
+    if(_held.TryGetValue(s, out n))
+      return n;
+
     string pfx = "";
     for(var sm = _sm; sm != null; sm = sm.parent)
     {
@@ -593,8 +604,10 @@ public class CsEmitter : AST_Visitor
 
     Line("{");
     ++_indent;
+    OpenHolder(ast.children[1]);
     //NOTE: child 0 is the params interim, child 1 the body
     Visit(ast.children[1]);
+    CloseHolder();
     --_indent;
     Line("}");
     //NOTE: a coro lambda made in here is a class of its own, written out next to the func
@@ -686,6 +699,8 @@ public class CsEmitter : AST_Visitor
       Line(f);
     if(sm.has_parent_ref)
       Line("public " + parent.cls + " __p;");
+    if(sm.holder_cls != null)
+      Line("public " + sm.holder_cls + " __h;");
     //NOTE: a branch never gets one, but it shares the exit path that writes through it
     Line("public " + RT + ".Ret __ret;");
     Line("public int __state;");
@@ -1023,6 +1038,11 @@ public class CsEmitter : AST_Visitor
   {
     var vs = ast.symb;
     string t = TypeOf(vs.type.Get());
+    if(_held.ContainsKey(vs))
+    {
+      Line(Name(vs) + " = default(" + t + ");");
+      return;
+    }
     if(_sm != null && !(vs is GlobalVariableSymbol))
     {
       Line(SMField(t, "v_" + vs.name, vs, true) + " = default(" + t + ");");
@@ -1069,6 +1089,11 @@ public class CsEmitter : AST_Visitor
     }
 
     var vs = (VariableSymbol)ast.symbol;
+    if(_held.ContainsKey(vs))
+    {
+      Line(Name(vs) + " = " + Pop(vs.name) + ";");
+      return;
+    }
     if(_sm != null && !(vs is GlobalVariableSymbol))
     {
       string f = ast.is_decl ? SMField(TypeOf(vs.type.Get()), "v_" + vs.name, vs, true) : Name(vs);
@@ -1126,6 +1151,55 @@ public class CsEmitter : AST_Visitor
   //      locals through __p, and the value is a delegate that makes one
   //shortcut: so it must not outlive the call that made it. drm's pattern - passing one to a
   //          native that runs it within the call - holds, a stored one wouldn't
+  //NOTE: a coro lambda in a plain func has no frame to reach through, so whatever it captures
+  //      by reference moves into a holder the func and the lambda both point at
+  void OpenHolder(IAST body)
+  {
+    var held = new List<VariableSymbol>();
+    CollectRefCaptures(body, held);
+    if(held.Count == 0)
+      return;
+
+    string cls = "__Cap" + (_tmp++);
+    _held_cls = cls;
+    _holder = "__h" + (_tmp++);
+
+    var sb = new StringBuilder();
+    sb.Append(new string(' ', _cls_indent * 2)).Append("public class ").Append(cls).Append('\n');
+    sb.Append(new string(' ', _cls_indent * 2)).Append("{\n");
+    foreach(var v in held)
+    {
+      sb.Append(new string(' ', (_cls_indent + 1) * 2))
+        .Append("public ").Append(TypeOf(v.type.Get())).Append(" v_").Append(v.name).Append(";\n");
+      _held[v] = _holder + ".v_" + v.name;
+    }
+    sb.Append(new string(' ', _cls_indent * 2)).Append("}\n");
+    _pending.Add(sb.ToString());
+
+    Line("var " + _holder + " = new " + cls + "();");
+  }
+
+  void CloseHolder()
+  {
+    _held.Clear();
+    _holder = null;
+    _held_cls = null;
+  }
+
+  static void CollectRefCaptures(IAST n, List<VariableSymbol> into)
+  {
+    if(n is AST_LambdaDecl lm && lm.symbol.signature.attribs.HasFlag(FuncSignatureAttrib.Coro))
+    {
+      foreach(var uv in lm.upvals)
+        if(uv.mode != UpvalMode.COPY && !into.Contains(uv.upval))
+          into.Add(uv.upval);
+    }
+
+    if(n is AST_Tree t)
+      foreach(var c in t.children)
+        CollectRefCaptures(c, into);
+  }
+
   void EmitCoroLambda(AST_LambdaDecl ast)
   {
     var fs = ast.symbol;
@@ -1138,13 +1212,16 @@ public class CsEmitter : AST_Visitor
     foreach(var uv in ast.upvals)
       (uv.mode == UpvalMode.COPY ? copies : refs).Add(uv);
 
-    if(refs.Count > 0 && _sm == null)
+    bool via_holder = refs.Count > 0 && _sm == null;
+    if(via_holder && _holder == null)
       throw new NotSupported("a coro lambda capturing by reference outside a coro func");
 
     var lam = new CoroSM();
     lam.cls = (_sm != null ? _sm.cls : "__L") + "_l" + (_tmp++);
     lam.own_return = true;
-    lam.has_parent_ref = refs.Count > 0;
+    lam.has_parent_ref = refs.Count > 0 && !via_holder;
+    if(via_holder)
+      lam.holder_cls = _held_cls;
     string mk = "__mk" + (_tmp++);
 
     var decls = new List<string>();
@@ -1163,7 +1240,14 @@ public class CsEmitter : AST_Visitor
     //      uses - so the body's symbol is pointed at wherever the value actually lives
     var captured = new Dictionary<Symbol, string>();
     foreach(var uv in refs)
-      captured[uv.local] = "__p." + Name(uv.upval);
+      captured[uv.local] = via_holder ? "__h.v_" + uv.upval.name : "__p." + Name(uv.upval);
+
+    if(via_holder)
+    {
+      decls.Add(_held_cls + " __h");
+      init.Add("__sm.__h = __h;");
+      call_args.Add(_holder);
+    }
 
     //NOTE: read where the lambda is made, not where the frame is - the delegate closes over
     //      this local, so a later write to the original doesn't reach it

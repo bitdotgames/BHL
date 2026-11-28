@@ -844,6 +844,35 @@ public class TestCLREmitter : BHL_TestBase
     ", "test");
   }
 
+  //NOTE: a plain func has no frame for a coro lambda to reach through, so a by reference
+  //      capture moves into a holder both point at - later writes are visible either way
+  [Fact]
+  public void TestCoroLambdaCapturingByRefInAPlainFunc()
+  {
+    AssertSameTrace(@"
+    coro func run(coro func() fn) {
+      yield fn()
+    }
+
+    func coro func() make() {
+      int n = 1
+      coro func() fn = coro func() {
+        yield()
+        trace(""saw="" + (string)n + "";"")
+        n = n + 10
+      }
+      n = 5
+      return fn
+    }
+
+    coro func test() {
+      coro func() fn = make()
+      yield run(fn)
+      yield run(fn)
+    }
+    ", "test");
+  }
+
   void AssertSame(string bhl, string func_name, params double[] args)
   {
     var r = RunBoth(bhl, func_name, args);
