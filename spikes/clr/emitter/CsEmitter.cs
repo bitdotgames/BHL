@@ -150,6 +150,7 @@ public class CsEmitter : AST_Visitor
   //      out in generated code - that's the next slice
   static string PushOf(IType t)
   {
+    if(t is EnumSymbolNative) return "PushInt";
     if(t == Types.Int) return "PushInt";
     if(t == Types.Float) return "PushFlt";
     if(t == Types.String) return "PushStr";
@@ -159,6 +160,7 @@ public class CsEmitter : AST_Visitor
 
   static string PopOf(IType t)
   {
+    if(t is EnumSymbolNative) return "PopNum";
     if(t == Types.Int || t == Types.Float) return "PopNum";
     if(t == Types.String) return "PopStr";
     if(t == Types.Bool) return "PopBool";
@@ -195,7 +197,7 @@ public class CsEmitter : AST_Visitor
     if(t is InterfaceSymbolScript isy) return isy.name;
     //shortcut: enums are plain longs since the AST folds items to int literals, upgrade when
     //          a named C# enum is needed for interop
-    if(t is EnumSymbolScript || t is EnumItemSymbol) return "long";
+    if(t is EnumSymbolScript || t is EnumItemSymbol || t is EnumSymbolNative) return "long";
     if(t is MapTypeSymbol map)
       return "Dictionary<" + TypeOf(map.key_type.Get()) + ", " + TypeOf(map.val_type.Get()) + ">";
     if(t is FuncSignature sig)
@@ -235,6 +237,17 @@ public class CsEmitter : AST_Visitor
       return Pop();
     }
     return null;
+  }
+
+  //NOTE: a native enum is a long on BHL's side, so passing one to a binding needs a cast to
+  //      the C# enum - its own type when it has one, else whatever the manifest says
+  string CsEnumName(EnumSymbolNative en)
+  {
+    if(en.GetNativeType() != null)
+      return en.GetNativeType().FullName.Replace("+", ".");
+
+    var e = _manifest?.Find(ScopeExtensions.GetFullTypePath((Symbol)en).ToString());
+    return e != null && e.KindOrDefault == NativeManifest.Kind.Type ? e.type : null;
   }
 
   //NOTE: BHL's int is a long and its float a double, so a binding taking int or float needs

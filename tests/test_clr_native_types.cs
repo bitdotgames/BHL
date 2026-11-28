@@ -92,6 +92,60 @@ public class TestCLRNativeTypes : BHL_TestBase
     return self;
   }
 
+  public enum Gear { Low = 1, High = 2 }
+
+  //NOTE: a native enum is a long on BHL's side, which is what the emitter has to write
+  [Fact]
+  public void TestNativeEnumIsALong()
+  {
+    var ts = new Types();
+    var en = new EnumSymbolNative(new Origin(), "Gear", typeof(Gear));
+    en.Define(new EnumItemSymbol(new Origin(), "Low", 1));
+    en.Define(new EnumItemSymbol(new Origin(), "High", 2));
+    ts.ns.Define(en);
+
+    ts.ns.Define(new FuncSymbolNative(new Origin(), "shift", ts.T("int"),
+      (VM.ExecState exec, FuncArgsInfo _) =>
+      {
+        long g = (long)exec.stack.PopRelease().num;
+        exec.stack.Push(Val.NewInt(g * 10));
+        return null;
+      },
+      new FuncArgSymbol("g", ts.T("Gear"))
+    ));
+
+    string bhl = @"
+    func int test() {
+      return shift(Gear.High)
+    }
+    ";
+
+    var res = Parse(bhl, ts, throw_errors: true).result;
+    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+
+    var vm = MakeVM(bhl, t => {
+      var e2 = new EnumSymbolNative(new Origin(), "Gear", typeof(Gear));
+      e2.Define(new EnumItemSymbol(new Origin(), "Low", 1));
+      e2.Define(new EnumItemSymbol(new Origin(), "High", 2));
+      t.ns.Define(e2);
+      t.ns.Define(new FuncSymbolNative(new Origin(), "shift", t.T("int"),
+        (VM.ExecState exec, FuncArgsInfo _) =>
+        {
+          long g = (long)exec.stack.PopRelease().num;
+          exec.stack.Push(Val.NewInt(g * 10));
+          return null;
+        },
+        new FuncArgSymbol("g", t.T("Gear"))
+      ));
+    });
+    Assert.Equal(20, Execute(vm, "test").Stack.Pop().num);
+    CommonChecks(vm);
+
+    var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
+    gen.GetMethod("__BindNatives").Invoke(null, new object[] { ts });
+    Assert.Equal(20.0, Convert.ToDouble(gen.GetMethod("test").Invoke(null, null)));
+  }
+
   [Fact]
   public void TestWithoutAManifestEntryItIsRefused()
   {
