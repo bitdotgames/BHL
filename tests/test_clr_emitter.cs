@@ -251,10 +251,8 @@ public class TestCLREmitter : BHL_TestBase
 
   //NOTE: the point of the state machine lowering - a coro call rents its frame instead of
   //      allocating one, so a warm steady state allocates nothing at all
-  [Fact]
-  public void TestCoroSteadyStateAllocatesNothing()
-  {
-    string bhl = @"
+  [Theory]
+  [InlineData(@"
     coro func int inner(int x) {
       yield()
       return x * 2
@@ -267,7 +265,44 @@ public class TestCLREmitter : BHL_TestBase
       }
       return s
     }
-    ";
+    ", 56)]
+  [InlineData(@"
+    coro func int slow(int x) {
+      defer { }
+      yield()
+      yield()
+      return x
+    }
+
+    coro func int test() {
+      int s = 0
+      for(int i = 0; i < 4; i++) {
+        defer { }
+        paral {
+          yield slow(i)
+          {
+            defer { }
+            yield()
+            yield()
+            yield()
+          }
+        }
+        paral_all {
+          {
+            yield()
+          }
+          {
+            yield()
+            yield()
+          }
+        }
+        s = s + i
+      }
+      return s
+    }
+    ", 6)]
+  public void TestCoroSteadyStateAllocatesNothing(string bhl, int expected)
+  {
 
     var parse_ts = new Types();
     var res = Parse(bhl, parse_ts).result;
@@ -282,7 +317,7 @@ public class TestCLREmitter : BHL_TestBase
 
     //NOTE: the VM result is the contract, the allocation count is the point
     var vm = MakeVM(bhl);
-    Assert.Equal(56, Execute(vm, "test").Stack.Pop().num);
+    Assert.Equal(expected, Execute(vm, "test").Stack.Pop().num);
     CommonChecks(vm);
 
     run();
@@ -293,6 +328,51 @@ public class TestCLREmitter : BHL_TestBase
     long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
     Assert.True(allocated == 0, "steady state allocated " + allocated + " bytes\n" + src);
+  }
+
+  [Fact]
+  public void TestCoroDeferOnEveryExitPath()
+  {
+    AssertSameTrace(@"
+    coro func int pick(int n) {
+      defer { trace(""~fn;"") }
+
+      for(int i = 0; i < 5; i++) {
+        defer { trace(""~it"" + (string)i + "";"") }
+        yield()
+        if(i == n) {
+          return i
+        }
+        if(i == 3) {
+          break
+        }
+      }
+      return -1
+    }
+
+    coro func test() {
+      trace(""a="" + (string)(yield pick(2)) + "";"")
+      trace(""b="" + (string)(yield pick(9)) + "";"")
+    }
+    ", "test");
+  }
+
+  [Fact]
+  public void TestCoroNestedDefersUnwindInnerFirst()
+  {
+    AssertSameTrace(@"
+    coro func inner() {
+      defer { trace(""~inner;"") }
+      yield()
+      trace(""inner;"")
+    }
+
+    coro func test() {
+      defer { trace(""~outer;"") }
+      yield inner()
+      trace(""after;"")
+    }
+    ", "test");
   }
 
   void AssertSame(string bhl, string func_name, params double[] args)

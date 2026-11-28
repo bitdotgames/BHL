@@ -32,12 +32,17 @@ public class CsEmitter : AST_Visitor
   Stack<string> _cont_labels = new Stack<string>();
   //NOTE: null for a loop emitted as a real C# loop, a label for a flattened one
   Stack<string> _break_labels = new Stack<string>();
+  //NOTE: the lowest defer id declared inside the current loop - leaving it by break or
+  //      continue has to run those, the way breaking out of a try runs its finally
+  Stack<int> _defer_floors = new Stack<int>();
 
   //NOTE: the coro func currently being emitted as a pooled state machine class, see EmitCoroSM
   CoroSM _sm;
   //NOTE: decided up front for the whole module so a call site can name the callee's class and
   //      step it without going through IEnumerator - mutual recursion needs it before emission
   Dictionary<FuncSymbolScript, string> _sm_cls = new Dictionary<FuncSymbolScript, string>();
+  //NOTE: a generated class is written at the func decl's level, not wherever emission is
+  int _cls_indent;
 
   class CoroSM
   {
@@ -49,7 +54,15 @@ public class CsEmitter : AST_Visitor
     public Dictionary<Symbol, string> names = new Dictionary<Symbol, string>();
     public HashSet<string> taken = new HashSet<string>();
     public int states;
+    //shortcut: a bitmask, so 32 defers per coro func, upgrade to a list if one ever has more
+    public List<string> defers = new List<string>();
+    public bool has_defers;
+    //NOTE: set for a paral branch - its enclosing frame, reached through the __p field
+    public CoroSM parent;
   }
+
+  //NOTE: generated classes for paral branches, written out next to the func they belong to
+  List<string> _pending = new List<string>();
 
   const string RT = "bhl.spike.clr.BhlRt";
 
@@ -125,8 +138,13 @@ public class CsEmitter : AST_Visitor
   string Name(Symbol s)
   {
     string n;
-    if(_sm != null && _sm.names.TryGetValue(s, out n))
-      return n;
+    string pfx = "";
+    for(var sm = _sm; sm != null; sm = sm.parent)
+    {
+      if(sm.names.TryGetValue(s, out n))
+        return pfx + n;
+      pfx += "__p.";
+    }
     return "v_" + s.name;
   }
 
@@ -192,15 +210,14 @@ public class CsEmitter : AST_Visitor
       (x is AST_CallFunc c && c.symbol is FuncSymbolScript f && f.attribs.HasFlag(FuncAttrib.Coro)));
   }
 
-  //shortcut: defer and paral keep the 'yield' lowering, upgrade when their states are worth
-  //          hand rolling too
+  //NOTE: only a ref arg is left out - a field can't hold a ref, and C# won't take one on an
+  //      iterator either, so such a coro func has no lowering here at all
   static bool CanBeSM(AST_FuncDecl ast, FuncSymbolScript fs)
   {
     for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
       if(fs.TryGetArg(i).is_ref)
         return false;
-    return !Contains(ast.children[1],
-      n => n is AST_Defer || n is AST_Paral || n is AST_ParalAll);
+    return true;
   }
 
   //NOTE: a suspension point - the state to resume at, and the label to resume into
@@ -229,6 +246,28 @@ public class CsEmitter : AST_Visitor
       {
         Visit(ast.children[i]);
         continue;
+      }
+
+      if(_sm != null)
+      {
+        //NOTE: a state machine suspends by returning, which a finally would mistake for an
+        //      exit - so the armed defers are tracked by hand and run on every real exit
+        int d = _sm.defers.Count;
+        _sm.defers.Add(null);
+        Line("__defers |= " + (1 << d) + ";");
+        for(int j = i + 1; j < ast.children.Count; ++j)
+          Visit(ast.children[j]);
+        Line("__Defers(" + d + ");");
+
+        var saved_out = _out;
+        int saved_indent = _indent;
+        _out = new StringBuilder();
+        _indent = _cls_indent + 5;
+        VisitChildren(def);
+        _sm.defers[d] = _out.ToString();
+        _out = saved_out;
+        _indent = saved_indent;
+        return;
       }
 
       Line("try");
@@ -308,9 +347,9 @@ public class CsEmitter : AST_Visitor
   //      control flow around one is flattened into gotos. Dispose() returns it to the pool.
   void EmitCoroSM(AST_FuncDecl ast, FuncSymbolScript fs, List<string> arg_decls, string cls)
   {
-    var prev_sm = _sm;
     var sm = new CoroSM();
     sm.cls = cls;
+    var prev_sm = _sm;
     _sm = sm;
 
     var init = new List<string>();
@@ -321,18 +360,47 @@ public class CsEmitter : AST_Visitor
       init.Add("__sm." + f + " = v_" + a.name + ";");
     }
     sm.taken.Add("__ret");
-    sm.fields.Add("public " + RT + ".Ret __ret;");
     init.Add("__sm.__ret = __ret;");
+    _sm = prev_sm;
+
+    EmitSMClass(sm, ast.children[1], arg_decls, init, fs.name, prev_sm);
+  }
+
+  //NOTE: one generated frame class - the body first, because only emitting it reveals which
+  //      locals, child coros and defers it needs
+  void EmitSMClass(CoroSM sm, IAST body_ast, List<string> arg_decls, List<string> init,
+    string factory, CoroSM parent)
+  {
+    var prev_sm = _sm;
+    _sm = sm;
+    sm.parent = parent;
+    sm.has_defers = Contains(body_ast, n => n is AST_Defer);
+
+    //NOTE: a branch body is emitted inline inside its parent's, but its breaks and continues
+    //      belong to its own loops
+    var saved_breaks = _break_labels;
+    var saved_conts = _cont_labels;
+    var saved_floors = _defer_floors;
+    var saved_exprs = _exprs;
+    _break_labels = new Stack<string>();
+    _cont_labels = new Stack<string>();
+    _defer_floors = new Stack<int>();
+    _exprs = new Stack<string>();
+
 
     //NOTE: the body is emitted first because only then is the field list known
     var saved_out = _out;
     int saved_indent = _indent;
+    if(parent == null)
+      _cls_indent = saved_indent;
     _out = new StringBuilder();
-    _indent = saved_indent + 2;
-    Visit(ast.children[1]);
+    _indent = _cls_indent + 2;
+    Visit(body_ast);
     string body = _out.ToString();
-    _out = saved_out;
-    _indent = saved_indent;
+
+    //NOTE: the class goes next to the func, not wherever emission happens to be
+    _out = new StringBuilder();
+    _indent = _cls_indent;
 
     //NOTE: sealed so the JIT can devirtualize MoveNext at a call site that knows the class
     Line("public sealed class " + sm.cls + " : " + RT + ".Coro");
@@ -340,8 +408,14 @@ public class CsEmitter : AST_Visitor
     ++_indent;
     foreach(var f in sm.fields)
       Line(f);
+    if(parent != null)
+      Line("public " + parent.cls + " __p;");
+    //NOTE: a branch never gets one, but it shares the exit path that writes through it
+    Line("public " + RT + ".Ret __ret;");
     Line("public int __state;");
     Line("public bool __pooled;");
+    if(sm.has_defers)
+      Line("public int __defers;");
     //NOTE: the result lives on the frame, so a state machine calling another needs no Ret
     Line("public double __val;");
     //NOTE: an intrusive free list, so renting is two field reads and no allocation
@@ -374,11 +448,43 @@ public class CsEmitter : AST_Visitor
     _out.Append(body);
     //NOTE: the single exit - a caller that passed a Ret still gets its value there
     Line("__done: ;");
+    if(sm.has_defers)
+      Line("__Defers(0);");
     Line("if(__ret != null) __ret.val = __val;");
     Line("__state = -1;");
     Line("return false;");
     --_indent;
     Line("}");
+
+    if(sm.has_defers)
+    {
+      //NOTE: descending, so an inner defer runs before the one that encloses it
+      Line("void __Defers(int from)");
+      Line("{");
+      ++_indent;
+      Line("for(int d = " + (sm.defers.Count - 1) + "; d >= from; --d)");
+      Line("{");
+      ++_indent;
+      Line("if((__defers & (1 << d)) == 0) continue;");
+      Line("__defers &= ~(1 << d);");
+      Line("switch(d)");
+      Line("{");
+      ++_indent;
+      for(int d = 0; d < sm.defers.Count; ++d)
+      {
+        Line("case " + d + ":");
+        Line("{");
+        _out.Append(sm.defers[d]);
+        Line("}");
+        Line("break;");
+      }
+      --_indent;
+      Line("}");
+      --_indent;
+      Line("}");
+      --_indent;
+      Line("}");
+    }
 
     Line("public override void Dispose()");
     Line("{");
@@ -386,8 +492,11 @@ public class CsEmitter : AST_Visitor
     //NOTE: the drive loop disposes on the way out too, and a cancelled parent disposes again
     Line("if(__pooled) return;");
     Line("__pooled = true;");
+    //NOTE: the callee unwinds before the caller does, like nested finallys
     foreach(var c in sm.children)
       Line("if(" + c + " != null) { " + c + ".Dispose(); " + c + " = null; }");
+    if(sm.has_defers)
+      Line("__Defers(0);");
     Line("__next = " + pool + "; " + pool + " = this;");
     --_indent;
     Line("}");
@@ -397,7 +506,7 @@ public class CsEmitter : AST_Visitor
 
     //NOTE: returns the class, not IEnumerator<Tick> - a caller that knows the concrete type
     //      calls MoveNext directly instead of through the interface
-    Line("public static " + sm.cls + " " + fs.name +
+    Line("public static " + sm.cls + " " + factory +
          "(" + string.Join(", ", arg_decls) + ")");
     Line("{");
     ++_indent;
@@ -405,6 +514,8 @@ public class CsEmitter : AST_Visitor
     Line("__sm.__state = 0;");
     Line("__sm.__pooled = false;");
     Line("__sm.__val = 0;");
+    if(sm.has_defers)
+      Line("__sm.__defers = 0;");
     foreach(var r in sm.resets)
       Line("__sm." + r);
     foreach(var i in init)
@@ -413,6 +524,24 @@ public class CsEmitter : AST_Visitor
     --_indent;
     Line("}");
 
+    string text = _out.ToString();
+    _out = saved_out;
+    _indent = saved_indent;
+
+    if(parent == null)
+    {
+      _out.Append(text);
+      foreach(var t in _pending)
+        _out.Append(t);
+      _pending.Clear();
+    }
+    else
+      _pending.Add(text);
+
+    _exprs = saved_exprs;
+    _defer_floors = saved_floors;
+    _cont_labels = saved_conts;
+    _break_labels = saved_breaks;
     _sm = prev_sm;
   }
 
@@ -487,9 +616,11 @@ public class CsEmitter : AST_Visitor
 
       _cont_labels.Push(label);
       _break_labels.Push(end);
+      _defer_floors.Push(_sm.defers.Count);
       Visit(ast.children[1]);
       if(!marked)
         Line(label + ": ;");
+      _defer_floors.Pop();
       _break_labels.Pop();
       _cont_labels.Pop();
 
@@ -507,10 +638,12 @@ public class CsEmitter : AST_Visitor
 
     _cont_labels.Push(label);
     _break_labels.Push(null);
+    _defer_floors.Push(_sm == null ? 0 : _sm.defers.Count);
     Visit(ast.children[1]);
     //NOTE: a plain while has no marker, so its continue lands at the end of the body
     if(!marked)
       Line(label + ": ;");
+    _defer_floors.Pop();
     _break_labels.Pop();
     _cont_labels.Pop();
 
@@ -529,7 +662,9 @@ public class CsEmitter : AST_Visitor
       Line(top + ": ;");
       _cont_labels.Push(cont);
       _break_labels.Push(end);
+      _defer_floors.Push(_sm.defers.Count);
       Visit(ast.children[0]);
+      _defer_floors.Pop();
       _break_labels.Pop();
       _cont_labels.Pop();
       Line(cont + ": ;");
@@ -543,7 +678,9 @@ public class CsEmitter : AST_Visitor
     Line("{");
     ++_indent;
     _break_labels.Push(null);
+    _defer_floors.Push(_sm == null ? 0 : _sm.defers.Count);
     Visit(ast.children[0]);
+    _defer_floors.Pop();
     _break_labels.Pop();
     --_indent;
     Line("}");
@@ -551,8 +688,15 @@ public class CsEmitter : AST_Visitor
     Line("while(" + Pop() + ");");
   }
 
+  void UnwindLoopDefers()
+  {
+    if(_sm != null && _sm.has_defers && _defer_floors.Count > 0)
+      Line("__Defers(" + _defer_floors.Peek() + ");");
+  }
+
   public override void DoVisit(AST_Break ast)
   {
+    UnwindLoopDefers();
     //NOTE: a flattened loop is no longer a C# loop, so break has to be a goto
     if(_break_labels.Count > 0 && _break_labels.Peek() != null)
       Line("goto " + _break_labels.Peek() + ";");
@@ -562,9 +706,12 @@ public class CsEmitter : AST_Visitor
   public override void DoVisit(AST_Continue ast)
   {
     if(ast.jump_marker)
+    {
       Line(_cont_labels.Peek() + ": ;");
-    else
-      Line("goto " + _cont_labels.Peek() + ";");
+      return;
+    }
+    UnwindLoopDefers();
+    Line("goto " + _cont_labels.Peek() + ";");
   }
 
   public override void DoVisit(AST_Return ast)
@@ -1049,6 +1196,12 @@ public class CsEmitter : AST_Visitor
     if(!_in_coro)
       throw new NotSupported("paral outside a coro func");
 
+    if(_sm != null)
+    {
+      EmitParalSM(ast, driver == "Paral");
+      return;
+    }
+
     var names = new List<string>();
     for(int i = 0; i < ast.children.Count; ++i)
     {
@@ -1071,6 +1224,56 @@ public class CsEmitter : AST_Visitor
     Line("while(" + co + ".MoveNext()) yield return default(" + RT + ".Tick);");
     Line(co + ".Dispose();");
   }
+  //NOTE: each branch is a frame of its own, reaching the enclosing locals through __p, and
+  //      the driver is written out here rather than calling BhlRt.Paral - that would need an
+  //      array and an iterator per run, which is what the whole lowering is avoiding
+  void EmitParalSM(AST_Tree ast, bool first_wins)
+  {
+    var brs = new List<string>();
+    for(int i = 0; i < ast.children.Count; ++i)
+    {
+      var br = new CoroSM();
+      br.cls = _sm.cls + "_b" + (_tmp++);
+      string mk = "__mk" + (_tmp++);
+
+      EmitSMClass(br, ast.children[i],
+        new List<string>() { _sm.cls + " __p" },
+        new List<string>() { "__sm.__p = __p;" },
+        mk, _sm);
+
+      string f = SMField(br.cls, "__br" + (_tmp++), null, true);
+      _sm.children.Add(f);
+      brs.Add(f);
+      Line(f + " = " + mk + "(this);");
+    }
+
+    string st = SMSuspend();
+    string end = "__par" + (_tmp++) + "e";
+
+    Line("__L" + st + ": ;");
+    if(first_wins)
+    {
+      //NOTE: the first branch to finish ends the paral, the rest are disposed below and
+      //      their defers run as they unwind
+      foreach(var f in brs)
+        Line("if(!" + f + ".MoveNext()) goto " + end + ";");
+      Line("__state = " + st + "; return true;");
+      Line(end + ": ;");
+      foreach(var f in brs)
+        Line("if(" + f + " != null) { " + f + ".Dispose(); " + f + " = null; }");
+    }
+    else
+    {
+      //NOTE: a finished branch is disposed and nulled on the spot, the paral ends when the
+      //      last one is gone
+      foreach(var f in brs)
+        Line("if(" + f + " != null && !" + f + ".MoveNext()) { " + f + ".Dispose(); " + f + " = null; }");
+      Line("if(" + string.Join(" && ", brs.Select(f => f + " == null")) + ") goto " + end + ";");
+      Line("__state = " + st + "; return true;");
+      Line(end + ": ;");
+    }
+  }
+
   //NOTE: handled by EmitBlock, which needs to see it in its block's context
   public override void DoVisit(AST_Defer ast)        { throw new NotSupported("defer outside a block"); }
 
