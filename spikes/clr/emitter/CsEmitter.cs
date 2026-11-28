@@ -78,6 +78,12 @@ public class CsEmitter : AST_Visitor
   //NOTE: a lowered foreach never declares its temporaries - the VM just gives them a slot -
   //      so the first write to an unseen local is what declares it here
   HashSet<Symbol> _declared = new HashSet<Symbol>();
+  //NOTE: a defer body is emitted into __Defers, a method of its own, so control can't leave
+  //      the frame from inside one
+  bool _in_defer;
+  //NOTE: a plain lambda's body is its own function - its return is a return, not a jump to
+  //      the enclosing frame's exit, and its loops are its own
+  bool _in_plain_lambda;
   string _holder;
   //NOTE: what the func being emitted returns, so a return knows how many values to take
   IType _ret_type;
@@ -541,11 +547,20 @@ public class CsEmitter : AST_Visitor
 
   //NOTE: anything that can give the tick back, so the surrounding control flow has to be
   //      flattened into states instead of staying a C# if/while
+  static bool IsCoroSig(IType t)
+  {
+    return t is FuncSignature sig && sig.attribs.HasFlag(FuncSignatureAttrib.Coro);
+  }
+
   static bool HasSuspension(IAST n)
   {
     return Contains(n, x =>
       x is AST_Yield || x is AST_Paral || x is AST_ParalAll ||
-      (x is AST_CallFunc c && c.symbol is FuncSymbolScript f && f.attribs.HasFlag(FuncAttrib.Coro)));
+      (x is AST_CallFunc c && c.symbol is FuncSymbolScript f && f.attribs.HasFlag(FuncAttrib.Coro)) ||
+      //NOTE: a method and a func pointer suspend just as much as a plain call does
+      (x is AST_CallMethod m && m.symbol is FuncSymbol mf && mf.attribs.HasFlag(FuncAttrib.Coro)) ||
+      (x is AST_CallFuncPtrVar pv && pv.symbol is VariableSymbol vs && IsCoroSig(vs.type.Get())) ||
+      (x is AST_CallFuncPtr p && IsCoroSig((p.symbol as ITyped)?.GetIType())));
   }
 
   //NOTE: only a ref arg is left out - a field can't hold a ref, and C# won't take one on an
@@ -648,9 +663,12 @@ public class CsEmitter : AST_Visitor
 
         var saved_out = _out;
         int saved_indent = _indent;
+        bool was_in_defer = _in_defer;
         _out = new StringBuilder();
         _indent = _cls_indent + 5;
+        _in_defer = true;
         VisitChildren(def);
+        _in_defer = was_in_defer;
         _sm.defers[d] = _out.ToString();
         _out = saved_out;
         _indent = saved_indent;
@@ -798,6 +816,8 @@ public class CsEmitter : AST_Visitor
     var saved_exprs = _exprs;
     //NOTE: a frame reaches the holder through its own __h field, not through the enclosing
     //      func's local, so neither that map nor the enclosing declarations carry inside
+    bool saved_plain = _in_plain_lambda;
+    _in_plain_lambda = false;
     var saved_aliases = _aliases;
     var saved_held = _held;
     var saved_declared = _declared;
@@ -961,6 +981,7 @@ public class CsEmitter : AST_Visitor
     else
       _pending.Add(text);
 
+    _in_plain_lambda = saved_plain;
     _declared = saved_declared;
     _held = saved_held;
     _aliases = saved_aliases;
@@ -1156,7 +1177,9 @@ public class CsEmitter : AST_Visitor
   public override void DoVisit(AST_Break ast)
   {
     UnwindLoopDefers();
-    //NOTE: a flattened loop is no longer a C# loop, so break has to be a goto
+    //shortcut: an empty stack means the loop is outside this frame, which C# can't express -
+    //          it compiles to an invalid break rather than being refused, pending a flag the
+    //          paral driver could carry the way __req carries a return
     if(_break_labels.Count > 0 && _break_labels.Peek() != null)
       Line("goto " + _break_labels.Peek() + ";");
     else
@@ -1164,6 +1187,9 @@ public class CsEmitter : AST_Visitor
   }
   public override void DoVisit(AST_Continue ast)
   {
+    if(_cont_labels.Count == 0)
+      throw new NotSupported("a continue whose loop is outside this frame");
+
     if(ast.jump_marker)
     {
       Line(_cont_labels.Peek() + ": ;");
@@ -1198,8 +1224,11 @@ public class CsEmitter : AST_Visitor
       return;
     }
 
-    if(_sm != null)
+    if(_sm != null && !_in_plain_lambda)
     {
+      if(_in_defer)
+        throw new NotSupported("a return inside a defer of a coro func");
+
       //NOTE: a branch's return is the func's - it parks the value on the func's frame and
       //      raises the flag every paral driver on the way out checks. A lambda returns from
       //      itself, so its value stays on its own frame
@@ -1537,11 +1566,20 @@ public class CsEmitter : AST_Visitor
     //      for the surrounding call must not be reachable from inside it
     var saved_exprs = _exprs;
     var saved_alias = _aliases;
+    var saved_breaks = _break_labels;
+    var saved_conts = _cont_labels;
+    bool was_plain = _in_plain_lambda;
     _exprs = new Stack<string>();
     _aliases = alias;
+    _break_labels = new Stack<string>();
+    _cont_labels = new Stack<string>();
     _in_coro = false;
+    _in_plain_lambda = true;
     _ret_type = fs.GetReturnType();
     Visit(ast.children[1]);
+    _in_plain_lambda = was_plain;
+    _cont_labels = saved_conts;
+    _break_labels = saved_breaks;
     _aliases = saved_alias;
     _exprs = saved_exprs;
     _in_coro = was_coro;
@@ -2083,6 +2121,9 @@ public class CsEmitter : AST_Visitor
   //      driver is written out inline - a shared one would need an array per run
   void EmitParalSM(AST_Tree ast, bool first_wins)
   {
+    if(_in_defer)
+      throw new NotSupported("a paral inside a defer of a coro func");
+
     var brs = new List<string>();
     for(int i = 0; i < ast.children.Count; ++i)
     {
