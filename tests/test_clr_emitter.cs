@@ -676,6 +676,54 @@ public class TestCLREmitter : BHL_TestBase
     ");
   }
 
+  //NOTE: an omitted argument is never pushed, so the emitter must not pop one per declared
+  //      parameter - found by running this over a real project
+  [Fact]
+  public void TestDefaultArgs()
+  {
+    AssertSame(@"
+    func int add(int a, int b = 10, int c = 100) {
+      return a + b + c
+    }
+
+    func int test(int k) {
+      return add(k) * 1000000 + add(k, 2) * 1000 + add(k, 2, 3)
+    }
+    ", "test", 1);
+  }
+
+  //NOTE: skipping a middle one, which C# can only spell with a named argument
+  [Fact]
+  public void TestDefaultArgsSkippingAMiddleOne()
+  {
+    AssertSame(@"
+    func int pick(int a, int b = 10, int c = 100) {
+      return a * 10000 + b * 100 + c
+    }
+
+    func int test(int k) {
+      return pick(k, c: 7)
+    }
+    ", "test", 3);
+  }
+
+  [Fact]
+  public void TestDefaultArgsInACoro()
+  {
+    AssertSameTrace(@"
+    coro func int step(int a, int b = 5) {
+      yield()
+      trace((string)(a + b) + "";"")
+      return a + b
+    }
+
+    coro func test() {
+      trace((string)(yield step(1)) + "";"")
+      trace((string)(yield step(1, 2)) + "";"")
+    }
+    ", "test");
+  }
+
   void AssertSame(string bhl, string func_name, params double[] args)
   {
     var r = RunBoth(bhl, func_name, args);

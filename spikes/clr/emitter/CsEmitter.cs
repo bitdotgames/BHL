@@ -212,6 +212,31 @@ public class CsEmitter : AST_Visitor
 
   //NOTE: inside a state machine a local is a field, and two sibling scopes may both declare
   //      'i', so the name is per symbol rather than per spelling
+  //NOTE: a default lives on the arg's AST_VarDecl as its only child, and the VM evaluates it
+  //      in the callee - C# can do the same with an optional parameter, as long as the value
+  //      is one it accepts there
+  string DefaultOf(AST_FuncDecl decl, Symbol arg)
+  {
+    if(!(decl.children[0] is AST_Tree ps))
+      return null;
+
+    foreach(var c in ps.children)
+    {
+      if(!(c is AST_VarDecl vd) || vd.symb != arg || vd.children.Count == 0)
+        continue;
+
+      //NOTE: it has to be an expression and nothing else - C# won't take statements in a
+      //      parameter default, and it still has to be a constant, which Roslyn checks
+      int before = _exprs.Count;
+      int written = _out.Length;
+      Visit(vd.children[0]);
+      if(_exprs.Count != before + 1 || _out.Length != written)
+        throw new NotSupported("a default argument that isn't a plain expression");
+      return Pop();
+    }
+    return null;
+  }
+
   //NOTE: BHL's int is a long and its float a double, so a binding taking int or float needs
   //      narrowing right at the call
   static string[] Narrow(string[] args, NativeManifest.Entry e)
@@ -417,7 +442,9 @@ public class CsEmitter : AST_Visitor
     for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
     {
       var a = fs.TryGetArg(i);
-      args.Add((a.is_ref ? "ref " : "") + TypeOf(a.type.Get()) + " " + Name(a));
+      string def = DefaultOf(ast, a);
+      args.Add((a.is_ref ? "ref " : "") + TypeOf(a.type.Get()) + " " + Name(a) +
+        (def != null ? " = " + def : ""));
     }
 
     string mods = "public static ";
@@ -432,8 +459,9 @@ public class CsEmitter : AST_Visitor
     }
     if(_in_coro)
     {
-      //NOTE: the value leaves through __ret, a frame can't return one
-      args.Add(RT + ".Ret __ret");
+      //NOTE: the value leaves through __ret, a frame can't return one. It takes a default
+      //      because C# won't have a required parameter after an optional one
+      args.Add(RT + ".Ret __ret = null");
 
       string sm_cls;
       if(!_sm_cls.TryGetValue(fs, out sm_cls))
@@ -962,7 +990,7 @@ public class CsEmitter : AST_Visitor
 
         if(f.attribs.HasFlag(FuncAttrib.Coro))
         {
-          ps.Add(RT + ".Ret __ret");
+          ps.Add(RT + ".Ret __ret = null");
           Line(RT + ".Coro " + f.name + "(" + string.Join(", ", ps) + ");");
           continue;
         }
@@ -1139,7 +1167,7 @@ public class CsEmitter : AST_Visitor
       string co = SMField(RT + ".Coro", "__co" + (_tmp++), null, true);
       _sm.children.Add(co);
       Line(co + " = " + inst + "." + fs.name +
-        "(" + string.Join(", ", args.Concat(new string[] { "null" })) + ");");
+        "(" + string.Join(", ", args.Concat(new string[] { "__ret: null" })) + ");");
 
       string st = SMSuspend();
       Line("__L" + st + ": ;");
@@ -1295,13 +1323,39 @@ public class CsEmitter : AST_Visitor
 
     VisitChildren(ast);
 
+    //NOTE: an omitted argument was never pushed - the callee fills it, so popping one per
+    //      declared parameter empties the stack
+    var info = new FuncArgsInfo(ast.cargs_bits);
     int n = fs.GetTotalArgsNum();
-    var args = new string[n];
+    int required = fs.GetRequiredArgsNum();
+
+    var given = new bool[n];
+    for(int i = 0; i < n; ++i)
+    {
+      int d = i - required;
+      given[i] = !(d >= 0 && info.IsDefaultArgUsed(d));
+    }
+
+    var vals = new string[n];
     for(int i = n - 1; i >= 0; --i)
+      if(given[i])
+        vals[i] = Pop();
+
+    //NOTE: positional until something is left out, named after that - the same shape C# needs
+    var arg_list = new List<string>();
+    bool skipped = false;
+    for(int i = 0; i < n; ++i)
     {
       var a = fs.TryGetArg(i);
-      args[i] = (a != null && a.is_ref ? "ref " : "") + Pop();
+      if(!given[i])
+      {
+        skipped = true;
+        continue;
+      }
+      string v = (a != null && a.is_ref ? "ref " : "") + vals[i];
+      arg_list.Add(skipped && a != null ? Name(a) + ": " + v : v);
     }
+    var args = arg_list.ToArray();
 
     if(fs.attribs.HasFlag(FuncAttrib.Coro))
     {
@@ -1314,7 +1368,8 @@ public class CsEmitter : AST_Visitor
       //NOTE: a cancelled parent has to dispose whatever it was waiting on
       _sm.children.Add(co);
 
-      args = args.Concat(new string[] { "null" }).ToArray();
+      //NOTE: by name, since a skipped default before it leaves the position ambiguous
+      args = args.Concat(new string[] { "__ret: null" }).ToArray();
       Line(co + " = " + fs.name + "(" + string.Join(", ", args) + ");");
 
       string st = SMSuspend();
