@@ -204,6 +204,20 @@ public class CsEmitter : AST_Visitor
 
   //NOTE: inside a state machine a local is a field, and two sibling scopes may both declare
   //      'i', so the name is per symbol rather than per spelling
+  //NOTE: BHL's int is a long and its float a double, so a binding taking int or float needs
+  //      narrowing right at the call
+  static string[] Narrow(string[] args, NativeManifest.Entry e)
+  {
+    if(e?.casts == null)
+      return args;
+
+    var res = new string[args.Length];
+    for(int i = 0; i < args.Length; ++i)
+      res[i] = i < e.casts.Length && e.casts[i] != null
+        ? "(" + e.casts[i] + ")(" + args[i] + ")" : args[i];
+    return res;
+  }
+
   //NOTE: the manifest keys members by owner, "Unit.Damage", and globals by name
   NativeManifest.Entry EntryOf(Symbol s)
   {
@@ -895,7 +909,11 @@ public class CsEmitter : AST_Visitor
     {
       //NOTE: value pushed first, then the instance
       var inst = Pop();
-      Line(inst + "." + MemberName(fld) + " = " + Pop() + ";");
+      var val = Pop();
+      var fe = EntryOf(fld);
+      if(fe?.casts != null && fe.casts.Length > 0 && fe.casts[0] != null)
+        val = "(" + fe.casts[0] + ")(" + val + ")";
+      Line(inst + "." + MemberName(fld) + " = " + val + ";");
       return;
     }
 
@@ -1136,6 +1154,8 @@ public class CsEmitter : AST_Visitor
     //NOTE: the manifest says how the call is spelled, not just which member it is. A built in
     //      native like an array's Add isn't in there and its name is already the C# one
     var e = EntryOf(fs);
+    args = Narrow(args, e);
+
     string call;
     switch(e?.KindOrDefault ?? NativeManifest.Kind.Member)
     {
@@ -1331,7 +1351,7 @@ public class CsEmitter : AST_Visitor
     var mi = _manifest?.Find(nfs.name);
     if(mi != null && mi.KindOrDefault == NativeManifest.Kind.Func)
     {
-      string call = mi.type + "." + mi.member + "(" + string.Join(", ", args) + ")";
+      string call = mi.type + "." + mi.member + "(" + string.Join(", ", Narrow(args, mi)) + ")";
       if(nfs.GetReturnType() == Types.Void)
         Line(call + ";");
       else

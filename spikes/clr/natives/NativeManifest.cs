@@ -42,6 +42,10 @@ public class NativeManifest
     public string type;
     //NOTE: the C# member, which [BhlNative] may have renamed away from the BHL one
     public string member;
+    //NOTE: one per argument, the C# type to cast to or null - BHL's int is a long and its
+    //      float a double, so a binding taking int or float needs narrowing at the call. A
+    //      field has one, used when writing to it
+    public string[] casts;
 
     public string KindOrDefault => kind ?? Kind.Member;
   }
@@ -51,9 +55,10 @@ public class NativeManifest
   [JsonIgnore]
   Dictionary<string, Entry> _by_path;
 
-  public void Add(string bhl, string kind, string type, string member)
+  public void Add(string bhl, string kind, string type, string member, string[] casts = null)
   {
-    entries.Add(new Entry() { bhl = bhl, kind = kind, type = type, member = member });
+    entries.Add(new Entry() { bhl = bhl, kind = kind, type = type, member = member,
+      casts = casts });
     _by_path = null;
   }
 

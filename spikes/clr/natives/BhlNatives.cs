@@ -187,8 +187,8 @@ public static class BhlNatives
   {
     pt = default;
     if(t == typeof(void)) pt = ts.T("void");
-    else if(t == typeof(long)) pt = ts.T("int");
-    else if(t == typeof(double)) pt = ts.T("float");
+    else if(t == typeof(long) || t == typeof(int)) pt = ts.T("int");
+    else if(t == typeof(double) || t == typeof(float)) pt = ts.T("float");
     else if(t == typeof(string)) pt = ts.T("string");
     else if(t == typeof(bool)) pt = ts.T("bool");
     else if(ClassesOf(ts).TryGetValue(t, out var cl)) pt = new ProxyType(cl);
@@ -198,10 +198,33 @@ public static class BhlNatives
 
   //NOTE: a C# value in and out of a Val. A struct boxes on the way in, which is what the
   //      VM's own ValHolder exists to avoid - the emitter's side never boxes either way
+  //NOTE: the C# type to narrow to at a call site, or null when the generated code's own type
+  //      already fits
+  static string CastFor(Type t)
+  {
+    if(t == typeof(float)) return "float";
+    if(t == typeof(int)) return "int";
+    return null;
+  }
+
+  static string[] CastsFor(ParameterInfo[] ps, int skip = 0)
+  {
+    var casts = new string[ps.Length - skip];
+    bool any = false;
+    for(int i = skip; i < ps.Length; ++i)
+    {
+      casts[i - skip] = CastFor(ps[i].ParameterType);
+      any |= casts[i - skip] != null;
+    }
+    return any ? casts : null;
+  }
+
   static Val ToVal(Type t, object o, IType bhl_type)
   {
     if(t == typeof(long)) return Val.NewInt((long)o);
+    if(t == typeof(int)) return Val.NewInt((int)o);
     if(t == typeof(double)) return Val.NewFlt((double)o);
+    if(t == typeof(float)) return Val.NewFlt((float)o);
     if(t == typeof(bool)) return Val.NewBool((bool)o);
     if(t == typeof(string)) return Val.NewStr((string)o);
     return Val.NewObj(o, bhl_type);
@@ -210,7 +233,9 @@ public static class BhlNatives
   static object FromVal(Type t, Val v)
   {
     if(t == typeof(long)) return (long)v.num;
+    if(t == typeof(int)) return (int)v.num;
     if(t == typeof(double)) return v.num;
+    if(t == typeof(float)) return (float)v.num;
     if(t == typeof(bool)) return v.bval;
     if(t == typeof(string)) return v.str;
     return v.obj;
@@ -280,7 +305,8 @@ public static class BhlNatives
 
       ts.ns.Define(fn);
       _methods[fn] = m;
-      ManifestOf(ts).Add(name, NativeManifest.Kind.Func, host.FullName.Replace("+", "."), m.Name);
+      ManifestOf(ts).Add(name, NativeManifest.Kind.Func, host.FullName.Replace("+", "."),
+        m.Name, CastsFor(ps));
     }
   }
 
@@ -353,7 +379,9 @@ public static class BhlNatives
       }
     );
     cl.Define(fld);
-    ManifestOf(ts).Add(ScopeExtensions.GetFullTypePath((Symbol)cl) + "." + name, NativeManifest.Kind.Member, null, cs_member);
+    ManifestOf(ts).Add(ScopeExtensions.GetFullTypePath((Symbol)cl) + "." + name,
+      NativeManifest.Kind.Member, null, cs_member,
+      CastFor(t) == null ? null : new[] { CastFor(t) });
   }
 
   static void DefineMethods(Types ts, ClassSymbolNative cl, MethodInfo[] all)
@@ -388,7 +416,8 @@ public static class BhlNatives
       var fn = new FuncSymbolNative(new Origin(), name, rt, InstanceShim(m, ps, rt), args);
       cl.Define(fn);
       _methods[fn] = m;
-      ManifestOf(ts).Add(ScopeExtensions.GetFullTypePath((Symbol)cl) + "." + name, NativeManifest.Kind.Member, null, m.Name);
+      ManifestOf(ts).Add(ScopeExtensions.GetFullTypePath((Symbol)cl) + "." + name,
+        NativeManifest.Kind.Member, null, m.Name, CastsFor(ps));
     }
   }
 
@@ -429,8 +458,8 @@ public static class BhlNatives
 
     cl.Define(fn);
     _methods[fn] = m;
-    ManifestOf(ts).Add(ScopeExtensions.GetFullTypePath((Symbol)cl) + "." + name, NativeManifest.Kind.SelfArg,
-      host.FullName.Replace("+", "."), m.Name);
+    ManifestOf(ts).Add(ScopeExtensions.GetFullTypePath((Symbol)cl) + "." + name,
+      NativeManifest.Kind.SelfArg, host.FullName.Replace("+", "."), m.Name, CastsFor(ps, 1));
   }
 
   //NOTE: args come off the stack in reverse and the instance last, the way a hand written

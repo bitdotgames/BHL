@@ -18,6 +18,22 @@ namespace Game.Fleet
   {
     public double slots;
   }
+
+  //NOTE: the shapes a real API is written in - float and int, not double and long
+  public class Turret
+  {
+    public float angle;
+    public int ammo;
+
+    public float Aim(float deg, int rounds)
+    {
+      angle = angle + deg;
+      ammo = ammo - rounds;
+      return angle;
+    }
+
+    public int Left() { return ammo; }
+  }
 }
 
 namespace Game.Crew
@@ -150,6 +166,45 @@ public class TestCLRLazy : BHL_TestBase
 
     Assert.Contains("new Game.Fleet.Ship()", src);
     Assert.Contains("new Game.Crew.Ship()", src);
+  }
+
+  //NOTE: BHL's int is a C# long and its float a double, so an API written in int and float
+  //      needs narrowing at the call rather than being out of reach
+  [Fact]
+  public void TestFloatAndIntMembers()
+  {
+    string bhl = @"
+    using Game.Fleet
+
+    func float test(int k) {
+      Turret t = new Turret
+      t.angle = 10.5
+      t.ammo = 7
+      float a = t.Aim(2.25, k)
+      return a * 100 + (float)t.Left()
+    }
+    ";
+
+    var vm = MakeVM(bhl, t => BhlNatives.EnableLazy(t, typeof(Game.Fleet.Ship)));
+    double vm_res = Execute(vm, "test", Val.NewInt(2)).Stack.Pop().num;
+    CommonChecks(vm);
+
+    var ts = new Types();
+    BhlNatives.EnableLazy(ts, typeof(Game.Fleet.Ship));
+    var res = Parse(bhl, ts, throw_errors: true).result;
+    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns, BhlNatives.ManifestOf(ts));
+
+    //NOTE: the narrowing is visible in the output, both on the call and on the field write
+    Assert.Contains("v_t.Aim((float)(", src);
+    Assert.Contains("v_t.angle = (float)(", src);
+    Assert.Contains("v_t.ammo = (int)(", src);
+
+    var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
+    gen.GetMethod("__BindNatives").Invoke(null, new object[] { ts });
+    double cs_res = Convert.ToDouble(gen.GetMethod("test").Invoke(null, new object[] { 2L }));
+
+    Assert.Equal(1280, vm_res);
+    Assert.Equal(vm_res, cs_res);
   }
 
   //NOTE: native symbols are addressed by position, so what the compiler discovered and what
