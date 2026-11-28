@@ -1,0 +1,169 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+
+namespace bhl.spike.clr
+{
+
+// No bindings: a plain C# type is handed over as is, every public static method whose
+// signature maps onto BHL's types becomes callable. The VM reaches them through a stack shim
+// built here, the CLR emitter calls them outright - one declaration, two backends.
+// Today a binding is written against the VM's stack only, which leaves generated code no
+// choice but to borrow a stack too - and that measured at 1.8x the VM where a direct call is
+// 145x. See tests/test_clr_natives.cs.
+//NOTE: optional, and only to rename
+[AttributeUsage(AttributeTargets.Method)]
+public sealed class BhlFuncAttribute : Attribute
+{
+  public readonly string name;
+
+  public BhlFuncAttribute(string name = null)
+  {
+    this.name = name;
+  }
+}
+
+public static class BhlNatives
+{
+  //NOTE: the side table the emitter asks - keeping it here rather than on FuncSymbolNative
+  //      leaves the VM untouched by the experiment
+  static Dictionary<FuncSymbolNative, MethodInfo> _methods =
+    new Dictionary<FuncSymbolNative, MethodInfo>();
+
+  public static MethodInfo MethodOf(FuncSymbolNative n)
+  {
+    MethodInfo m;
+    return _methods.TryGetValue(n, out m) ? m : null;
+  }
+
+  //shortcut: BHL's int is a C# long and its float a double, so a binding spells them that way
+  //          and neither side needs a cast. Upgrade with conversions when int/float bindings
+  //          have to be accepted as they are
+  static bool TryBhlType(Types ts, Type t, out ProxyType pt)
+  {
+    pt = default;
+    if(t == typeof(void)) pt = ts.T("void");
+    else if(t == typeof(long)) pt = ts.T("int");
+    else if(t == typeof(double)) pt = ts.T("float");
+    else if(t == typeof(string)) pt = ts.T("string");
+    else if(t == typeof(bool)) pt = ts.T("bool");
+    else return false;
+    return true;
+  }
+
+  static bool IsUsable(Types ts, MethodInfo m)
+  {
+    ProxyType _;
+    if(m.IsGenericMethod || !TryBhlType(ts, m.ReturnType, out _))
+      return false;
+    foreach(var p in m.GetParameters())
+      if(p.IsOut || p.ParameterType.IsByRef || !TryBhlType(ts, p.ParameterType, out _))
+        return false;
+    return true;
+  }
+
+  //NOTE: no attribute needed - every public static method whose signature maps onto BHL's
+  //      types is callable. [BhlFunc] only renames one
+  public static void Register(Types ts, Type host)
+  {
+    var all = host.GetMethods(BindingFlags.Public | BindingFlags.Static);
+
+    //NOTE: BHL has no overloading, so a name carrying more than one usable signature is
+    //      ambiguous and left out rather than silently resolved to one of them
+    var seen = new Dictionary<string, int>();
+    foreach(var m in all)
+    {
+      if(!IsUsable(ts, m))
+        continue;
+      string n = m.GetCustomAttribute<BhlFuncAttribute>()?.name ?? m.Name;
+      seen[n] = seen.TryGetValue(n, out var c) ? c + 1 : 1;
+    }
+
+    foreach(var m in all)
+    {
+      if(!IsUsable(ts, m))
+        continue;
+
+      string name = m.GetCustomAttribute<BhlFuncAttribute>()?.name ?? m.Name;
+      if(seen[name] > 1)
+        continue;
+
+      var ps = m.GetParameters();
+      var args = new FuncArgSymbol[ps.Length];
+      for(int i = 0; i < ps.Length; ++i)
+      {
+        TryBhlType(ts, ps[i].ParameterType, out var pt);
+        args[i] = new FuncArgSymbol(ps[i].Name, pt);
+      }
+
+      TryBhlType(ts, m.ReturnType, out var rt);
+      var fn = new FuncSymbolNative(new Origin(), name, rt, Shim(m), args);
+
+      ts.ns.Define(fn);
+      _methods[fn] = m;
+    }
+  }
+
+  //NOTE: args come off the stack in reverse, the way every hand written binding does it
+  static FuncSymbolNative.Cb Shim(MethodInfo m)
+  {
+    var ps = m.GetParameters();
+
+    //NOTE: the shapes worth not boxing for - a generated shim would specialise every one of
+    //      them, which is the point of generating it
+    if(m.ReturnType == typeof(double) && ps.Length == 2 &&
+       ps[0].ParameterType == typeof(double) && ps[1].ParameterType == typeof(double))
+    {
+      var d = (Func<double, double, double>)m.CreateDelegate(typeof(Func<double, double, double>));
+      return (VM.ExecState exec, FuncArgsInfo _) =>
+      {
+        double b = exec.stack.PopRelease().num;
+        double a = exec.stack.PopRelease().num;
+        exec.stack.Push(Val.NewFlt(d(a, b)));
+        return null;
+      };
+    }
+
+    if(m.ReturnType == typeof(void) && ps.Length == 1 && ps[0].ParameterType == typeof(string))
+    {
+      var d = (Action<string>)m.CreateDelegate(typeof(Action<string>));
+      return (VM.ExecState exec, FuncArgsInfo _) =>
+      {
+        d(exec.stack.PopRelease().str);
+        return null;
+      };
+    }
+
+    return Generic(m, ps);
+  }
+
+  //shortcut: boxes through Invoke, which is what makes generating the shim worth it - every
+  //          shape here would be specialised source instead
+  static FuncSymbolNative.Cb Generic(MethodInfo m, ParameterInfo[] ps)
+  {
+    return (VM.ExecState exec, FuncArgsInfo _) =>
+    {
+      var vals = new object[ps.Length];
+      for(int i = ps.Length; i-- > 0;)
+      {
+        var v = exec.stack.PopRelease();
+        var t = ps[i].ParameterType;
+        if(t == typeof(long)) vals[i] = (long)v.num;
+        else if(t == typeof(double)) vals[i] = v.num;
+        else if(t == typeof(bool)) vals[i] = v.bval;
+        else vals[i] = v.str;
+      }
+
+      var res = m.Invoke(null, vals);
+
+      if(m.ReturnType == typeof(long)) exec.stack.Push(Val.NewInt((long)res));
+      else if(m.ReturnType == typeof(double)) exec.stack.Push(Val.NewFlt((double)res));
+      else if(m.ReturnType == typeof(bool)) exec.stack.Push(Val.NewBool((bool)res));
+      else if(m.ReturnType == typeof(string)) exec.stack.Push(Val.NewStr((string)res));
+
+      return null;
+    };
+  }
+}
+
+}

@@ -1277,6 +1277,20 @@ public class CsEmitter : AST_Visitor
     for(int i = n - 1; i >= 0; --i)
       args[i] = Pop();
 
+    //NOTE: when the C# method behind the symbol is known there is nothing to marshal - the
+    //      generated code just calls it
+    var mi = BhlNatives.MethodOf(nfs);
+    if(mi != null)
+    {
+      string call = mi.DeclaringType.FullName.Replace("+", ".") + "." + mi.Name +
+        "(" + string.Join(", ", args) + ")";
+      if(mi.ReturnType == typeof(void))
+        Line(call + ";");
+      else
+        _exprs.Push(call);
+      return;
+    }
+
     for(int i = 0; i < n; ++i)
       Line(RT + ".Natives." + PushOf(nfs.TryGetArg(i).type.Get()) + "(" + args[i] + ");");
 

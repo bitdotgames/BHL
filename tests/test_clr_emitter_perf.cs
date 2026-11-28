@@ -116,7 +116,13 @@ public class TestCLREmitterPerf : BHL_TestBase
     ));
   }
 
-  //NOTE: what a direct C# call would be, if a binding declared its C# counterpart
+  //NOTE: the same thing with no binding written for it at all - BhlNatives picks it up by
+  //      reflection, the VM gets a stack shim and the emitter calls it outright
+  public static class Unbound
+  {
+    public static double nat_add(double a, double b) { return a + b; }
+  }
+
   static double DirectAdd(double a, double b) { return a + b; }
 
   static double HandNatives(long n)
@@ -149,14 +155,34 @@ public class TestCLREmitterPerf : BHL_TestBase
     Assert.Equal(HandNatives(N), gen(N));
     Assert.Equal(HandNatives(N), vm.Execute(fs, N).Pop().num);
 
+    //NOTE: the same script again, but through a reflected C# method rather than a binding
+    var un_ts = new Types();
+    BhlNatives.Register(un_ts, typeof(Unbound));
+    var un_res = Parse(NATIVES, un_ts).result;
+    var un_src = CsEmitter.Emit(un_res.ast, "Gen", un_res.module.ns);
+    var un_t = TestCLREmitter.CompileCs(un_src).GetType("Gen");
+    un_t.GetMethod("__BindNatives").Invoke(null, new object[] { un_ts });
+    var un_gen = (Func<long, double>)un_t.GetMethod("test").CreateDelegate(typeof(Func<long, double>));
+
+    var un_vm = MakeVM(NATIVES, ts => BhlNatives.Register(ts, typeof(Unbound)));
+    un_vm.TryFindFuncAddr("test", out var un_addr);
+    var un_fs = un_addr.fs;
+
+    Assert.Equal(HandNatives(N), un_gen(N));
+    Assert.Equal(HandNatives(N), un_vm.Execute(un_fs, N).Pop().num);
+
     double t_vm = Time(() => vm.Execute(fs, N), ITERS);
     double t_gen = Time(() => gen(N), ITERS);
+    double t_un_vm = Time(() => un_vm.Execute(un_fs, N), ITERS);
+    double t_un_gen = Time(() => un_gen(N), ITERS);
     double t_hand = Time(() => HandNatives(N), ITERS);
 
     _o.WriteLine($"{N} native calls x{ITERS}");
-    _o.WriteLine($"  VM              {t_vm,8:F3} ms   1.00x");
-    _o.WriteLine($"  gen, bridged    {t_gen,8:F3} ms   {t_vm / t_gen,6:F1}x");
-    _o.WriteLine($"  direct C# call  {t_hand,8:F3} ms   {t_vm / t_hand,6:F1}x");
+    _o.WriteLine($"  VM, hand binding   {t_vm,8:F3} ms   1.00x");
+    _o.WriteLine($"  VM, reflected      {t_un_vm,8:F3} ms   {t_vm / t_un_vm,6:F1}x");
+    _o.WriteLine($"  gen, bridged       {t_gen,8:F3} ms   {t_vm / t_gen,6:F1}x");
+    _o.WriteLine($"  gen, direct call   {t_un_gen,8:F3} ms   {t_vm / t_un_gen,6:F1}x");
+    _o.WriteLine($"  hand written C#    {t_hand,8:F3} ms   {t_vm / t_hand,6:F1}x");
   }
 
   //NOTE: what a frame actually looks like - many independent coros, each stepped once, most
