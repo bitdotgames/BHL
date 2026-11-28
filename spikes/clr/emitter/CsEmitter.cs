@@ -209,7 +209,7 @@ public class CsEmitter : AST_Visitor
   {
     if(_manifest == null)
       return null;
-    string owner = s.scope is ClassSymbolNative cl ? cl.name + "." : "";
+    string owner = s.scope is ClassSymbolNative cl ? ScopeExtensions.GetFullTypePath((Symbol)cl) + "." : "";
     return _manifest.Find(owner + s.name);
   }
 

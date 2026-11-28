@@ -93,21 +93,27 @@ public static class BhlNatives
   //      type system as its own
   public static void EnableLazy(Types ts, params Type[] roots)
   {
-    var candidates = new List<Type>();
+    var by_path = new Dictionary<string, Type>();
+    var namespaces = new HashSet<string>();
+
     var seen_asm = new HashSet<Assembly>();
     foreach(var r in roots)
-      if(seen_asm.Add(r.Assembly))
-        candidates.AddRange(r.Assembly.GetTypes());
-
-    var by_name = new Dictionary<string, Type>();
-    foreach(var t in candidates)
     {
-      if(!t.IsPublic && !t.IsNestedPublic)
+      if(!seen_asm.Add(r.Assembly))
         continue;
-      //NOTE: a simple name is ambiguous across namespaces, so the first one wins and the
-      //      rest are unreachable - a real one would take the path the script wrote
-      if(!by_name.ContainsKey(t.Name))
-        by_name[t.Name] = t;
+
+      foreach(var t in r.Assembly.GetTypes())
+      {
+        if(!t.IsPublic || t.IsNested || t.Namespace == null)
+          continue;
+
+        by_path[t.Namespace + "." + t.Name] = t;
+
+        //NOTE: every prefix is a namespace a script can walk through, "a", then "a.b"
+        var parts = t.Namespace.Split('.');
+        for(int i = 0; i < parts.Length; ++i)
+          namespaces.Add(string.Join(".", parts, 0, i + 1));
+      }
     }
 
     _discovered[ts] = new List<Type>();
@@ -116,25 +122,43 @@ public static class BhlNatives
     //      here - so a name being made is off limits until it's made
     var making = new HashSet<string>();
 
-    ts.ns.lazy_resolver = (ns, name) =>
+    Func<Namespace, string, string, Symbol> resolve = null;
+    resolve = (ns, prefix, name) =>
     {
-      Type t;
-      if(!by_name.TryGetValue(name, out t) || !making.Add(name))
+      string path = prefix.Length == 0 ? name : prefix + "." + name;
+      if(!making.Add(path))
         return null;
 
       try
       {
-        var cl = RegisterClass(ts, t);
-        //NOTE: nothing will be added to it later, so it can be set up right away
-        Finish(ts);
-        _discovered[ts].Add(t);
-        return cl;
+        Type t;
+        if(by_path.TryGetValue(path, out t))
+        {
+          bool is_new = !ClassesOf(ts).ContainsKey(t);
+          var cl = RegisterClass(ts, t, ns);
+          //NOTE: nothing will be added to it later, so it can be set up right away
+          Finish(ts);
+          if(is_new)
+            _discovered[ts].Add(t);
+          return cl;
+        }
+
+        if(!namespaces.Contains(path))
+          return null;
+
+        //NOTE: a namespace of its own, which carries the prefix on to whatever it's asked for
+        var child = new Namespace(ts.module, name);
+        child.lazy_resolver = (n, nm) => resolve(n, path, nm);
+        ns.Define(child);
+        return child;
       }
       finally
       {
-        making.Remove(name);
+        making.Remove(path);
       }
     };
+
+    ts.ns.lazy_resolver = (ns, name) => resolve(ns, "", name);
   }
 
   public static void Finish(Types ts)
@@ -262,7 +286,7 @@ public static class BhlNatives
 
   //NOTE: the symbol is defined and remembered before its members are added, so a method of
   //      the type can take or return the type itself
-  public static ClassSymbolNative RegisterClass(Types ts, Type host)
+  public static ClassSymbolNative RegisterClass(Types ts, Type host, Namespace into = null)
   {
     ClassSymbolNative existing;
     if(ClassesOf(ts).TryGetValue(host, out existing))
@@ -279,7 +303,9 @@ public static class BhlNatives
       }
     );
 
-    ts.ns.Define(cl);
+    //NOTE: into its own namespace, or normal lookup never finds it again and the lazy
+    //      resolver fires on every mention
+    (into ?? ts.ns).Define(cl);
     ClassesOf(ts)[host] = cl;
 
     foreach(var f in host.GetFields(BindingFlags.Public | BindingFlags.Instance))
@@ -327,7 +353,7 @@ public static class BhlNatives
       }
     );
     cl.Define(fld);
-    ManifestOf(ts).Add(cl.name + "." + name, NativeManifest.Kind.Member, null, cs_member);
+    ManifestOf(ts).Add(ScopeExtensions.GetFullTypePath((Symbol)cl) + "." + name, NativeManifest.Kind.Member, null, cs_member);
   }
 
   static void DefineMethods(Types ts, ClassSymbolNative cl, MethodInfo[] all)
@@ -362,7 +388,7 @@ public static class BhlNatives
       var fn = new FuncSymbolNative(new Origin(), name, rt, InstanceShim(m, ps, rt), args);
       cl.Define(fn);
       _methods[fn] = m;
-      ManifestOf(ts).Add(cl.name + "." + name, NativeManifest.Kind.Member, null, m.Name);
+      ManifestOf(ts).Add(ScopeExtensions.GetFullTypePath((Symbol)cl) + "." + name, NativeManifest.Kind.Member, null, m.Name);
     }
   }
 
@@ -403,7 +429,7 @@ public static class BhlNatives
 
     cl.Define(fn);
     _methods[fn] = m;
-    ManifestOf(ts).Add(cl.name + "." + name, NativeManifest.Kind.SelfArg,
+    ManifestOf(ts).Add(ScopeExtensions.GetFullTypePath((Symbol)cl) + "." + name, NativeManifest.Kind.SelfArg,
       host.FullName.Replace("+", "."), m.Name);
   }
 

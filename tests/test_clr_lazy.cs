@@ -4,10 +4,7 @@ using bhl;
 using bhl.spike.clr;
 using Xunit;
 
-// No bindings and no registration: a name the script mentions is looked up in .NET metadata
-// and turned into symbols on the spot, the way F# reaches C#. The VM gets shims, the emitter
-// writes the real type - see BhlNatives.EnableLazy.
-public class TestCLRLazy : BHL_TestBase
+namespace Game.Fleet
 {
   public class Ship
   {
@@ -21,30 +18,45 @@ public class TestCLRLazy : BHL_TestBase
   {
     public double slots;
   }
+}
 
+namespace Game.Crew
+{
+  //NOTE: the same simple name as Game.Fleet.Ship, which is the whole point of dotted paths
+  public class Ship
+  {
+    public double morale;
+  }
+}
+
+// No bindings and no registration: a name the script mentions is looked up in .NET metadata
+// and turned into symbols on the spot, the way F# reaches C#. The VM gets shims, the emitter
+// writes the real type - see BhlNatives.EnableLazy.
+public class TestCLRLazy : BHL_TestBase
+{
   [Fact]
   public void TestTypeNobodyRegisteredResolvesFromMetadata()
   {
     string bhl = @"
     func float test(int k) {
-      Ship s = new Ship
+      Game.Fleet.Ship s = new Game.Fleet.Ship
       s.hull = 10
       s.tag = ""alpha""
       return s.Hit((float)k)
     }
     ";
 
-    var vm = MakeVM(bhl, t => BhlNatives.EnableLazy(t, typeof(TestCLRLazy)));
+    var vm = MakeVM(bhl, t => BhlNatives.EnableLazy(t, typeof(Game.Fleet.Ship)));
     double vm_res = Execute(vm, "test", Val.NewFlt(3)).Stack.Pop().num;
     CommonChecks(vm);
 
     var ts = new Types();
-    BhlNatives.EnableLazy(ts, typeof(TestCLRLazy));
+    BhlNatives.EnableLazy(ts, typeof(Game.Fleet.Ship));
     var res = Parse(bhl, ts, throw_errors: true).result;
     var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns, BhlNatives.ManifestOf(ts));
 
     //NOTE: the generated code names the real C# type, no marshalling anywhere
-    Assert.Contains("TestCLRLazy.Ship v_s = new TestCLRLazy.Ship()", src);
+    Assert.Contains("Game.Fleet.Ship v_s = new Game.Fleet.Ship()", src);
     Assert.Contains("v_s.Hit(", src);
 
     var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
@@ -55,6 +67,33 @@ public class TestCLRLazy : BHL_TestBase
     Assert.Equal(vm_res, cs_res);
   }
 
+  //NOTE: what dotted paths buy - two types with the same simple name, both reachable
+  [Fact]
+  public void TestSameSimpleNameInTwoNamespaces()
+  {
+    string bhl = @"
+    func float test() {
+      Game.Fleet.Ship a = new Game.Fleet.Ship
+      a.hull = 4
+      Game.Crew.Ship b = new Game.Crew.Ship
+      b.morale = 3
+      return a.hull * 10 + b.morale
+    }
+    ";
+
+    var vm = MakeVM(bhl, t => BhlNatives.EnableLazy(t, typeof(Game.Fleet.Ship)));
+    Assert.Equal(43, Execute(vm, "test").Stack.Pop().num);
+    CommonChecks(vm);
+
+    var ts = new Types();
+    BhlNatives.EnableLazy(ts, typeof(Game.Fleet.Ship));
+    var res = Parse(bhl, ts, throw_errors: true).result;
+    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns, BhlNatives.ManifestOf(ts));
+
+    Assert.Contains("new Game.Fleet.Ship()", src);
+    Assert.Contains("new Game.Crew.Ship()", src);
+  }
+
   //NOTE: native symbols are addressed by position, so what the compiler discovered and what
   //      the runtime registers have to be the same list in the same order
   [Fact]
@@ -62,20 +101,20 @@ public class TestCLRLazy : BHL_TestBase
   {
     string bhl = @"
     func float test() {
-      Dock d = new Dock
+      Game.Fleet.Dock d = new Game.Fleet.Dock
       d.slots = 2
-      Ship s = new Ship
+      Game.Fleet.Ship s = new Game.Fleet.Ship
       s.hull = 1
       return d.slots + s.hull
     }
     ";
 
     var a = new Types();
-    BhlNatives.EnableLazy(a, typeof(TestCLRLazy));
+    BhlNatives.EnableLazy(a, typeof(Game.Fleet.Ship));
     Parse(bhl, a, throw_errors: true);
 
     var b = new Types();
-    BhlNatives.EnableLazy(b, typeof(TestCLRLazy));
+    BhlNatives.EnableLazy(b, typeof(Game.Fleet.Ship));
     Parse(bhl, b, throw_errors: true);
 
     var order_a = BhlNatives.DiscoveredIn(a).Select(t => t.Name).ToList();
@@ -88,11 +127,11 @@ public class TestCLRLazy : BHL_TestBase
   public void TestUnusedTypesAreNeverMade()
   {
     var ts = new Types();
-    BhlNatives.EnableLazy(ts, typeof(TestCLRLazy));
+    BhlNatives.EnableLazy(ts, typeof(Game.Fleet.Ship));
 
     Parse(@"
     func float test() {
-      Ship s = new Ship
+      Game.Fleet.Ship s = new Game.Fleet.Ship
       return s.hull
     }
     ", ts, throw_errors: true);
@@ -104,11 +143,11 @@ public class TestCLRLazy : BHL_TestBase
   public void TestAnUnknownNameIsStillAnError()
   {
     var ts = new Types();
-    BhlNatives.EnableLazy(ts, typeof(TestCLRLazy));
+    BhlNatives.EnableLazy(ts, typeof(Game.Fleet.Ship));
 
     var res = Parse(@"
     func float test() {
-      Submarine s = new Submarine
+      Game.Fleet.Submarine s = new Game.Fleet.Submarine
       return 0
     }
     ", ts).result;
