@@ -71,9 +71,22 @@ public class CsEmitter : AST_Visitor
   Dictionary<Symbol, string> _aliases = new Dictionary<Symbol, string>();
   //NOTE: anywhere the name already means something - this frame, one above it, a holder or a
   //      lambda's alias. Only a name that means nothing yet is being declared
+  string DeclareLocal(Symbol vs)
+  {
+    string n;
+    if(_locals.TryGetValue(vs, out n))
+      return n;
+
+    n = "v_" + Ident(vs.name);
+    for(int i = 2; !_local_names.Add(n); ++i)
+      n = "v_" + Ident(vs.name) + "__" + i;
+    _locals[vs] = n;
+    return n;
+  }
+
   bool Known(Symbol s)
   {
-    if(_aliases.ContainsKey(s) || _held.ContainsKey(s))
+    if(_aliases.ContainsKey(s) || _held.ContainsKey(s) || _locals.ContainsKey(s))
       return true;
     for(var sm = _sm; sm != null; sm = sm.parent)
       if(sm.names.ContainsKey(s))
@@ -81,9 +94,12 @@ public class CsEmitter : AST_Visitor
     return false;
   }
 
-  //NOTE: a lowered foreach never declares its temporaries - the VM just gives them a slot -
-  //      so the first write to an unseen local is what declares it here
-  HashSet<Symbol> _declared = new HashSet<Symbol>();
+  //NOTE: a plain func's locals, by symbol - two sibling scopes may both declare 'i' and they
+  //      are different variables, which one C# method body can't say twice. A lowered foreach
+  //      never declares its temporaries either, so the first write to an unseen one declares
+  //      it here
+  Dictionary<Symbol, string> _locals = new Dictionary<Symbol, string>();
+  HashSet<string> _local_names = new HashSet<string>();
   //NOTE: a defer body is emitted into __Defers, a method of its own, so control can't leave
   //      the frame from inside one
   bool _in_defer;
@@ -470,6 +486,8 @@ public class CsEmitter : AST_Visitor
       return n;
     if(_held.TryGetValue(s, out n))
       return n;
+    if(_locals.TryGetValue(s, out n))
+      return n;
 
     string pfx = "";
     for(var sm = _sm; sm != null; sm = sm.parent)
@@ -765,9 +783,10 @@ public class CsEmitter : AST_Visitor
     Line("{");
     ++_indent;
     //NOTE: a parameter is already declared by the signature
-    _declared.Clear();
+    _locals.Clear();
+    _local_names.Clear();
     for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
-      _declared.Add(fs.TryGetArg(i));
+      DeclareLocal(fs.TryGetArg(i));
     OpenHolder(ast.children[1]);
     //NOTE: child 0 is the params interim, child 1 the body
     Visit(ast.children[1]);
@@ -844,10 +863,12 @@ public class CsEmitter : AST_Visitor
     _in_plain_lambda = false;
     var saved_aliases = _aliases;
     var saved_held = _held;
-    var saved_declared = _declared;
+    var saved_locals = _locals;
+    var saved_local_names = _local_names;
     _aliases = new Dictionary<Symbol, string>();
     _held = new Dictionary<Symbol, string>();
-    _declared = new HashSet<Symbol>();
+    _locals = new Dictionary<Symbol, string>();
+    _local_names = new HashSet<string>();
     _break_labels = new Stack<string>();
     _cont_labels = new Stack<string>();
     _defer_floors = new Stack<int>();
@@ -1006,7 +1027,8 @@ public class CsEmitter : AST_Visitor
       _pending.Add(text);
 
     _in_plain_lambda = saved_plain;
-    _declared = saved_declared;
+    _local_names = saved_local_names;
+    _locals = saved_locals;
     _held = saved_held;
     _aliases = saved_aliases;
     _exprs = saved_exprs;
@@ -1293,8 +1315,8 @@ public class CsEmitter : AST_Visitor
       Line(SMField(t, "v_" + Ident(vs.name), vs, true) + " = default(" + t + ");");
       return;
     }
-    _declared.Add(vs);
-    Line(Mods(vs) + t + " " + Name(vs) + " = default(" + t + ");");
+    Line(Mods(vs) + t + " " + (vs is GlobalVariableSymbol ? Name(vs) : DeclareLocal(vs)) +
+      " = default(" + t + ");");
   }
 
   public override void DoVisit(AST_VarRead ast)
@@ -1348,8 +1370,9 @@ public class CsEmitter : AST_Visitor
       return;
     }
 
-    bool first = !(vs is GlobalVariableSymbol) && _declared.Add(vs);
-    Line((ast.is_decl || first ? Mods(vs) + TypeOf(vs.type.Get()) + " " : "") + Name(vs) + " = " +
+    bool first = !(vs is GlobalVariableSymbol) && !_locals.ContainsKey(vs);
+    string nm = vs is GlobalVariableSymbol ? Name(vs) : DeclareLocal(vs);
+    Line((ast.is_decl || first ? Mods(vs) + TypeOf(vs.type.Get()) + " " : "") + nm + " = " +
       Pop(vs.name) + ";");
   }
 
@@ -1436,7 +1459,6 @@ public class CsEmitter : AST_Visitor
 
   void CloseHolder()
   {
-    _declared.Clear();
     _held.Clear();
     _holder = null;
     _held_cls = null;
@@ -1577,7 +1599,7 @@ public class CsEmitter : AST_Visitor
     ++_indent;
 
     for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
-      _declared.Add(fs.TryGetArg(i));
+      DeclareLocal(fs.TryGetArg(i));
 
     //NOTE: resolved out here, where the enclosing names still mean something
     var alias = new Dictionary<Symbol, string>(_aliases);

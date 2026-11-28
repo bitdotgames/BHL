@@ -1138,6 +1138,51 @@ public class TestCLREmitter : BHL_TestBase
     ", "test", 1);
   }
 
+  //NOTE: two sibling scopes may both declare 'i' and they are different variables, which one
+  //      C# method body can't say twice
+  [Fact]
+  public void TestSameLocalNameInSiblingScopes()
+  {
+    AssertSame(@"
+    func int test(int k) {
+      int s = 0
+      if(k > 0) {
+        int i = 1
+        s = s + i
+      } else {
+        int i = 2
+        s = s + i
+      }
+      {
+        int i = 10
+        s = s + i
+      }
+      for(int i = 0; i < 2; i++) {
+        s = s + 100
+      }
+      return s
+    }
+    ", "test", 1);
+  }
+
+  [Fact]
+  public void TestSameLocalNameInSiblingScopesInACoro()
+  {
+    AssertSameTrace(@"
+    coro func test() {
+      if(true) {
+        int i = 1
+        trace((string)i + "";"")
+      }
+      yield()
+      {
+        string i = ""x""
+        trace(i + "";"")
+      }
+    }
+    ", "test");
+  }
+
   void AssertSame(string bhl, string func_name, params double[] args)
   {
     var r = RunBoth(bhl, func_name, args);
