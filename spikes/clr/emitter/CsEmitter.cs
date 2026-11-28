@@ -59,6 +59,10 @@ public class CsEmitter : AST_Visitor
   //      holder object both the func and the lambda's frame point at, since there's no frame
   //      to reach through and the lambda may outlive the call
   Dictionary<Symbol, string> _held = new Dictionary<Symbol, string>();
+  //NOTE: a plain lambda's captured symbols are its own, so inside its body they have to be
+  //      pointed at whatever the enclosing scope calls them - a C# closure can reach a local
+  //      but not a name that was never declared
+  Dictionary<Symbol, string> _aliases = new Dictionary<Symbol, string>();
   string _holder;
   //NOTE: what the func being emitted returns, so a return knows how many values to take
   IType _ret_type;
@@ -85,9 +89,9 @@ public class CsEmitter : AST_Visitor
     public bool has_this;
     //NOTE: a paral branch's return is the enclosing func's, a lambda's is its own
     public bool own_return;
-    //NOTE: set when the func returns several values - the double channel can't carry them,
-    //      so they ride on the frame in a field of their own
-    public TupleType ret_tuple;
+    //NOTE: set when the double channel can't carry what the func returns - several values,
+    //      an object, a string - so it rides on the frame in a field of its own
+    public string ret_typed;
     //NOTE: the holder class it reaches the enclosing func's captured locals through
     public string holder_cls;
     //NOTE: whether it reaches an enclosing frame at all - a lambda capturing only by copy
@@ -211,6 +215,14 @@ public class CsEmitter : AST_Visitor
       _typerefs[path] = f;
     }
     return f;
+  }
+
+  //NOTE: what a BHL type is in C#, for a tool generating code to sit next to the emitter's
+  public static string TypeNameOf(IType t, NativeManifest manifest = null)
+  {
+    var e = new CsEmitter();
+    e._manifest = manifest;
+    return e.TypeOf(t);
   }
 
   void Line(string s)
@@ -427,6 +439,8 @@ public class CsEmitter : AST_Visitor
   string Name(Symbol s)
   {
     string n;
+    if(_aliases.TryGetValue(s, out n))
+      return n;
     if(_held.TryGetValue(s, out n))
       return n;
 
@@ -437,7 +451,15 @@ public class CsEmitter : AST_Visitor
         return pfx + n;
       pfx += "__p.";
     }
-    return "v_" + s.name;
+    return "v_" + Ident(s.name);
+  }
+
+  //NOTE: a lowered foreach names its temporaries with a '$' in them, which C# won't take
+  static string Ident(string n)
+  {
+    if(n.IndexOf('$') == -1)
+      return n;
+    return n.Replace('$', '_');
   }
 
   void PlanCoroSMs(IAST n)
@@ -532,6 +554,19 @@ public class CsEmitter : AST_Visitor
       pfx += "__p.";
     }
     return "this";
+  }
+
+  //NOTE: what Coro.__val, a double, can hold on its own
+  static bool CarriedByVal(IType t)
+  {
+    //NOTE: a bool isn't a double, so it rides in the typed field like everything else
+    return t == Types.Int || t == Types.Float ||
+           t is EnumSymbolScript || t is EnumSymbolNative;
+  }
+
+  string TypedReturn(IType t)
+  {
+    return t == null || t == Types.Void || CarriedByVal(t) ? null : TypeOf(t);
   }
 
   //NOTE: the way from the current frame to the one a return lands in - the func's own, or
@@ -695,7 +730,7 @@ public class CsEmitter : AST_Visitor
     var sm = new CoroSM();
     sm.cls = cls;
     sm.has_this = _in_method;
-    sm.ret_tuple = fs.GetReturnType() as TupleType;
+    sm.ret_typed = TypedReturn(fs.GetReturnType());
     var prev_sm = _sm;
     _sm = sm;
 
@@ -703,8 +738,8 @@ public class CsEmitter : AST_Visitor
     for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
     {
       var a = fs.TryGetArg(i);
-      string f = SMField(TypeOf(a.type.Get()), "v_" + a.name, a, false);
-      init.Add("__sm." + f + " = v_" + a.name + ";");
+      string f = SMField(TypeOf(a.type.Get()), "v_" + Ident(a.name), a, false);
+      init.Add("__sm." + f + " = v_" + Ident(a.name) + ";");
     }
     sm.taken.Add("__ret");
     init.Add("__sm.__ret = __ret;");
@@ -742,6 +777,8 @@ public class CsEmitter : AST_Visitor
     var saved_conts = _cont_labels;
     var saved_floors = _defer_floors;
     var saved_exprs = _exprs;
+    var saved_aliases = _aliases;
+    _aliases = new Dictionary<Symbol, string>();
     _break_labels = new Stack<string>();
     _cont_labels = new Stack<string>();
     _defer_floors = new Stack<int>();
@@ -772,8 +809,8 @@ public class CsEmitter : AST_Visitor
       Line("public " + parent.cls + " __p;");
     if(sm.holder_cls != null)
       Line("public " + sm.holder_cls + " __h;");
-    if(sm.ret_tuple != null)
-      Line("public " + TypeOf(sm.ret_tuple) + " __valt;");
+    if(sm.ret_typed != null)
+      Line("public " + sm.ret_typed + " __valt;");
     //NOTE: a branch never gets one, but it shares the exit path that writes through it
     Line("public " + RT + ".Ret __ret;");
     Line("public int __state;");
@@ -899,6 +936,7 @@ public class CsEmitter : AST_Visitor
     else
       _pending.Add(text);
 
+    _aliases = saved_aliases;
     _exprs = saved_exprs;
     _defer_floors = saved_floors;
     _cont_labels = saved_conts;
@@ -1116,7 +1154,7 @@ public class CsEmitter : AST_Visitor
       //      itself, so its value stays on its own frame
       string root = Root();
       if(_exprs.Count > 0)
-        Line(root + "__val = " + Pop() + ";");
+        Line(root + (TypedReturn(_ret_type) != null ? "__valt = " : "__val = ") + Pop() + ";");
       if(ReturnsThroughParal())
         Line(root + "__req = true;");
       Line("goto __done;");
@@ -1148,7 +1186,7 @@ public class CsEmitter : AST_Visitor
     }
     if(_sm != null && !(vs is GlobalVariableSymbol))
     {
-      Line(SMField(t, "v_" + vs.name, vs, true) + " = default(" + t + ");");
+      Line(SMField(t, "v_" + Ident(vs.name), vs, true) + " = default(" + t + ");");
       return;
     }
     Line(Mods(vs) + t + " " + Name(vs) + " = default(" + t + ");");
@@ -1174,7 +1212,7 @@ public class CsEmitter : AST_Visitor
   {
     if(f.scope is ClassSymbolNative)
       return EntryOf(f)?.member ?? f.name;
-    return f.scope is ArrayTypeSymbol ? f.name : "v_" + f.name;
+    return f.scope is ArrayTypeSymbol ? f.name : "v_" + Ident(f.name);
   }
 
   public override void DoVisit(AST_VarWrite ast)
@@ -1199,7 +1237,7 @@ public class CsEmitter : AST_Visitor
     }
     if(_sm != null && !(vs is GlobalVariableSymbol))
     {
-      string f = ast.is_decl ? SMField(TypeOf(vs.type.Get()), "v_" + vs.name, vs, true) : Name(vs);
+      string f = ast.is_decl ? SMField(TypeOf(vs.type.Get()), "v_" + Ident(vs.name), vs, true) : Name(vs);
       Line(f + " = " + Pop(vs.name) + ";");
       return;
     }
@@ -1270,11 +1308,17 @@ public class CsEmitter : AST_Visitor
     var sb = new StringBuilder();
     sb.Append(new string(' ', _cls_indent * 2)).Append("public class ").Append(cls).Append('\n');
     sb.Append(new string(' ', _cls_indent * 2)).Append("{\n");
+    var taken = new HashSet<string>();
     foreach(var v in held)
     {
+      //NOTE: two sibling scopes may both declare 'i', and they are different variables
+      string f = "v_" + Ident(v.name);
+      for(int i = 2; !taken.Add(f); ++i)
+        f = "v_" + Ident(v.name) + "__" + i;
+
       sb.Append(new string(' ', (_cls_indent + 1) * 2))
-        .Append("public ").Append(TypeOf(v.type.Get())).Append(" v_").Append(v.name).Append(";\n");
-      _held[v] = _holder + ".v_" + v.name;
+        .Append("public ").Append(TypeOf(v.type.Get())).Append(' ').Append(f).Append(";\n");
+      _held[v] = _holder + "." + f;
     }
     sb.Append(new string(' ', _cls_indent * 2)).Append("}\n");
     _pending.Add(sb.ToString());
@@ -1322,7 +1366,7 @@ public class CsEmitter : AST_Visitor
     var lam = new CoroSM();
     lam.cls = (_sm != null ? _sm.cls : "__L") + "_l" + (_tmp++);
     lam.own_return = true;
-    lam.ret_tuple = fs.GetReturnType() as TupleType;
+    lam.ret_typed = TypedReturn(fs.GetReturnType());
     lam.has_parent_ref = refs.Count > 0 && !via_holder;
     if(via_holder)
       lam.holder_cls = _held_cls;
@@ -1344,7 +1388,10 @@ public class CsEmitter : AST_Visitor
     //      uses - so the body's symbol is pointed at wherever the value actually lives
     var captured = new Dictionary<Symbol, string>();
     foreach(var uv in refs)
-      captured[uv.local] = via_holder ? "__h.v_" + uv.upval.name : "__p." + Name(uv.upval);
+      captured[uv.local] = via_holder
+        ? "__h." + (_held.TryGetValue(uv.upval, out var hn)
+            ? hn.Substring(hn.IndexOf('.') + 1) : "v_" + Ident(uv.upval.name))
+        : "__p." + Name(uv.upval);
 
     if(via_holder)
     {
@@ -1368,7 +1415,7 @@ public class CsEmitter : AST_Visitor
 
     foreach(var uv in copies)
     {
-      string f = SMField(TypeOf(uv.local.type.Get()), "v_" + uv.local.name, uv.local, false);
+      string f = SMField(TypeOf(uv.local.type.Get()), "v_" + Ident(uv.local.name), uv.local, false);
       decls.Add(TypeOf(uv.local.type.Get()) + " " + f);
       init.Add("__sm." + f + " = " + f + ";");
     }
@@ -1379,7 +1426,7 @@ public class CsEmitter : AST_Visitor
     for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
     {
       var a = fs.TryGetArg(i);
-      string f = SMField(TypeOf(a.type.Get()), "v_" + a.name, a, false);
+      string f = SMField(TypeOf(a.type.Get()), "v_" + Ident(a.name), a, false);
       decls.Add(TypeOf(a.type.Get()) + " " + f);
       init.Add("__sm." + f + " = " + f + ";");
       ps.Add(TypeOf(a.type.Get()) + " " + f);
@@ -1391,7 +1438,7 @@ public class CsEmitter : AST_Visitor
 
     call_args.AddRange(copy_args);
     for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
-      call_args.Add("v_" + fs.TryGetArg(i).name);
+      call_args.Add("v_" + Ident(fs.TryGetArg(i).name));
 
     _exprs.Push("(" + string.Join(", ", ps) + ") => " +
       mk + "(" + string.Join(", ", call_args) + ")");
@@ -1420,15 +1467,23 @@ public class CsEmitter : AST_Visitor
     Line("{");
     ++_indent;
 
+    //NOTE: resolved out here, where the enclosing names still mean something
+    var alias = new Dictionary<Symbol, string>(_aliases);
+    foreach(var uv in ast.upvals)
+      alias[uv.local] = Name(uv.upval);
+
     bool was_coro = _in_coro;
     var was_ret = _ret_type;
     //NOTE: its own stack - the body is emitted inline, and whatever the caller already pushed
     //      for the surrounding call must not be reachable from inside it
     var saved_exprs = _exprs;
+    var saved_alias = _aliases;
     _exprs = new Stack<string>();
+    _aliases = alias;
     _in_coro = false;
     _ret_type = fs.GetReturnType();
     Visit(ast.children[1]);
+    _aliases = saved_alias;
     _exprs = saved_exprs;
     _in_coro = was_coro;
     _ret_type = was_ret;
@@ -1691,10 +1746,33 @@ public class CsEmitter : AST_Visitor
       case ConstType.INT:  _exprs.Push(((long)ast.nval).ToString()); break;
       case ConstType.FLT:  _exprs.Push(ast.nval.ToString(System.Globalization.CultureInfo.InvariantCulture) + "d"); break;
       case ConstType.BOOL: _exprs.Push(ast.nval == 1 ? "true" : "false"); break;
-      case ConstType.STR:  _exprs.Push("\"" + ast.sval.Replace("\"", "\\\"") + "\""); break;
+      //NOTE: a BHL string may hold newlines and backslashes, which can't go into the source
+      //      as they are
+      case ConstType.STR:  _exprs.Push(Quote(ast.sval)); break;
       case ConstType.NIL:  _exprs.Push("null"); break;
       default: throw new NotSupported("literal " + ast.type);
     }
+  }
+
+  static string Quote(string s)
+  {
+    var sb = new StringBuilder(s.Length + 2);
+    sb.Append('"');
+    foreach(var c in s)
+    {
+      switch(c)
+      {
+        case '\\': sb.Append("\\\\"); break;
+        case '"':  sb.Append("\\\""); break;
+        case '\n': sb.Append("\\n"); break;
+        case '\r': sb.Append("\\r"); break;
+        case '\t': sb.Append("\\t"); break;
+        case '\0': sb.Append("\\0"); break;
+        default: sb.Append(c); break;
+      }
+    }
+    sb.Append('"');
+    return sb.ToString();
   }
 
   static string OpOf(EnumBinaryOp op)
@@ -1787,9 +1865,9 @@ public class CsEmitter : AST_Visitor
       //NOTE: the value has to be copied out before Dispose, the next call reuses the frame
       var crt = fs.GetReturnType();
       string v = null;
-      if(crt is TupleType ctup)
+      if(TypedReturn(crt) != null)
       {
-        v = SMField(TypeOf(ctup), "__v" + (_tmp++), null, true);
+        v = SMField(TypeOf(crt), "__v" + (_tmp++), null, true);
         Line(v + " = " + co + ".__valt;");
       }
       else if(crt != Types.Void)
@@ -1885,7 +1963,8 @@ public class CsEmitter : AST_Visitor
     string read = pop != null
       ? RT + ".Natives." + pop + "()"
       : "((" + TypeOf(t) + ")" + RT + ".Natives.PopObj())";
-    if(t == Types.Int)
+    //NOTE: the stack hands back a double, and an int or an enum is a long on this side
+    if(TypeOf(t) == "long")
       read = "(long)" + read;
 
     if(_sm != null)
@@ -2020,7 +2099,10 @@ public class CsEmitter : AST_Visitor
     {
       var pair = (AST_JsonPair)c;
       VisitChildren(pair);
-      inits.Add("v_" + pair.name + " = " + Pop());
+      //NOTE: a native class keeps its own member names, only a script one is prefixed
+      var fld = (ast.type as ClassSymbol)?.Resolve(pair.name) as FieldSymbol;
+      string member = fld != null ? MemberName(fld) : "v_" + Ident(pair.name);
+      inits.Add(member + " = " + Pop());
     }
     _exprs.Push("new " + TypeOf(ast.type) + "() { " + string.Join(", ", inits) + " }");
   }
