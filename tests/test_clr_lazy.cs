@@ -94,6 +94,64 @@ public class TestCLRLazy : BHL_TestBase
     Assert.Contains("new Game.Crew.Ship()", src);
   }
 
+  //NOTE: 'using' needs nothing special - it resolves a path to a namespace and links it, and
+  //      a lazily made namespace is a namespace. The link carries the hook with it, so a name
+  //      it has never seen still resolves through the prefix it was made with
+  [Fact]
+  public void TestUsingShortensThePath()
+  {
+    string bhl = @"
+    using Game.Fleet
+
+    func float test() {
+      Ship s = new Ship
+      s.hull = 9
+      return s.Hit(2)
+    }
+    ";
+
+    var vm = MakeVM(bhl, t => BhlNatives.EnableLazy(t, typeof(Game.Fleet.Ship)));
+    Assert.Equal(7, Execute(vm, "test").Stack.Pop().num);
+    CommonChecks(vm);
+
+    var ts = new Types();
+    BhlNatives.EnableLazy(ts, typeof(Game.Fleet.Ship));
+    var res = Parse(bhl, ts, throw_errors: true).result;
+    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns, BhlNatives.ManifestOf(ts));
+
+    //NOTE: the script says Ship, the generated code still names the real type
+    Assert.Contains("new Game.Fleet.Ship()", src);
+  }
+
+  [Fact]
+  public void TestUsingAlias()
+  {
+    string bhl = @"
+    using f = Game.Fleet
+    using c = Game.Crew
+
+    func float test() {
+      f.Ship a = new f.Ship
+      a.hull = 4
+      c.Ship b = new c.Ship
+      b.morale = 3
+      return a.hull * 10 + b.morale
+    }
+    ";
+
+    var vm = MakeVM(bhl, t => BhlNatives.EnableLazy(t, typeof(Game.Fleet.Ship)));
+    Assert.Equal(43, Execute(vm, "test").Stack.Pop().num);
+    CommonChecks(vm);
+
+    var ts = new Types();
+    BhlNatives.EnableLazy(ts, typeof(Game.Fleet.Ship));
+    var res = Parse(bhl, ts, throw_errors: true).result;
+    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns, BhlNatives.ManifestOf(ts));
+
+    Assert.Contains("new Game.Fleet.Ship()", src);
+    Assert.Contains("new Game.Crew.Ship()", src);
+  }
+
   //NOTE: native symbols are addressed by position, so what the compiler discovered and what
   //      the runtime registers have to be the same list in the same order
   [Fact]
