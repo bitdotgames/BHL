@@ -796,6 +796,54 @@ public class TestCLREmitter : BHL_TestBase
     ", "test");
   }
 
+  //NOTE: an explicit capture list is a copy, so the lambda needs no enclosing frame and can
+  //      be made in a plain func - drm's 'start(coro func() [prefab, delay] {..})'
+  [Fact]
+  public void TestCoroLambdaCapturingByCopyInAPlainFunc()
+  {
+    AssertSameTrace(@"
+    coro func run(coro func() fn) {
+      yield fn()
+    }
+
+    func coro func() make(int seed) {
+      int n = seed * 10
+      return coro func() [n] {
+        yield()
+        trace(""n="" + (string)n + "";"")
+      }
+    }
+
+    coro func test() {
+      coro func() fn = make(4)
+      yield run(fn)
+      yield run(fn)
+    }
+    ", "test");
+  }
+
+  //NOTE: a copy is read when the lambda is made, not when it runs
+  [Fact]
+  public void TestCopyCaptureIsReadAtCreation()
+  {
+    AssertSameTrace(@"
+    coro func run(coro func() fn) {
+      yield fn()
+    }
+
+    coro func test() {
+      int n = 1
+      coro func() fn = coro func() [n] {
+        yield()
+        trace(""saw="" + (string)n + "";"")
+      }
+      n = 99
+      yield run(fn)
+      trace(""n="" + (string)n + "";"")
+    }
+    ", "test");
+  }
+
   void AssertSame(string bhl, string func_name, params double[] args)
   {
     var r = RunBoth(bhl, func_name, args);

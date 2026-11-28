@@ -74,9 +74,13 @@ public class CsEmitter : AST_Visitor
     public bool has_this;
     //NOTE: a paral branch's return is the enclosing func's, a lambda's is its own
     public bool own_return;
+    //NOTE: whether it reaches an enclosing frame at all - a lambda capturing only by copy
+    //      doesn't, which is what lets one be made in a plain func and outlive the call
+    public bool has_parent_ref;
   }
 
-  //NOTE: generated classes for paral branches, written out next to the func they belong to
+  //NOTE: generated classes for paral branches and coro lambdas, written out next to the func
+  //      they belong to
   List<string> _pending = new List<string>();
 
   const string RT = "bhl.spike.clr.BhlRt";
@@ -379,6 +383,15 @@ public class CsEmitter : AST_Visitor
         PlanCoroSMs(c);
   }
 
+  void FlushPending(string first = null)
+  {
+    if(first != null)
+      _out.Append(first);
+    foreach(var t in _pending)
+      _out.Append(t);
+    _pending.Clear();
+  }
+
   string SMField(string type, string prefix, Symbol s, bool reset)
   {
     string n;
@@ -584,6 +597,8 @@ public class CsEmitter : AST_Visitor
     Visit(ast.children[1]);
     --_indent;
     Line("}");
+    //NOTE: a coro lambda made in here is a class of its own, written out next to the func
+    FlushPending();
 
     _in_coro = was_coro;
   }
@@ -619,21 +634,22 @@ public class CsEmitter : AST_Visitor
 
     //NOTE: a virtual coro method can't return its own frame class, an override's would be a
     //      different type - so every coro method hands back the base
+    sm.has_parent_ref = false;
     EmitSMClass(sm, ast.children[1], arg_decls, init, fs.name, prev_sm,
       sm.has_this ? mods : "public static ",
-      sm.has_this ? RT + ".Coro" : cls);
+      sm.has_this ? RT + ".Coro" : cls, top: true);
   }
 
   //NOTE: one generated frame class - the body first, because only emitting it reveals which
   //      locals, child coros and defers it needs
   void EmitSMClass(CoroSM sm, IAST body_ast, List<string> arg_decls, List<string> init,
-    string factory, CoroSM parent, string factory_mods, string factory_ret)
+    string factory, CoroSM parent, string factory_mods, string factory_ret, bool top)
   {
     var prev_sm = _sm;
     _sm = sm;
     sm.parent = parent;
     sm.has_defers = Contains(body_ast, n => n is AST_Defer);
-    sm.needs_req = (parent == null || sm.own_return) &&
+    sm.needs_req = (!sm.has_parent_ref || sm.own_return) &&
       Contains(body_ast, n => n is AST_Paral || n is AST_ParalAll);
 
     //NOTE: a branch body is emitted inline inside its parent's, but its breaks and continues
@@ -651,7 +667,7 @@ public class CsEmitter : AST_Visitor
     //NOTE: the body is emitted first because only then is the field list known
     var saved_out = _out;
     int saved_indent = _indent;
-    if(parent == null)
+    if(top)
       _cls_indent = saved_indent;
     _out = new StringBuilder();
     _indent = _cls_indent + 2;
@@ -668,7 +684,7 @@ public class CsEmitter : AST_Visitor
     ++_indent;
     foreach(var f in sm.fields)
       Line(f);
-    if(parent != null)
+    if(sm.has_parent_ref)
       Line("public " + parent.cls + " __p;");
     //NOTE: a branch never gets one, but it shares the exit path that writes through it
     Line("public " + RT + ".Ret __ret;");
@@ -790,13 +806,8 @@ public class CsEmitter : AST_Visitor
     _out = saved_out;
     _indent = saved_indent;
 
-    if(parent == null)
-    {
-      _out.Append(text);
-      foreach(var t in _pending)
-        _out.Append(t);
-      _pending.Clear();
-    }
+    if(top)
+      FlushPending(text);
     else
       _pending.Add(text);
 
@@ -1117,29 +1128,63 @@ public class CsEmitter : AST_Visitor
   //          native that runs it within the call - holds, a stored one wouldn't
   void EmitCoroLambda(AST_LambdaDecl ast)
   {
-    if(_sm == null)
-      throw new NotSupported("a coro lambda outside a coro func");
-
     var fs = ast.symbol;
+
+    //NOTE: an explicit capture list is a copy, anything else is by reference. A copy becomes
+    //      a field of the frame, read once when it's made, so such a lambda needs no
+    //      enclosing frame and may outlive the call - which is what start(..) does with one
+    var copies = new List<AST_UpVal>();
+    var refs = new List<AST_UpVal>();
+    foreach(var uv in ast.upvals)
+      (uv.mode == UpvalMode.COPY ? copies : refs).Add(uv);
+
+    if(refs.Count > 0 && _sm == null)
+      throw new NotSupported("a coro lambda capturing by reference outside a coro func");
+
     var lam = new CoroSM();
-    lam.cls = _sm.cls + "_l" + (_tmp++);
+    lam.cls = (_sm != null ? _sm.cls : "__L") + "_l" + (_tmp++);
     lam.own_return = true;
+    lam.has_parent_ref = refs.Count > 0;
     string mk = "__mk" + (_tmp++);
 
-    var decls = new List<string>() { _sm.cls + " __p" };
-    var init = new List<string>() { "__sm.__p = __p;" };
+    var decls = new List<string>();
+    var init = new List<string>();
     var ps = new List<string>();
+    var call_args = new List<string>();
 
-    //NOTE: a captured variable is a symbol of the lambda's own, so it has to be pointed at
-    //      the enclosing frame's field - resolved here, while _sm is still that frame
+    if(lam.has_parent_ref)
+    {
+      decls.Add(_sm.cls + " __p");
+      init.Add("__sm.__p = __p;");
+      call_args.Add("this");
+    }
+
     //NOTE: 'upval' is the symbol the enclosing scope knows, 'local' the one the lambda body
-    //      uses - so the body's symbol points at the enclosing frame's field
+    //      uses - so the body's symbol is pointed at wherever the value actually lives
     var captured = new Dictionary<Symbol, string>();
-    foreach(var uv in ast.upvals)
+    foreach(var uv in refs)
       captured[uv.local] = "__p." + Name(uv.upval);
+
+    //NOTE: read where the lambda is made, not where the frame is - the delegate closes over
+    //      this local, so a later write to the original doesn't reach it
+    var copy_args = new List<string>();
+    foreach(var uv in copies)
+    {
+      string c = "__c" + (_tmp++);
+      Line("var " + c + " = " + Name(uv.upval) + ";");
+      copy_args.Add(c);
+    }
 
     var prev = _sm;
     _sm = lam;
+
+    foreach(var uv in copies)
+    {
+      string f = SMField(TypeOf(uv.local.type.Get()), "v_" + uv.local.name, uv.local, false);
+      decls.Add(TypeOf(uv.local.type.Get()) + " " + f);
+      init.Add("__sm." + f + " = " + f + ";");
+    }
+
     foreach(var kv in captured)
       lam.names[kv.Key] = kv.Value;
 
@@ -1153,9 +1198,10 @@ public class CsEmitter : AST_Visitor
     }
     _sm = prev;
 
-    EmitSMClass(lam, ast.children[1], decls, init, mk, _sm, "public static ", lam.cls);
+    EmitSMClass(lam, ast.children[1], decls, init, mk, _sm, "public static ", lam.cls,
+      top: false);
 
-    var call_args = new List<string>() { "this" };
+    call_args.AddRange(copy_args);
     for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
       call_args.Add("v_" + fs.TryGetArg(i).name);
 
@@ -1650,10 +1696,11 @@ public class CsEmitter : AST_Visitor
       br.cls = _sm.cls + "_b" + (_tmp++);
       string mk = "__mk" + (_tmp++);
 
+      br.has_parent_ref = true;
       EmitSMClass(br, ast.children[i],
         new List<string>() { _sm.cls + " __p" },
         new List<string>() { "__sm.__p = __p;" },
-        mk, _sm, "public static ", br.cls);
+        mk, _sm, "public static ", br.cls, top: false);
 
       string f = SMField(br.cls, "__br" + (_tmp++), null, true);
       _sm.children.Add(f);
