@@ -1359,9 +1359,14 @@ public class CsEmitter : AST_Visitor
 
     bool was_coro = _in_coro;
     var was_ret = _ret_type;
+    //NOTE: its own stack - the body is emitted inline, and whatever the caller already pushed
+    //      for the surrounding call must not be reachable from inside it
+    var saved_exprs = _exprs;
+    _exprs = new Stack<string>();
     _in_coro = false;
     _ret_type = fs.GetReturnType();
     Visit(ast.children[1]);
+    _exprs = saved_exprs;
     _in_coro = was_coro;
     _ret_type = was_ret;
 

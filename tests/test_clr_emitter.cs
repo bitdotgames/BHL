@@ -1001,6 +1001,28 @@ public class TestCLREmitter : BHL_TestBase
     ", "test", 5);
   }
 
+  //NOTE: a lambda body is emitted inline, so it needs its own expression stack - otherwise
+  //      it can consume what the surrounding call already pushed
+  [Fact]
+  public void TestLambdaArgAfterAnotherArg()
+  {
+    AssertSameTrace(@"
+    func run(int n, func() fn) {
+      trace((string)n + "";"")
+      fn()
+    }
+
+    coro func test() {
+      int k = 3
+      run(7, func() [k] {
+        trace(""in"" + (string)k + "";"")
+      })
+      yield()
+      trace(""done;"")
+    }
+    ", "test");
+  }
+
   void AssertSame(string bhl, string func_name, params double[] args)
   {
     var r = RunBoth(bhl, func_name, args);
