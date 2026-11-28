@@ -122,6 +122,70 @@ public class TestCLREmitterPerf : BHL_TestBase
     ret.val = r1.val + r2.val;
   }
 
+  //NOTE: what the emitter could emit instead of 'yield' - an explicit state machine class,
+  //      pooled, carrying its own return value. Resumable like an iterator, but rentable.
+  class FibCoro
+  {
+    [ThreadStatic]
+    static System.Collections.Generic.Stack<FibCoro> _pool;
+
+    int _state;
+    long _x;
+    double _r1;
+    FibCoro _child;
+    public double ret;
+
+    public static FibCoro Get(long x)
+    {
+      var p = _pool ?? (_pool = new System.Collections.Generic.Stack<FibCoro>());
+      var c = p.Count > 0 ? p.Pop() : new FibCoro();
+      c._state = 0; c._x = x; c._r1 = 0; c._child = null; c.ret = 0;
+      return c;
+    }
+
+    public void Dispose()
+    {
+      if(_child != null) { _child.Dispose(); _child = null; }
+      (_pool ?? (_pool = new System.Collections.Generic.Stack<FibCoro>())).Push(this);
+    }
+
+    public bool MoveNext()
+    {
+      switch(_state)
+      {
+        case 0:
+          if(_x == 0) { ret = 0; return false; }
+          if(_x == 1) { ret = 1; return false; }
+          _child = Get(_x - 1);
+          _state = 1;
+          goto case 1;
+        case 1:
+          if(_child.MoveNext()) return true;
+          _r1 = _child.ret;
+          _child.Dispose(); _child = null;
+          _child = Get(_x - 2);
+          _state = 2;
+          goto case 2;
+        case 2:
+          if(_child.MoveNext()) return true;
+          ret = _r1 + _child.ret;
+          _child.Dispose(); _child = null;
+          return false;
+      }
+      return false;
+    }
+  }
+
+  static double RunFibCoro(long n)
+  {
+    var c = FibCoro.Get(n);
+    while(c.MoveNext())
+    {}
+    double v = c.ret;
+    c.Dispose();
+    return v;
+  }
+
   void RunCoro()
   {
     const int N = 20;
@@ -164,6 +228,10 @@ public class TestCLREmitterPerf : BHL_TestBase
     _o.WriteLine($"  generated C# {t_gen,8:F3} ms   {t_vm / t_gen,6:F1}x");
     _o.WriteLine($"  hand C# coro {t_hand,8:F3} ms   {t_vm / t_hand,6:F1}x");
 
+    Assert.Equal(6765, RunFibCoro(N));
+    double t_sm = Time(() => RunFibCoro(N), ITERS);
+    _o.WriteLine($"  pooled SM    {t_sm,8:F3} ms   {t_vm / t_sm,6:F1}x");
+
     //NOTE: 2*fib(N+1)-1 = 21891 fib calls for N=20
     long a_vm = Alloc(() => vm.Execute(fs, N));
     const int CALLS = 21891;
@@ -183,6 +251,9 @@ public class TestCLREmitterPerf : BHL_TestBase
 
     long a_ret = Alloc(() => { var r = new BhlRt.Ret(); GC.KeepAlive(r); });
     long a_iter = Alloc(() => { var c = HandCoro(0, null); GC.KeepAlive(c); });
+    long a_sm = Alloc(() => RunFibCoro(N));
+    _o.WriteLine($"  bytes/run    pooled SM {a_sm}");
+
     long a_gen_iter = Alloc(() => { var c = gen_co(0, null); GC.KeepAlive(c); });
     _o.WriteLine($"  Ret {a_ret}   hand iterator {a_iter}   generated iterator {a_gen_iter}");
   }

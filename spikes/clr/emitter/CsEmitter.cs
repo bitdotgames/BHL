@@ -629,7 +629,7 @@ public class CsEmitter : AST_Visitor
         throw new NotSupported("calling a coro from a plain func");
 
       string r = "__r" + (_tmp++);
-      Line("var " + r + " = new " + RT + ".Ret();");
+      Line("var " + r + " = " + RT + ".Ret.Get();");
       args = args.Concat(new string[] { r }).ToArray();
 
       string co = "__co" + (_tmp++);
@@ -639,7 +639,9 @@ public class CsEmitter : AST_Visitor
       Line("finally { " + co + ".Dispose(); }");
 
       if(fs.GetReturnType() != Types.Void)
-        _exprs.Push(r + ".val");
+        _exprs.Push(RT + ".Ret.Take(" + r + ")");
+      else
+        Line(RT + ".Ret.Take(" + r + ");");
       return;
     }
 

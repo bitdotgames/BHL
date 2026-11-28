@@ -15,6 +15,27 @@ public static class BhlRt
   public class Ret
   {
     public double val;
+
+    //NOTE: a call site rents one per call and returns it once the value is read, so a steady
+    //      state coro allocates only its iterators - [ThreadStatic] since a VM runs on one thread
+    [ThreadStatic]
+    static Stack<Ret> _pool;
+
+    public static Ret Get()
+    {
+      var p = _pool ?? (_pool = new Stack<Ret>());
+      return p.Count > 0 ? p.Pop() : new Ret();
+    }
+
+    //NOTE: reads the value and returns the Ret in one expression, so the call site needs no
+    //      local for it - a local would be hoisted into the iterator and cost more than the Ret
+    public static double Take(Ret r)
+    {
+      double v = r.val;
+      r.val = 0;
+      (_pool ?? (_pool = new Stack<Ret>())).Push(r);
+      return v;
+    }
   }
 
   //NOTE: steps each branch once per tick, ends when one of them does, disposes the rest -
