@@ -175,6 +175,9 @@ public class CsEmitter : AST_Visitor
     if(t == Types.String) return "string";
     if(t is ArrayTypeSymbol arr) return "List<" + TypeOf(arr.item_type.Get()) + ">";
     if(t is ClassSymbolScript cs) return cs.name;
+    //NOTE: a native type is simply itself - the generated code names the real C# type
+    if(t is ClassSymbolNative cn && cn.GetNativeType() != null)
+      return cn.GetNativeType().FullName.Replace("+", ".");
     if(t is InterfaceSymbolScript isy) return isy.name;
     //shortcut: enums are plain longs since the AST folds items to int literals, upgrade when
     //          a named C# enum is needed for interop
@@ -862,10 +865,11 @@ public class CsEmitter : AST_Visitor
   //NOTE: a module level var becomes a field of the static class, a local stays a local
   static string Mods(VariableSymbol vs) { return vs is GlobalVariableSymbol ? "public static " : ""; }
 
-  //NOTE: an array's Count is a field on the native type, and C#'s List spells it the same
+  //NOTE: a native member keeps its own name, only a script one is prefixed - an array's Count
+  //      is a native field and C#'s List spells it the same
   static string MemberName(FieldSymbol f)
   {
-    return f.scope is ArrayTypeSymbol ? f.name : "v_" + f.name;
+    return f.scope is ArrayTypeSymbol || f.scope is ClassSymbolNative ? f.name : "v_" + f.name;
   }
 
   public override void DoVisit(AST_VarWrite ast)
@@ -1112,7 +1116,14 @@ public class CsEmitter : AST_Visitor
       return;
     }
 
-    var call = inst + "." + fs.name + "(" + string.Join(", ", args) + ")";
+    //NOTE: a reflected method may have been renamed on the way in, so its C# name comes from
+    //      the method itself. A built in native like an array's Add has no MethodInfo and its
+    //      name is already the C# one
+    string member = fs.name;
+    if(fs is FuncSymbolNative nm)
+      member = BhlNatives.MethodOf(nm)?.Name ?? fs.name;
+
+    var call = inst + "." + member + "(" + string.Join(", ", args) + ")";
 
     if(fs.GetReturnType() == Types.Void)
       Line(call + ";");

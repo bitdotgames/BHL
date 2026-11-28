@@ -29,15 +29,22 @@ public class TestCLRNatives : BHL_TestBase
     public static void nat_trace(string s) { log.Append(s); }
   }
 
+  static void RegisterAll(Types ts)
+  {
+    BhlNatives.RegisterClass(ts, typeof(Unit));
+    BhlNatives.RegisterClass(ts, typeof(Pair));
+    BhlNatives.Register(ts, typeof(Host));
+  }
+
   (double vm, double cs, string src) RunBoth(string bhl, string fn, params double[] args)
   {
     var ts = new Types();
-    BhlNatives.Register(ts, typeof(Host));
+    RegisterAll(ts);
     var res = Parse(bhl, ts).result;
     var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
 
     Host.log.Clear();
-    var vm = MakeVM(bhl, t => BhlNatives.Register(t, typeof(Host)));
+    var vm = MakeVM(bhl, t => RegisterAll(t));
     var fb = args.Length == 0
       ? Execute(vm, fn)
       : Execute(vm, fn, Array.ConvertAll(args, a => Val.NewFlt(a)));
@@ -132,6 +139,76 @@ public class TestCLRNatives : BHL_TestBase
 
     Assert.Equal(Math.Sqrt(16) + Math.Floor(2.7), vm_res);
     Assert.Equal(vm_res, cs_res);
+  }
+
+  // Nobody wrote a binding for this either - it's just a C# class.
+  public class Unit
+  {
+    public double hp;
+    public string name = "";
+    public long Level { get; set; }
+
+    public double Damage(double amount)
+    {
+      hp = hp - amount;
+      return hp;
+    }
+
+    public string Describe() { return name + ":" + hp; }
+  }
+
+  public struct Pair
+  {
+    public double a;
+    public double b;
+
+    public double Sum() { return a + b; }
+  }
+
+  [Fact]
+  public void TestInstanceClassFieldsAndMethods()
+  {
+    AssertSame(@"
+    func float test(int k) {
+      Unit u = new Unit
+      u.hp = 100
+      u.name = ""orc""
+      u.Level = (int)k
+      float left = u.Damage((float)k * 10)
+      trace(u.Describe() + "";"")
+      return left + (float)u.Level
+    }
+    ", "test", 3);
+  }
+
+  [Fact]
+  public void TestNativeStruct()
+  {
+    AssertSame(@"
+    func float test(int k) {
+      Pair p = new Pair
+      p.a = (float)k
+      p.b = 2
+      return p.Sum()
+    }
+    ", "test", 5);
+  }
+
+  [Fact]
+  public void TestNativeTypeFlowsThroughCsCode()
+  {
+    var r = RunBoth(@"
+    func float test(int k) {
+      Unit u = new Unit
+      u.hp = (float)k
+      return u.Damage(1)
+    }
+    ", "test", 9);
+
+    //NOTE: the generated code names the real C# type and its real members
+    Assert.Contains("TestCLRNatives.Unit v_u = new TestCLRNatives.Unit()", r.src);
+    Assert.Contains("v_u.Damage(", r.src);
+    Assert.Contains("v_u.hp =", r.src);
   }
 
   //NOTE: the friction that matters - .NET overloads by signature and BHL doesn't, so a name

@@ -30,6 +30,20 @@ public static class BhlNatives
   static Dictionary<FuncSymbolNative, MethodInfo> _methods =
     new Dictionary<FuncSymbolNative, MethodInfo>();
 
+  //NOTE: per Types, since each one gets its own symbols - a C# type already handed over to
+  //      this Types, so another one can take it as an argument
+  //shortcut: never pruned, so a long lived process accumulates an entry per Types
+  static Dictionary<Types, Dictionary<Type, ClassSymbolNative>> _classes =
+    new Dictionary<Types, Dictionary<Type, ClassSymbolNative>>();
+
+  static Dictionary<Type, ClassSymbolNative> ClassesOf(Types ts)
+  {
+    Dictionary<Type, ClassSymbolNative> m;
+    if(!_classes.TryGetValue(ts, out m))
+      _classes[ts] = m = new Dictionary<Type, ClassSymbolNative>();
+    return m;
+  }
+
   public static MethodInfo MethodOf(FuncSymbolNative n)
   {
     MethodInfo m;
@@ -47,8 +61,29 @@ public static class BhlNatives
     else if(t == typeof(double)) pt = ts.T("float");
     else if(t == typeof(string)) pt = ts.T("string");
     else if(t == typeof(bool)) pt = ts.T("bool");
+    else if(ClassesOf(ts).TryGetValue(t, out var cl)) pt = new ProxyType(cl);
     else return false;
     return true;
+  }
+
+  //NOTE: a C# value in and out of a Val. A struct boxes on the way in, which is what the
+  //      VM's own ValHolder exists to avoid - the emitter's side never boxes either way
+  static Val ToVal(Type t, object o, IType bhl_type)
+  {
+    if(t == typeof(long)) return Val.NewInt((long)o);
+    if(t == typeof(double)) return Val.NewFlt((double)o);
+    if(t == typeof(bool)) return Val.NewBool((bool)o);
+    if(t == typeof(string)) return Val.NewStr((string)o);
+    return Val.NewObj(o, bhl_type);
+  }
+
+  static object FromVal(Type t, Val v)
+  {
+    if(t == typeof(long)) return (long)v.num;
+    if(t == typeof(double)) return v.num;
+    if(t == typeof(bool)) return v.bval;
+    if(t == typeof(string)) return v.str;
+    return v.obj;
   }
 
   static bool IsUsable(Types ts, MethodInfo m)
@@ -62,10 +97,17 @@ public static class BhlNatives
     return true;
   }
 
-  //NOTE: no attribute needed - every public static method whose signature maps onto BHL's
-  //      types is callable. [BhlFunc] only renames one
+  //NOTE: no attribute needed - every public member whose signature maps onto BHL's types is
+  //      callable. [BhlFunc] only renames one
   public static void Register(Types ts, Type host)
   {
+    //NOTE: a static class has nothing to instantiate, so its methods become global funcs
+    if(!(host.IsAbstract && host.IsSealed))
+    {
+      RegisterClass(ts, host);
+      return;
+    }
+
     var all = host.GetMethods(BindingFlags.Public | BindingFlags.Static);
 
     //NOTE: BHL has no overloading, so a name carrying more than one usable signature is
@@ -102,6 +144,126 @@ public static class BhlNatives
       ts.ns.Define(fn);
       _methods[fn] = m;
     }
+  }
+
+  //NOTE: the symbol is defined and remembered before its members are added, so a method of
+  //      the type can take or return the type itself
+  public static ClassSymbolNative RegisterClass(Types ts, Type host)
+  {
+    ClassSymbolNative existing;
+    if(ClassesOf(ts).TryGetValue(host, out existing))
+      return existing;
+
+    var ctor = host.GetConstructor(Type.EmptyTypes);
+    var cl = new ClassSymbolNative(new Origin(), host.Name, host,
+      delegate(VM.ExecState exec, ref Val v, IType type)
+      {
+        if(ctor == null && !host.IsValueType)
+          throw new Exception("'" + host.Name + "' has no parameterless constructor");
+        v.SetObj(Activator.CreateInstance(host), type);
+      }
+    );
+
+    ts.ns.Define(cl);
+    ClassesOf(ts)[host] = cl;
+
+    foreach(var f in host.GetFields(BindingFlags.Public | BindingFlags.Instance))
+      DefineField(ts, cl, f.FieldType, f.Name,
+        o => f.GetValue(o), (o, v) => f.SetValue(o, v));
+
+    foreach(var p in host.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+    {
+      if(p.GetIndexParameters().Length > 0 || p.GetMethod == null || !p.GetMethod.IsPublic)
+        continue;
+      var setter = p.SetMethod != null && p.SetMethod.IsPublic ? p : null;
+      DefineField(ts, cl, p.PropertyType, p.Name,
+        o => p.GetValue(o), setter == null ? (Action<object, object>)null : (o, v) => p.SetValue(o, v));
+    }
+
+    DefineMethods(ts, cl, host,
+      host.GetMethods(BindingFlags.Public | BindingFlags.Instance));
+
+    cl.Setup();
+    return cl;
+  }
+
+  static void DefineField(Types ts, ClassSymbolNative cl, Type t, string name,
+    Func<object, object> get, Action<object, object> set)
+  {
+    ProxyType pt;
+    if(!TryBhlType(ts, t, out pt))
+      return;
+
+    var fld = new FieldSymbol(new Origin(), name, pt,
+      delegate(VM.ExecState exec, Val ctx, ref Val v, FieldSymbol _)
+      {
+        v = ToVal(t, get(ctx.obj), pt.Get());
+      },
+      set == null ? (FieldSymbol.FieldSetter)null :
+      delegate(VM.ExecState exec, ref Val ctx, Val v, FieldSymbol _)
+      {
+        //NOTE: a boxed struct is mutated through the box, so it has to go back into the Val
+        var o = ctx.obj;
+        set(o, FromVal(t, v));
+        ctx.SetObj(o, ctx.type);
+      }
+    );
+    cl.Define(fld);
+  }
+
+  static void DefineMethods(Types ts, ClassSymbolNative cl, Type host, MethodInfo[] all)
+  {
+    var seen = new Dictionary<string, int>();
+    foreach(var m in all)
+    {
+      if(m.IsSpecialName || !IsUsable(ts, m))
+        continue;
+      string n = m.GetCustomAttribute<BhlFuncAttribute>()?.name ?? m.Name;
+      seen[n] = seen.TryGetValue(n, out var c) ? c + 1 : 1;
+    }
+
+    foreach(var m in all)
+    {
+      if(m.IsSpecialName || !IsUsable(ts, m))
+        continue;
+
+      string name = m.GetCustomAttribute<BhlFuncAttribute>()?.name ?? m.Name;
+      if(seen[name] > 1)
+        continue;
+
+      var ps = m.GetParameters();
+      var args = new FuncArgSymbol[ps.Length];
+      for(int i = 0; i < ps.Length; ++i)
+      {
+        TryBhlType(ts, ps[i].ParameterType, out var apt);
+        args[i] = new FuncArgSymbol(ps[i].Name, apt);
+      }
+
+      TryBhlType(ts, m.ReturnType, out var rt);
+      var fn = new FuncSymbolNative(new Origin(), name, rt, InstanceShim(m, ps, rt), args);
+      cl.Define(fn);
+      _methods[fn] = m;
+    }
+  }
+
+  //NOTE: args come off the stack in reverse and the instance last, the way a hand written
+  //      method binding does it
+  static FuncSymbolNative.Cb InstanceShim(MethodInfo m, ParameterInfo[] ps, ProxyType rt)
+  {
+    return (VM.ExecState exec, FuncArgsInfo _) =>
+    {
+      var vals = new object[ps.Length];
+      for(int i = ps.Length; i-- > 0;)
+        vals[i] = FromVal(ps[i].ParameterType, exec.stack.PopRelease());
+
+      var self = exec.stack.PopRelease().obj;
+      var res = m.Invoke(self, vals);
+
+      if(m.ReturnType != typeof(void))
+        exec.stack.Push(ToVal(m.ReturnType, res, rt.Get()));
+
+      return null;
+    };
   }
 
   //NOTE: args come off the stack in reverse, the way every hand written binding does it
