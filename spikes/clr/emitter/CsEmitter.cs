@@ -44,6 +44,12 @@ public class CsEmitter : AST_Visitor
   //NOTE: so a call site can reach a default the declaration couldn't express in C#
   Dictionary<FuncSymbolScript, AST_FuncDecl> _decls =
     new Dictionary<FuncSymbolScript, AST_FuncDecl>();
+  //shortcut: every module lands in one class, so two modules declaring the same func name
+  //          collide - the later one is renamed. Upgrade to a class per module and the name
+  //          can stay as it is
+  Dictionary<FuncSymbolScript, string> _fn_names =
+    new Dictionary<FuncSymbolScript, string>();
+  HashSet<string> _fn_taken = new HashSet<string>();
   //NOTE: a generated class is written at the func decl's level, not wherever emission is
   int _cls_indent;
   //NOTE: every native the module calls, resolved once by __BindNatives at startup
@@ -483,18 +489,35 @@ public class CsEmitter : AST_Visitor
     return n.Replace('$', '_');
   }
 
-  void PlanCoroSMs(IAST n)
+  void PlanCoroSMs(IAST n, bool in_class = false)
   {
     if(n is AST_FuncDecl fd)
     {
       _decls[fd.symbol] = fd;
+
+      //NOTE: a method is scoped to its class and a lambda has no name of its own
+      if(!in_class && !(fd is AST_LambdaDecl))
+      {
+        string nm = Ident(fd.symbol.name);
+        for(int i = 2; !_fn_taken.Add(nm); ++i)
+          nm = Ident(fd.symbol.name) + "__" + i;
+        _fn_names[fd.symbol] = nm;
+      }
+
       if(fd.symbol.attribs.HasFlag(FuncAttrib.Coro) && CanBeSM(fd, fd.symbol))
-        _sm_cls[fd.symbol] = "__SM" + _sm_cls.Count + "_" + fd.symbol.name;
+        _sm_cls[fd.symbol] = "__SM" + _sm_cls.Count + "_" + Ident(fd.symbol.name);
     }
 
     if(n is AST_Tree t)
       foreach(var c in t.children)
-        PlanCoroSMs(c);
+        PlanCoroSMs(c, in_class || n is AST_ClassDecl);
+  }
+
+  string FnName(FuncSymbol fs)
+  {
+    string n;
+    return fs is FuncSymbolScript fss && _fn_names.TryGetValue(fss, out n)
+      ? n : Ident(fs.name);
   }
 
   void FlushPending(string first = null)
@@ -736,7 +759,7 @@ public class CsEmitter : AST_Visitor
       return;
     }
 
-    Line(mods + TypeOf(fs.GetReturnType()) + " " + fs.name +
+    Line(mods + TypeOf(fs.GetReturnType()) + " " + (_in_method ? Ident(fs.name) : FnName(fs)) +
          "(" + string.Join(", ", args) + ")");
 
     Line("{");
@@ -791,7 +814,8 @@ public class CsEmitter : AST_Visitor
     //NOTE: a virtual coro method can't return its own frame class, an override's would be a
     //      different type - so every coro method hands back the base
     sm.has_parent_ref = false;
-    EmitSMClass(sm, ast.children[1], arg_decls, init, fs.name, prev_sm,
+    EmitSMClass(sm, ast.children[1], arg_decls, init,
+      sm.has_this ? Ident(fs.name) : FnName(fs), prev_sm,
       sm.has_this ? mods : "public static ",
       sm.has_this ? RT + ".Coro" : cls, top: true);
   }
@@ -1595,7 +1619,7 @@ public class CsEmitter : AST_Visitor
   {
     var fs = (FuncSymbol)ast.symbol;
     //NOTE: a method group needs the target type spelled out to become a delegate here
-    _exprs.Push("((" + TypeOf(fs.signature) + ")" + fs.name + ")");
+    _exprs.Push("((" + TypeOf(fs.signature) + ")" + FnName(fs) + ")");
   }
 
   public override void DoVisit(AST_CallFuncPtrVar ast)
@@ -1953,7 +1977,7 @@ public class CsEmitter : AST_Visitor
 
       //NOTE: by name, since a skipped default before it leaves the position ambiguous
       args = args.Concat(new string[] { "__ret: null" }).ToArray();
-      Line(co + " = " + fs.name + "(" + string.Join(", ", args) + ");");
+      Line(co + " = " + FnName(fs) + "(" + string.Join(", ", args) + ");");
 
       string st = SMSuspend();
       Line("__L" + st + ": ;");
@@ -1986,7 +2010,7 @@ public class CsEmitter : AST_Visitor
       return;
     }
 
-    var call = fs.name + "(" + string.Join(", ", args) + ")";
+    var call = FnName(fs) + "(" + string.Join(", ", args) + ")";
     if(fs.GetReturnType() == Types.Void)
       Line(call + ";");
     else if(fs.GetReturnType() is TupleType tup)

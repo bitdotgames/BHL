@@ -1095,6 +1095,30 @@ public class TestCLREmitter : BHL_TestBase
     ", "test");
   }
 
+  //NOTE: a namespace keeps two funcs of the same name apart in BHL, and the emitter flattens
+  //      everything into one class - so the later one is renamed and its callers follow
+  [Fact]
+  public void TestSameFuncNameInTwoNamespaces()
+  {
+    AssertSame(@"
+    namespace a {
+      func int pick() {
+        return 1
+      }
+    }
+
+    namespace b {
+      func int pick() {
+        return 2
+      }
+    }
+
+    func int test(int k) {
+      return a.pick() * 100 + b.pick() * 10 + k
+    }
+    ", "test", 3);
+  }
+
   void AssertSame(string bhl, string func_name, params double[] args)
   {
     var r = RunBoth(bhl, func_name, args);
