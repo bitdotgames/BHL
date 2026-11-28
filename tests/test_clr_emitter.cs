@@ -1167,14 +1167,15 @@ public class TestCLREmitter : BHL_TestBase
   [Fact]
   public void TestUnsupportedIsReported()
   {
+    //NOTE: a field can't hold a ref, and C# won't take one on an iterator either, so a coro
+    //      func with a ref arg has no lowering at all
     var ast = Parse(@"
-    func test() {
-      int a = 1
-      int b = typeof(int) == typeof(int) ? a : 0
+    coro func bump(ref int x) {
+      x = x + 1
     }
     ", new Types()).result.ast;
 
     var e = Assert.Throws<CsEmitter.NotSupported>(() => CsEmitter.Emit(ast));
-    Assert.Contains("typeof", e.Message);
+    Assert.Contains("ref arg", e.Message);
   }
 }

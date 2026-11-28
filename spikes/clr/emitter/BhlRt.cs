@@ -56,6 +56,18 @@ public static class BhlRt
       set { exec.vm = value; }
     }
 
+    //NOTE: what typeof(X) is in BHL - the type symbol itself, resolved once at bind time
+    //      because generated code has no symbols of its own
+    public static IType ResolveType(Types ts, string path)
+    {
+      var s = ts.ns.ResolveSymbolByPath(new NamePath(path));
+      if(s is IType t)
+        return t;
+      throw new Exception("type not found: '" + path + "'");
+    }
+
+    public static void PushType(IType t) { exec.stack.Push(Val.NewObj(t, Types.Type)); }
+
     public static FuncSymbolNative Resolve(Types ts, string path)
     {
       var s = ts.ns.ResolveSymbolByPath(new NamePath(path));

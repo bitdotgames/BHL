@@ -45,6 +45,8 @@ public class CsEmitter : AST_Visitor
   int _cls_indent;
   //NOTE: every native the module calls, resolved once by __BindNatives at startup
   Dictionary<FuncSymbolNative, string> _natives = new Dictionary<FuncSymbolNative, string>();
+  //NOTE: every type a typeof() names, resolved the same way
+  Dictionary<string, string> _typerefs = new Dictionary<string, string>();
   //NOTE: what each BHL symbol is in C#, see NativeManifest - without one, a native call has
   //      to go through the VM's stack instead
   NativeManifest _manifest;
@@ -125,12 +127,16 @@ public class CsEmitter : AST_Visitor
   {
     foreach(var kv in _natives)
       Line("public static bhl.FuncSymbolNative " + kv.Value + ";");
+    foreach(var kv in _typerefs)
+      Line("public static bhl.IType " + kv.Value + ";");
 
     Line("public static void __BindNatives(bhl.Types ts)");
     Line("{");
     ++_indent;
     foreach(var kv in _natives)
       Line(kv.Value + " = " + RT + ".Natives.Resolve(ts, \"" + kv.Key.GetFullTypePath() + "\");");
+    foreach(var kv in _typerefs)
+      Line(kv.Value + " = " + RT + ".Natives.ResolveType(ts, \"" + kv.Key + "\");");
     --_indent;
     Line("}");
   }
@@ -150,6 +156,7 @@ public class CsEmitter : AST_Visitor
   //      out in generated code - that's the next slice
   static string PushOf(IType t)
   {
+    if(t == Types.Type) return "PushType";
     if(t is EnumSymbolNative) return "PushInt";
     if(t == Types.Int) return "PushInt";
     if(t == Types.Float) return "PushFlt";
@@ -181,6 +188,8 @@ public class CsEmitter : AST_Visitor
     if(t == Types.Float) return "double";
     if(t == Types.Bool) return "bool";
     if(t == Types.String) return "string";
+    //NOTE: a typeof() value is the type symbol, the way the VM has it
+    if(t == Types.Type) return "bhl.IType";
     if(t is ArrayTypeSymbol arr) return "List<" + TypeOf(arr.item_type.Get()) + ">";
     if(t is ClassSymbolScript cs) return cs.name;
     //NOTE: a native type is simply itself - the generated code names the real C# type, from
@@ -1547,7 +1556,20 @@ public class CsEmitter : AST_Visitor
     VisitChildren(ast);
     _exprs.Push("(" + Pop() + " is " + TypeOf(ast.type) + ")");
   }
-  public override void DoVisit(AST_Typeof ast)       { throw new NotSupported("typeof"); }
+  //NOTE: the VM pushes the type symbol itself, so this does too - the field is filled by
+  //      __BindNatives, since generated code has no symbols of its own
+  public override void DoVisit(AST_Typeof ast)
+  {
+    string path = ScopeExtensions.GetFullTypePath(ast.type).ToString();
+
+    string f;
+    if(!_typerefs.TryGetValue(path, out f))
+    {
+      f = "__t" + _typerefs.Count;
+      _typerefs[path] = f;
+    }
+    _exprs.Push(f);
+  }
 
 
 

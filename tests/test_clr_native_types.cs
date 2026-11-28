@@ -94,6 +94,56 @@ public class TestCLRNativeTypes : BHL_TestBase
 
   public enum Gear { Low = 1, High = 2 }
 
+  //NOTE: drm's shape - a type handed to a binding, 'yield UIAwait(typeof(MainMenuWindow))'
+  static void BindNameOfType(Types ts)
+  {
+    var cl = new ClassSymbolNative(new Origin(), "Widget", (System.Type)null,
+      delegate(VM.ExecState exec, ref Val v, IType type) { v.SetObj(new object(), type); });
+    ts.ns.Define(cl);
+    cl.Setup();
+
+    ts.ns.Define(new FuncSymbolNative(new Origin(), "type_name", ts.T("string"),
+      (VM.ExecState exec, FuncArgsInfo _) =>
+      {
+        var t = (IType)exec.stack.PopRelease().obj;
+        exec.stack.Push(Val.NewStr(t.GetName()));
+        return null;
+      },
+      new FuncArgSymbol("t", ts.T("Type"))
+    ));
+  }
+
+  //NOTE: the VM pushes the type symbol itself, so the generated code resolves the very same
+  //      symbol at bind time and hands the binding exactly what the VM would
+  [Fact]
+  public void TestTypeofHandedToABinding()
+  {
+    string bhl = @"
+    func string test() {
+      return type_name(typeof(Widget))
+    }
+    ";
+
+    var ts = new Types();
+    BindNameOfType(ts);
+    var res = Parse(bhl, ts, throw_errors: true).result;
+    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+
+    Assert.Contains("public static bhl.IType __t0;", src);
+    Assert.Contains("ResolveType(ts, \"Widget\")", src);
+
+    var vm = MakeVM(bhl, t => BindNameOfType(t));
+    string vm_res = Execute(vm, "test").Stack.PopRelease().str;
+    CommonChecks(vm);
+
+    var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
+    gen.GetMethod("__BindNatives").Invoke(null, new object[] { ts });
+    string cs_res = (string)gen.GetMethod("test").Invoke(null, null);
+
+    Assert.Equal("Widget", vm_res);
+    Assert.Equal(vm_res, cs_res);
+  }
+
   //NOTE: a native enum is a long on BHL's side, which is what the emitter has to write
   [Fact]
   public void TestNativeEnumIsALong()
