@@ -145,7 +145,7 @@ public class TestCLREmitterPerf : BHL_TestBase
 
     var gen_type = TestCLREmitter.CompileCs(src);
     var t = gen_type.GetType("Gen");
-    t.GetMethod("__BindNatives").Invoke(null, new object[] { parse_ts });
+    TestCLREmitter.BindNatives(t, parse_ts);
     var gen = (Func<long, double>)t.GetMethod("test").CreateDelegate(typeof(Func<long, double>));
 
     var vm = MakeVM(NATIVES, ts => BindAdd(ts));
@@ -161,7 +161,7 @@ public class TestCLREmitterPerf : BHL_TestBase
     var un_res = Parse(NATIVES, un_ts).result;
     var un_src = CsEmitter.Emit(un_res.ast, "Gen", un_res.module.ns);
     var un_t = TestCLREmitter.CompileCs(un_src).GetType("Gen");
-    un_t.GetMethod("__BindNatives").Invoke(null, new object[] { un_ts });
+    TestCLREmitter.BindNatives(un_t, un_ts);
     var un_gen = (Func<long, double>)un_t.GetMethod("test").CreateDelegate(typeof(Func<long, double>));
 
     var un_vm = MakeVM(NATIVES, ts => BhlNatives.Register(ts, typeof(Unbound)));

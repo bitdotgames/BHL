@@ -142,7 +142,7 @@ public class TestCLRNativeTypes : BHL_TestBase
     CommonChecks(vm);
 
     var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
-    gen.GetMethod("__BindNatives").Invoke(null, new object[] { ts });
+    TestCLREmitter.BindNatives(gen, ts);
     double cs_res = Convert.ToDouble(gen.GetMethod("test").Invoke(null, new object[] { 5L }));
 
     Assert.Equal(11, vm_res);
@@ -169,7 +169,7 @@ public class TestCLRNativeTypes : BHL_TestBase
     CommonChecks(vm);
 
     var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
-    gen.GetMethod("__BindNatives").Invoke(null, new object[] { ts });
+    TestCLREmitter.BindNatives(gen, ts);
     Assert.Equal(5, vm_res);
     Assert.Equal(vm_res, Convert.ToDouble(gen.GetMethod("test").Invoke(null, new object[] { 4L })));
   }
@@ -217,7 +217,7 @@ public class TestCLRNativeTypes : BHL_TestBase
     CommonChecks(vm);
 
     var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
-    gen.GetMethod("__BindNatives").Invoke(null, new object[] { ts });
+    TestCLREmitter.BindNatives(gen, ts);
     string cs_res = (string)gen.GetMethod("test").Invoke(null, null);
 
     Assert.Equal("Widget", vm_res);
@@ -272,7 +272,7 @@ public class TestCLRNativeTypes : BHL_TestBase
     CommonChecks(vm);
 
     var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
-    gen.GetMethod("__BindNatives").Invoke(null, new object[] { ts });
+    TestCLREmitter.BindNatives(gen, ts);
     Assert.Equal(20.0, Convert.ToDouble(gen.GetMethod("test").Invoke(null, null)));
   }
 
@@ -312,7 +312,7 @@ public class TestCLRNativeTypes : BHL_TestBase
     CommonChecks(vm);
 
     var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
-    gen.GetMethod("__BindNatives").Invoke(null, new object[] { ts });
+    TestCLREmitter.BindNatives(gen, ts);
     double cs_res = Convert.ToDouble(gen.GetMethod("test").Invoke(null, new object[] { 5L }));
 
     Assert.Equal(105, vm_res);

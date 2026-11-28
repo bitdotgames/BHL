@@ -197,6 +197,11 @@ public class CsEmitter : AST_Visitor
   //      compiled against, so the symbols are the very ones the VM would have called
   void EmitNativeBindings()
   {
+    //NOTE: with nothing to resolve the generated code needs nothing from bhl at all - no
+    //      method taking a Types, so the output stands on BhlRt alone
+    if(_natives.Count == 0 && _typerefs.Count == 0)
+      return;
+
     foreach(var kv in _natives)
       Line("public static bhl.FuncSymbolNative " + kv.Value + ";");
     foreach(var kv in _typerefs)

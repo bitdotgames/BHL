@@ -58,7 +58,7 @@ public class TestCLRNatives : BHL_TestBase
     CommonChecks(vm);
 
     var t2 = CompileCs(src);
-    t2.GetMethod("__BindNatives").Invoke(null, new object[] { ts });
+    TestCLREmitter.BindNatives(t2, ts);
 
     Host.log.Clear();
     var ps = t2.GetMethod(fn).GetParameters();
@@ -139,7 +139,7 @@ public class TestCLRNatives : BHL_TestBase
     CommonChecks(vm);
 
     var t2 = CompileCs(src);
-    t2.GetMethod("__BindNatives").Invoke(null, new object[] { ts });
+    TestCLREmitter.BindNatives(t2, ts);
     double cs_res = Convert.ToDouble(t2.GetMethod("test").Invoke(null, new object[] { 16.0 }));
 
     Assert.Equal(Math.Sqrt(16) + Math.Floor(2.7), vm_res);

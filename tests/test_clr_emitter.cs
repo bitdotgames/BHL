@@ -17,6 +17,12 @@ using Xunit;
 // backend. See spikes/clr/emitter/CsEmitter.cs.
 public class TestCLREmitter : BHL_TestBase
 {
+  //NOTE: not emitted at all when the generated code has nothing to resolve
+  public static void BindNatives(Type gen, Types ts)
+  {
+    gen.GetMethod("__BindNatives")?.Invoke(null, new object[] { ts });
+  }
+
   public static Assembly CompileCs(string src)
   {
     var tree = CSharpSyntaxTree.ParseText(src);
@@ -68,7 +74,7 @@ public class TestCLREmitter : BHL_TestBase
     var src = CsEmitter.Emit(ast, "Gen", ns);
     var asm = CompileCs(src);
     var gen_type = asm.GetType("Gen");
-    gen_type.GetMethod("__BindNatives").Invoke(null, new object[] { parse_ts });
+    BindNatives(gen_type, parse_ts);
     var m = gen_type.GetMethod(func_name);
 
     var boxed = new object[args.Length];
@@ -131,7 +137,7 @@ public class TestCLREmitter : BHL_TestBase
     var src = CsEmitter.Emit(ParseModules(files, mod_ts), "Gen");
     var asm = CompileCs(src);
     var gen_type = asm.GetType("Gen");
-    gen_type.GetMethod("__BindNatives").Invoke(null, new object[] { mod_ts });
+    BindNatives(gen_type, mod_ts);
     var m = gen_type.GetMethod(func_name);
 
     var boxed = new object[args.Length];
@@ -314,7 +320,7 @@ public class TestCLREmitter : BHL_TestBase
     var res = Parse(bhl, parse_ts).result;
     var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
     var gen_type = CompileCs(src).GetType("Gen");
-    gen_type.GetMethod("__BindNatives").Invoke(null, new object[] { parse_ts });
+    BindNatives(gen_type, parse_ts);
     var m = gen_type.GetMethod("test");
 
     //NOTE: a delegate and one Ret up front, so nothing the harness does lands in the count
@@ -576,7 +582,7 @@ public class TestCLREmitter : BHL_TestBase
     vm_ticks.Add(vm_log.ToString());
 
     var gen = CompileCs(src).GetType("Gen");
-    gen.GetMethod("__BindNatives").Invoke(null, new object[] { parse_ts });
+    BindNatives(gen, parse_ts);
 
     var co = (BhlRt.Coro)gen.GetMethod("test").Invoke(null, new object[] { null });
     var cs_ticks = new List<string>();
@@ -1659,7 +1665,7 @@ public class TestCLREmitter : BHL_TestBase
     var src = CsEmitter.Emit(ast, "Gen", ns);
     var asm = CompileCs(src);
     var gen = asm.GetType("Gen");
-    gen.GetMethod("__BindNatives").Invoke(null, new object[] { parse_ts });
+    BindNatives(gen, parse_ts);
 
     var ret = new BhlRt.Ret();
     var co = (IEnumerator<BhlRt.Tick>)gen.GetMethod(func_name).Invoke(null, new object[] { ret });
@@ -1765,5 +1771,26 @@ public class TestCLREmitter : BHL_TestBase
 
     var e = Assert.Throws<CsEmitter.NotSupported>(() => CsEmitter.Emit(ast));
     Assert.Contains("ref arg", e.Message);
+  }
+
+  [Fact]
+  public void TestPureScriptNeedsNothingFromBhl()
+  {
+    var ts = new Types();
+    var res = Parse(@"
+    func int test(int x)
+    {
+      int s = 0
+      foreach(int i in []int{1, 2, 3}) {
+        s = s + i * x
+      }
+      return s
+    }
+    ", ts).result;
+
+    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+
+    Assert.DoesNotContain("bhl.", src);
+    Assert.DoesNotContain("__BindNatives", src);
   }
 }

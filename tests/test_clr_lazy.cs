@@ -76,7 +76,7 @@ public class TestCLRLazy : BHL_TestBase
     Assert.Contains("v_s.Hit(", src);
 
     var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
-    gen.GetMethod("__BindNatives").Invoke(null, new object[] { ts });
+    TestCLREmitter.BindNatives(gen, ts);
     double cs_res = Convert.ToDouble(gen.GetMethod("test").Invoke(null, new object[] { 3L }));
 
     Assert.Equal(7, vm_res);
@@ -200,7 +200,7 @@ public class TestCLRLazy : BHL_TestBase
     Assert.Contains("v_t.ammo = (int)(", src);
 
     var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
-    gen.GetMethod("__BindNatives").Invoke(null, new object[] { ts });
+    TestCLREmitter.BindNatives(gen, ts);
     double cs_res = Convert.ToDouble(gen.GetMethod("test").Invoke(null, new object[] { 2L }));
 
     Assert.Equal(1280, vm_res);
