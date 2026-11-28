@@ -42,6 +42,46 @@ public static class BhlRt
     public static T head;
   }
 
+  //NOTE: a native binding is written against the VM's stack - it pops its args off exec.stack
+  //      and pushes its result back. Generated code has no stack, so it borrows a real one.
+  //      That way every existing binding keeps working with no second surface to maintain.
+  public static class Natives
+  {
+    public static VM.ExecState exec = new VM.ExecState();
+
+    //NOTE: only needed by bindings that reach for it, e.g. to start a fiber
+    public static VM vm
+    {
+      get { return exec.vm; }
+      set { exec.vm = value; }
+    }
+
+    public static FuncSymbolNative Resolve(Types ts, string path)
+    {
+      var s = ts.ns.ResolveSymbolByPath(new NamePath(path));
+      if(s is FuncSymbolNative n)
+        return n;
+      throw new Exception("native not found: '" + path + "'");
+    }
+
+    public static void Call(FuncSymbolNative n, uint args_bits)
+    {
+      exec.status = BHS.SUCCESS;
+      var co = n.cb(exec, new FuncArgsInfo(args_bits));
+      if(co != null)
+        throw new Exception("native '" + n.name + "' is a coroutine, not supported yet");
+    }
+
+    public static void PushInt(double v) { exec.stack.Push(Val.NewInt(v)); }
+    public static void PushFlt(double v) { exec.stack.Push(Val.NewFlt(v)); }
+    public static void PushStr(string v) { exec.stack.Push(Val.NewStr(v)); }
+    public static void PushBool(bool v) { exec.stack.Push(Val.NewBool(v)); }
+
+    public static double PopNum() { return exec.stack.PopRelease().num; }
+    public static string PopStr() { return exec.stack.PopRelease().str; }
+    public static bool PopBool() { return exec.stack.PopRelease().bval; }
+  }
+
   //NOTE: drives a top level coro to completion, the way the VM ticks a fiber
   public static double Run(IEnumerator<Tick> co, Ret ret)
   {

@@ -43,6 +43,8 @@ public class CsEmitter : AST_Visitor
   Dictionary<FuncSymbolScript, string> _sm_cls = new Dictionary<FuncSymbolScript, string>();
   //NOTE: a generated class is written at the func decl's level, not wherever emission is
   int _cls_indent;
+  //NOTE: every native the module calls, resolved once by __BindNatives at startup
+  Dictionary<FuncSymbolNative, string> _natives = new Dictionary<FuncSymbolNative, string>();
   //NOTE: the class currently being emitted, so a coro method's frame can type its __this
   string _cls_name;
 
@@ -82,17 +84,12 @@ public class CsEmitter : AST_Visitor
   public static string Emit(IEnumerable<(AST_Module ast, Namespace ns)> modules, string class_name = "Gen")
   {
     var e = new CsEmitter();
-    e.Line("using System;");
-    e.Line("using System.Collections.Generic;");
-    e.Line("public static class " + class_name);
-    e.Line("{");
-    ++e._indent;
-    //NOTE: the one native the spike knows, so trace based scripts can be compared
-    e.Line("public static Action<string> __trace;");
 
     foreach(var m in modules)
       e.PlanCoroSMs(m.ast);
 
+    //NOTE: the body is emitted first because only then is the set of natives it calls known
+    e._indent = 1;
     foreach(var m in modules)
     {
       //NOTE: an interface is only a symbol, it has no AST node of its own
@@ -100,9 +97,66 @@ public class CsEmitter : AST_Visitor
         e.EmitInterfaces(m.ns);
       e.Visit(m.ast);
     }
+    string body = e._out.ToString();
+
+    e._out = new StringBuilder();
+    e._indent = 0;
+    e.Line("using System;");
+    e.Line("using System.Collections.Generic;");
+    e.Line("public static class " + class_name);
+    e.Line("{");
+    ++e._indent;
+    e.EmitNativeBindings();
+    e._out.Append(body);
     --e._indent;
     e.Line("}");
     return e._out.ToString();
+  }
+
+  //NOTE: resolved once rather than per call - the host passes the same Types the module was
+  //      compiled against, so the symbols are the very ones the VM would have called
+  void EmitNativeBindings()
+  {
+    foreach(var kv in _natives)
+      Line("public static bhl.FuncSymbolNative " + kv.Value + ";");
+
+    Line("public static void __BindNatives(bhl.Types ts)");
+    Line("{");
+    ++_indent;
+    foreach(var kv in _natives)
+      Line(kv.Value + " = " + RT + ".Natives.Resolve(ts, \"" + kv.Key.GetFullTypePath() + "\");");
+    --_indent;
+    Line("}");
+  }
+
+  string NativeField(FuncSymbolNative nfs)
+  {
+    string f;
+    if(!_natives.TryGetValue(nfs, out f))
+    {
+      f = "__n" + _natives.Count;
+      _natives[nfs] = f;
+    }
+    return f;
+  }
+
+  //NOTE: the stack carries doubles and strings, so anything else would need its IType spelled
+  //      out in generated code - that's the next slice
+  static string PushOf(IType t)
+  {
+    if(t == Types.Int) return "PushInt";
+    if(t == Types.Float) return "PushFlt";
+    if(t == Types.String) return "PushStr";
+    if(t == Types.Bool) return "PushBool";
+    throw new NotSupported("a native taking '" + t + "'");
+  }
+
+  static string PopOf(IType t)
+  {
+    if(t == Types.Int || t == Types.Float) return "PopNum";
+    if(t == Types.String) return "PopStr";
+    if(t == Types.Bool) return "PopBool";
+    throw new NotSupported("a native returning '" + t + "'");
   }
 
   void Line(string s)
@@ -1155,10 +1209,7 @@ public class CsEmitter : AST_Visitor
   {
     if(ast.symbol is FuncSymbolNative nfs)
     {
-      if(nfs.name != "trace")
-        throw new NotSupported("native '" + nfs.name + "'");
-      VisitChildren(ast);
-      Line("__trace(" + Pop() + ");");
+      EmitNativeCall(nfs, ast, ast.cargs_bits);
       return;
     }
 
@@ -1213,6 +1264,44 @@ public class CsEmitter : AST_Visitor
       Line(call + ";");
     else
       _exprs.Push(call);
+  }
+
+  //NOTE: args go onto the borrowed stack in declaration order, which is the order the binding
+  //      pops them off in reverse - exactly what the VM's CallNative does
+  void EmitNativeCall(FuncSymbolNative nfs, AST_Tree ast, uint cargs_bits)
+  {
+    VisitChildren(ast);
+
+    int n = new FuncArgsInfo(cargs_bits).CountArgs();
+    var args = new string[n];
+    for(int i = n - 1; i >= 0; --i)
+      args[i] = Pop();
+
+    for(int i = 0; i < n; ++i)
+      Line(RT + ".Natives." + PushOf(nfs.TryGetArg(i).type.Get()) + "(" + args[i] + ");");
+
+    Line(RT + ".Natives.Call(" + NativeField(nfs) + ", " + cargs_bits + "u);");
+
+    var rt = nfs.GetReturnType();
+    if(rt == Types.Void)
+      return;
+
+    //NOTE: read out immediately - the next native call reuses the stack slot
+    string v = "__nv" + (_tmp++);
+    if(_sm != null)
+      v = SMField(TypeOf(rt), v, null, true);
+    else
+      Line("var " + v + "_tmp = 0;");
+
+    string read = RT + ".Natives." + PopOf(rt) + "()";
+    if(rt == Types.Int)
+      read = "(long)" + read;
+
+    if(_sm != null)
+      Line(v + " = " + read + ";");
+    else
+      Line(TypeOf(rt) + " " + v + " = " + read + ";");
+    _exprs.Push(v);
   }
 
   public override void DoVisit(AST_PopValue ast)

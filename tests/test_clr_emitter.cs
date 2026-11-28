@@ -67,7 +67,9 @@ public class TestCLREmitter : BHL_TestBase
 
     var src = CsEmitter.Emit(ast, "Gen", ns);
     var asm = CompileCs(src);
-    var m = asm.GetType("Gen").GetMethod(func_name);
+    var gen_type = asm.GetType("Gen");
+    gen_type.GetMethod("__BindNatives").Invoke(null, new object[] { parse_ts });
+    var m = gen_type.GetMethod(func_name);
 
     var boxed = new object[args.Length];
     var ps = m.GetParameters();
@@ -125,9 +127,12 @@ public class TestCLREmitter : BHL_TestBase
     double vm_res = fb.Stack.sp > 0 ? fb.Stack.Pop().num : 0;
     CommonChecks(vm);
 
-    var src = CsEmitter.Emit(ParseModules(files, new Types()), "Gen");
+    var mod_ts = new Types();
+    var src = CsEmitter.Emit(ParseModules(files, mod_ts), "Gen");
     var asm = CompileCs(src);
-    var m = asm.GetType("Gen").GetMethod(func_name);
+    var gen_type = asm.GetType("Gen");
+    gen_type.GetMethod("__BindNatives").Invoke(null, new object[] { mod_ts });
+    var m = gen_type.GetMethod(func_name);
 
     var boxed = new object[args.Length];
     var ps = m.GetParameters();
@@ -308,7 +313,9 @@ public class TestCLREmitter : BHL_TestBase
     var parse_ts = new Types();
     var res = Parse(bhl, parse_ts).result;
     var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
-    var m = CompileCs(src).GetType("Gen").GetMethod("test");
+    var gen_type = CompileCs(src).GetType("Gen");
+    gen_type.GetMethod("__BindNatives").Invoke(null, new object[] { parse_ts });
+    var m = gen_type.GetMethod("test");
 
     //NOTE: a delegate and one Ret up front, so nothing the harness does lands in the count
     var make = (Func<BhlRt.Ret, System.Collections.Generic.IEnumerator<BhlRt.Tick>>)
@@ -550,8 +557,11 @@ public class TestCLREmitter : BHL_TestBase
   //      unit that matters
   void AssertSameTicks(string bhl)
   {
+    var cs_log = new StringBuilder();
+    //NOTE: the generated code calls this very binding, so it gets the Types the AST was
+    //      built against rather than a shadow copy
     var parse_ts = new Types();
-    BindTrace(parse_ts, new StringBuilder());
+    BindTrace(parse_ts, cs_log);
     var res = Parse(bhl, parse_ts).result;
     var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
 
@@ -566,8 +576,7 @@ public class TestCLREmitter : BHL_TestBase
     vm_ticks.Add(vm_log.ToString());
 
     var gen = CompileCs(src).GetType("Gen");
-    var cs_log = new StringBuilder();
-    gen.GetField("__trace").SetValue(null, new Action<string>(x => cs_log.Append(x)));
+    gen.GetMethod("__BindNatives").Invoke(null, new object[] { parse_ts });
 
     var co = (BhlRt.Coro)gen.GetMethod("test").Invoke(null, new object[] { null });
     var cs_ticks = new List<string>();
@@ -996,8 +1005,11 @@ public class TestCLREmitter : BHL_TestBase
   {
     //NOTE: the AST has to be built with the same bindings the VM gets, or unresolved calls
     //      simply aren't in it
+    var cs_log = new StringBuilder();
+    //NOTE: the generated code calls this very binding, so it gets the Types the AST was
+    //      built against rather than a shadow copy
     var parse_ts = new Types();
-    BindTrace(parse_ts, new StringBuilder());
+    BindTrace(parse_ts, cs_log);
     var res = Parse(bhl, parse_ts).result;
     var ast = res.ast;
     var ns = res.module.ns;
@@ -1011,9 +1023,7 @@ public class TestCLREmitter : BHL_TestBase
     var src = CsEmitter.Emit(ast, "Gen", ns);
     var asm = CompileCs(src);
     var gen = asm.GetType("Gen");
-
-    var cs_log = new StringBuilder();
-    gen.GetField("__trace").SetValue(null, new Action<string>(x => cs_log.Append(x)));
+    gen.GetMethod("__BindNatives").Invoke(null, new object[] { parse_ts });
 
     var ret = new BhlRt.Ret();
     var co = (IEnumerator<BhlRt.Tick>)gen.GetMethod(func_name).Invoke(null, new object[] { ret });

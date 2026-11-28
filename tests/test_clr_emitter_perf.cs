@@ -88,6 +88,75 @@ public class TestCLREmitterPerf : BHL_TestBase
     RunCoro();
     RunParal();
     RunFibers();
+    RunNatives();
+  }
+
+  const string NATIVES = @"
+    func float test(int n) {
+      float s = 0
+      for(int i = 0; i < n; i++) {
+        s = s + nat_add((float)i, 1)
+      }
+      return s
+    }
+    ";
+
+  static void BindAdd(Types ts)
+  {
+    ts.ns.Define(new FuncSymbolNative(new Origin(), "nat_add", ts.T("float"),
+      (VM.ExecState exec, FuncArgsInfo args_info) =>
+      {
+        double b = exec.stack.PopRelease().num;
+        double a = exec.stack.PopRelease().num;
+        exec.stack.Push(Val.NewFlt(a + b));
+        return null;
+      },
+      new FuncArgSymbol("a", ts.T("float")),
+      new FuncArgSymbol("b", ts.T("float"))
+    ));
+  }
+
+  //NOTE: what a direct C# call would be, if a binding declared its C# counterpart
+  static double DirectAdd(double a, double b) { return a + b; }
+
+  static double HandNatives(long n)
+  {
+    double s = 0;
+    for(long i = 0; i < n; i++)
+      s = s + DirectAdd((double)i, 1);
+    return s;
+  }
+
+  void RunNatives()
+  {
+    const int N = 20000;
+    const int ITERS = 50;
+
+    var parse_ts = new Types();
+    BindAdd(parse_ts);
+    var res = Parse(NATIVES, parse_ts).result;
+    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+
+    var gen_type = TestCLREmitter.CompileCs(src);
+    var t = gen_type.GetType("Gen");
+    t.GetMethod("__BindNatives").Invoke(null, new object[] { parse_ts });
+    var gen = (Func<long, double>)t.GetMethod("test").CreateDelegate(typeof(Func<long, double>));
+
+    var vm = MakeVM(NATIVES, ts => BindAdd(ts));
+    vm.TryFindFuncAddr("test", out var addr);
+    var fs = addr.fs;
+
+    Assert.Equal(HandNatives(N), gen(N));
+    Assert.Equal(HandNatives(N), vm.Execute(fs, N).Pop().num);
+
+    double t_vm = Time(() => vm.Execute(fs, N), ITERS);
+    double t_gen = Time(() => gen(N), ITERS);
+    double t_hand = Time(() => HandNatives(N), ITERS);
+
+    _o.WriteLine($"{N} native calls x{ITERS}");
+    _o.WriteLine($"  VM              {t_vm,8:F3} ms   1.00x");
+    _o.WriteLine($"  gen, bridged    {t_gen,8:F3} ms   {t_vm / t_gen,6:F1}x");
+    _o.WriteLine($"  direct C# call  {t_hand,8:F3} ms   {t_vm / t_hand,6:F1}x");
   }
 
   //NOTE: what a frame actually looks like - many independent coros, each stepped once, most
