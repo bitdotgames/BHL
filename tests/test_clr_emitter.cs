@@ -375,6 +375,87 @@ public class TestCLREmitter : BHL_TestBase
     ", "test");
   }
 
+  [Fact]
+  public void TestReturnFromParalBranchLeavesTheFunc()
+  {
+    AssertSameTrace(@"
+    coro func int test() {
+      defer { trace(""~fn;"") }
+      paral {
+        {
+          defer { trace(""~b0;"") }
+          yield()
+          return 7
+        }
+        {
+          defer { trace(""~b1;"") }
+          yield()
+          yield()
+          yield()
+          trace(""b1done;"")
+        }
+      }
+      trace(""after;"")
+      return 1
+    }
+    ", "test");
+  }
+
+  [Fact]
+  public void TestReturnFromParalAllBranchLeavesTheFunc()
+  {
+    AssertSameTrace(@"
+    coro func int test() {
+      paral_all {
+        {
+          yield()
+          return 7
+        }
+        {
+          yield()
+          yield()
+          trace(""b1done;"")
+        }
+      }
+      trace(""after;"")
+      return 1
+    }
+    ", "test");
+  }
+
+  [Fact]
+  public void TestReturnUnwindsThroughNestedParals()
+  {
+    AssertSameTrace(@"
+    coro func int test() {
+      paral {
+        {
+          paral {
+            {
+              yield()
+              return 5
+            }
+            {
+              defer { trace(""~inner;"") }
+              yield()
+              yield()
+            }
+          }
+          trace(""inner_after;"")
+        }
+        {
+          defer { trace(""~outer;"") }
+          yield()
+          yield()
+          yield()
+        }
+      }
+      trace(""after;"")
+      return 1
+    }
+    ", "test");
+  }
+
   void AssertSame(string bhl, string func_name, params double[] args)
   {
     var r = RunBoth(bhl, func_name, args);
@@ -712,7 +793,8 @@ public class TestCLREmitter : BHL_TestBase
 
     var vm_log = new StringBuilder();
     var vm = MakeVM(bhl, ts => BindTrace(ts, vm_log));
-    Execute(vm, func_name);
+    var vm_fb = Execute(vm, func_name);
+    double vm_res = vm_fb.Stack.sp > 0 ? vm_fb.Stack.Pop().num : 0;
     CommonChecks(vm);
 
     var src = CsEmitter.Emit(ast, "Gen", ns);
@@ -728,6 +810,8 @@ public class TestCLREmitter : BHL_TestBase
 
     Assert.True(vm_log.ToString() == cs_log.ToString(),
       $"VM traced '{vm_log}', generated C# traced '{cs_log}'\n--- generated ---\n{src}");
+    Assert.True(vm_res == ret.val,
+      $"VM returned {vm_res}, generated C# returned {ret.val}\n--- generated ---\n{src}");
   }
 
   [Fact]

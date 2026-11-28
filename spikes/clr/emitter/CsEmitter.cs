@@ -59,6 +59,8 @@ public class CsEmitter : AST_Visitor
     public bool has_defers;
     //NOTE: set for a paral branch - its enclosing frame, reached through the __p field
     public CoroSM parent;
+    //NOTE: only the func's own frame carries the "a branch asked to return" flag
+    public bool needs_req;
   }
 
   //NOTE: generated classes for paral branches, written out next to the func they belong to
@@ -220,6 +222,15 @@ public class CsEmitter : AST_Visitor
     return true;
   }
 
+  //NOTE: the way from the current frame to the func's own, which is where a return lands
+  string Root()
+  {
+    string pfx = "";
+    for(var sm = _sm; sm.parent != null; sm = sm.parent)
+      pfx += "__p.";
+    return pfx;
+  }
+
   //NOTE: a suspension point - the state to resume at, and the label to resume into
   string SMSuspend()
   {
@@ -375,6 +386,8 @@ public class CsEmitter : AST_Visitor
     _sm = sm;
     sm.parent = parent;
     sm.has_defers = Contains(body_ast, n => n is AST_Defer);
+    sm.needs_req = parent == null &&
+      Contains(body_ast, n => n is AST_Paral || n is AST_ParalAll);
 
     //NOTE: a branch body is emitted inline inside its parent's, but its breaks and continues
     //      belong to its own loops
@@ -414,6 +427,8 @@ public class CsEmitter : AST_Visitor
     Line("public " + RT + ".Ret __ret;");
     Line("public int __state;");
     Line("public bool __pooled;");
+    if(sm.needs_req)
+      Line("public bool __req;");
     if(sm.has_defers)
       Line("public int __defers;");
     //NOTE: the result lives on the frame, so a state machine calling another needs no Ret
@@ -514,6 +529,8 @@ public class CsEmitter : AST_Visitor
     Line("__sm.__state = 0;");
     Line("__sm.__pooled = false;");
     Line("__sm.__val = 0;");
+    if(sm.needs_req)
+      Line("__sm.__req = false;");
     if(sm.has_defers)
       Line("__sm.__defers = 0;");
     foreach(var r in sm.resets)
@@ -720,8 +737,13 @@ public class CsEmitter : AST_Visitor
 
     if(_sm != null)
     {
+      //NOTE: a branch's return is the func's - it parks the value on the func's frame and
+      //      raises the flag every paral driver on the way out checks
+      string root = Root();
       if(_exprs.Count > 0)
-        Line("__val = " + Pop() + ";");
+        Line(root + "__val = " + Pop() + ";");
+      if(_sm.parent != null)
+        Line(root + "__req = true;");
       Line("goto __done;");
     }
     else if(_in_coro)
@@ -1254,24 +1276,27 @@ public class CsEmitter : AST_Visitor
     if(first_wins)
     {
       //NOTE: the first branch to finish ends the paral, the rest are disposed below and
-      //      their defers run as they unwind
+      //      their defers run as they unwind. A branch that returned has finished too
       foreach(var f in brs)
         Line("if(!" + f + ".MoveNext()) goto " + end + ";");
       Line("__state = " + st + "; return true;");
-      Line(end + ": ;");
-      foreach(var f in brs)
-        Line("if(" + f + " != null) { " + f + ".Dispose(); " + f + " = null; }");
     }
     else
     {
       //NOTE: a finished branch is disposed and nulled on the spot, the paral ends when the
-      //      last one is gone
+      //      last one is gone - or sooner, if one of them returned
       foreach(var f in brs)
         Line("if(" + f + " != null && !" + f + ".MoveNext()) { " + f + ".Dispose(); " + f + " = null; }");
+      Line("if(" + Root() + "__req) goto " + end + ";");
       Line("if(" + string.Join(" && ", brs.Select(f => f + " == null")) + ") goto " + end + ";");
       Line("__state = " + st + "; return true;");
-      Line(end + ": ;");
     }
+
+    Line(end + ": ;");
+    foreach(var f in brs)
+      Line("if(" + f + " != null) { " + f + ".Dispose(); " + f + " = null; }");
+    //NOTE: propagates out of a nested paral one level per driver until it reaches the func
+    Line("if(" + Root() + "__req) goto __done;");
   }
 
   //NOTE: handled by EmitBlock, which needs to see it in its block's context
