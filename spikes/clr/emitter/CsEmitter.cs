@@ -43,6 +43,8 @@ public class CsEmitter : AST_Visitor
   Dictionary<FuncSymbolScript, string> _sm_cls = new Dictionary<FuncSymbolScript, string>();
   //NOTE: a generated class is written at the func decl's level, not wherever emission is
   int _cls_indent;
+  //NOTE: the class currently being emitted, so a coro method's frame can type its __this
+  string _cls_name;
 
   class CoroSM
   {
@@ -61,6 +63,8 @@ public class CsEmitter : AST_Visitor
     public CoroSM parent;
     //NOTE: only the func's own frame carries the "a branch asked to return" flag
     public bool needs_req;
+    //NOTE: set for a coro method's frame - it keeps the instance in __this
+    public bool has_this;
   }
 
   //NOTE: generated classes for paral branches, written out next to the func they belong to
@@ -150,12 +154,8 @@ public class CsEmitter : AST_Visitor
     return "v_" + s.name;
   }
 
-  //NOTE: methods keep the iterator form, so this doesn't descend into a class decl
   void PlanCoroSMs(IAST n)
   {
-    if(n is AST_ClassDecl)
-      return;
-
     if(n is AST_FuncDecl fd && fd.symbol.attribs.HasFlag(FuncAttrib.Coro) && CanBeSM(fd, fd.symbol))
       _sm_cls[fd.symbol] = "__SM" + _sm_cls.Count + "_" + fd.symbol.name;
 
@@ -220,6 +220,19 @@ public class CsEmitter : AST_Visitor
       if(fs.TryGetArg(i).is_ref)
         return false;
     return true;
+  }
+
+  //NOTE: the frame holding 'this', which from inside a paral branch is a few __p's away
+  string ThisRef()
+  {
+    string pfx = "";
+    for(var sm = _sm; sm != null; sm = sm.parent)
+    {
+      if(sm.has_this)
+        return pfx + "__this";
+      pfx += "__p.";
+    }
+    return "this";
   }
 
   //NOTE: the way from the current frame to the func's own, which is where a return lands
@@ -325,23 +338,20 @@ public class CsEmitter : AST_Visitor
     }
     if(_in_coro)
     {
-      //NOTE: the value leaves through __ret, an IEnumerator can't return one
+      //NOTE: the value leaves through __ret, a frame can't return one
       args.Add(RT + ".Ret __ret");
 
       string sm_cls;
-      if(_sm_cls.TryGetValue(fs, out sm_cls))
-      {
-        EmitCoroSM(ast, fs, args, sm_cls);
-        _in_coro = was_coro;
-        return;
-      }
+      if(!_sm_cls.TryGetValue(fs, out sm_cls))
+        throw new NotSupported("a coro func with a ref arg");
 
-      Line(mods + "IEnumerator<" + RT + ".Tick> " + fs.name +
-           "(" + string.Join(", ", args) + ")");
+      EmitCoroSM(ast, fs, args, sm_cls, mods);
+      _in_coro = was_coro;
+      return;
     }
-    else
-      Line(mods + TypeOf(fs.GetReturnType()) + " " + fs.name +
-           "(" + string.Join(", ", args) + ")");
+
+    Line(mods + TypeOf(fs.GetReturnType()) + " " + fs.name +
+         "(" + string.Join(", ", args) + ")");
 
     Line("{");
     ++_indent;
@@ -356,10 +366,12 @@ public class CsEmitter : AST_Visitor
   //NOTE: the same shape the C# compiler builds for an iterator, except it's ours so it can be
   //      pooled - locals become fields, every suspension point becomes a state, and the
   //      control flow around one is flattened into gotos. Dispose() returns it to the pool.
-  void EmitCoroSM(AST_FuncDecl ast, FuncSymbolScript fs, List<string> arg_decls, string cls)
+  void EmitCoroSM(AST_FuncDecl ast, FuncSymbolScript fs, List<string> arg_decls, string cls,
+    string mods)
   {
     var sm = new CoroSM();
     sm.cls = cls;
+    sm.has_this = _in_method;
     var prev_sm = _sm;
     _sm = sm;
 
@@ -372,15 +384,25 @@ public class CsEmitter : AST_Visitor
     }
     sm.taken.Add("__ret");
     init.Add("__sm.__ret = __ret;");
+    if(sm.has_this)
+    {
+      sm.taken.Add("__this");
+      sm.fields.Add("public " + _cls_name + " __this;");
+      init.Add("__sm.__this = this;");
+    }
     _sm = prev_sm;
 
-    EmitSMClass(sm, ast.children[1], arg_decls, init, fs.name, prev_sm);
+    //NOTE: a virtual coro method can't return its own frame class, an override's would be a
+    //      different type - so every coro method hands back the base
+    EmitSMClass(sm, ast.children[1], arg_decls, init, fs.name, prev_sm,
+      sm.has_this ? mods : "public static ",
+      sm.has_this ? RT + ".Coro" : cls);
   }
 
   //NOTE: one generated frame class - the body first, because only emitting it reveals which
   //      locals, child coros and defers it needs
   void EmitSMClass(CoroSM sm, IAST body_ast, List<string> arg_decls, List<string> init,
-    string factory, CoroSM parent)
+    string factory, CoroSM parent, string factory_mods, string factory_ret)
   {
     var prev_sm = _sm;
     _sm = sm;
@@ -431,8 +453,6 @@ public class CsEmitter : AST_Visitor
       Line("public bool __req;");
     if(sm.has_defers)
       Line("public int __defers;");
-    //NOTE: the result lives on the frame, so a state machine calling another needs no Ret
-    Line("public double __val;");
     //NOTE: an intrusive free list, so renting is two field reads and no allocation
     //NOTE: [ThreadStatic] like the VM's own pools. Keeping the head here rather than as a
     //      static of the generated class costs ~20%, an unguarded static would win it back
@@ -521,7 +541,7 @@ public class CsEmitter : AST_Visitor
 
     //NOTE: returns the class, not IEnumerator<Tick> - a caller that knows the concrete type
     //      calls MoveNext directly instead of through the interface
-    Line("public static " + sm.cls + " " + factory +
+    Line(factory_mods + factory_ret + " " + factory +
          "(" + string.Join(", ", arg_decls) + ")");
     Line("{");
     ++_indent;
@@ -746,26 +766,18 @@ public class CsEmitter : AST_Visitor
         Line(root + "__req = true;");
       Line("goto __done;");
     }
-    else if(_in_coro)
-    {
-      if(_exprs.Count > 0)
-        Line("__ret.val = " + Pop() + ";");
-      Line("yield break;");
-    }
     else
       Line(_exprs.Count > 0 ? "return " + Pop() + ";" : "return;");
   }
 
   public override void DoVisit(AST_Yield ast)
   {
-    if(_sm != null)
-    {
-      string st = SMSuspend();
-      Line("__state = " + st + "; return true;");
-      Line("__L" + st + ": ;");
-      return;
-    }
-    Line("yield return default(" + RT + ".Tick);");
+    if(_sm == null)
+      throw new NotSupported("yield outside a coro func");
+
+    string st = SMSuspend();
+    Line("__state = " + st + "; return true;");
+    Line("__L" + st + ": ;");
   }
 
   //////////////////////////////// variables
@@ -790,7 +802,7 @@ public class CsEmitter : AST_Visitor
       _exprs.Push(Pop() + "." + MemberName(fld));
       return;
     }
-    _exprs.Push(ast.symbol.name == "this" ? "this" : Name(ast.symbol));
+    _exprs.Push(ast.symbol.name == "this" ? ThisRef() : Name(ast.symbol));
   }
 
   //NOTE: a module level var becomes a field of the static class, a local stays a local
@@ -846,6 +858,14 @@ public class CsEmitter : AST_Visitor
           var a = f.TryGetArg(i);
           ps.Add(TypeOf(a.type.Get()) + " " + Name(a));
         }
+
+        if(f.attribs.HasFlag(FuncAttrib.Coro))
+        {
+          ps.Add(RT + ".Ret __ret");
+          Line(RT + ".Coro " + f.name + "(" + string.Join(", ", ps) + ");");
+          continue;
+        }
+
         Line(TypeOf(f.GetReturnType()) + " " + f.name + "(" + string.Join(", ", ps) + ");");
       }
       --_indent;
@@ -950,6 +970,8 @@ public class CsEmitter : AST_Visitor
 
     bool was_sub = _in_subclass;
     _in_subclass = cl.super_class != null;
+    string was_cls = _cls_name;
+    _cls_name = cl.name;
 
     Line("public class " + cl.name + (bases.Count > 0 ? " : " + string.Join(", ", bases) : ""));
     Line("{");
@@ -967,6 +989,7 @@ public class CsEmitter : AST_Visitor
     VisitChildren(ast);
     _in_method = was_method;
     _in_subclass = was_sub;
+    _cls_name = was_cls;
 
     --_indent;
     Line("}");
@@ -1005,6 +1028,36 @@ public class CsEmitter : AST_Visitor
 
     //NOTE: the instance was pushed before the args
     var inst = Pop();
+
+    if(fs.attribs.HasFlag(FuncAttrib.Coro))
+    {
+      if(_sm == null)
+        throw new NotSupported("calling a coro method from a plain func");
+
+      //NOTE: typed as the base, since which frame class comes back depends on the override
+      string co = SMField(RT + ".Coro", "__co" + (_tmp++), null, true);
+      _sm.children.Add(co);
+      Line(co + " = " + inst + "." + fs.name +
+        "(" + string.Join(", ", args.Concat(new string[] { "null" })) + ");");
+
+      string st = SMSuspend();
+      Line("__L" + st + ": ;");
+      Line("if(" + co + ".MoveNext()) { __state = " + st + "; return true; }");
+
+      string v = null;
+      if(fs.GetReturnType() != Types.Void)
+      {
+        var rt = fs.GetReturnType();
+        v = SMField(TypeOf(rt), "__v" + (_tmp++), null, true);
+        Line(v + " = " + FromNum(rt, co + ".__val") + ";");
+      }
+      Line(co + ".Dispose(); " + co + " = null;");
+
+      if(v != null)
+        _exprs.Push(v);
+      return;
+    }
+
     var call = inst + "." + fs.name + "(" + string.Join(", ", args) + ")";
 
     if(fs.GetReturnType() == Types.Void)
@@ -1124,70 +1177,34 @@ public class CsEmitter : AST_Visitor
 
     if(fs.attribs.HasFlag(FuncAttrib.Coro))
     {
-      if(!_in_coro)
+      if(_sm == null)
         throw new NotSupported("calling a coro from a plain func");
 
-      string r;
-      string co;
+      //NOTE: the callee's frame class is known, so this steps it without going through
+      //      IEnumerator and reads its result off the frame - no Ret in sight
+      string co = SMField(_sm_cls[fs], "__co" + (_tmp++), null, true);
+      //NOTE: a cancelled parent has to dispose whatever it was waiting on
+      _sm.children.Add(co);
 
-      if(_sm != null)
-      {
-        string callee_cls;
-        bool callee_sm = _sm_cls.TryGetValue(fs, out callee_cls);
+      args = args.Concat(new string[] { "null" }).ToArray();
+      Line(co + " = " + fs.name + "(" + string.Join(", ", args) + ");");
 
-        co = SMField(callee_sm ? callee_cls : "IEnumerator<" + RT + ".Tick>",
-          "__co" + (_tmp++), null, true);
-        //NOTE: a cancelled parent has to dispose whatever it was waiting on
-        _sm.children.Add(co);
+      string st = SMSuspend();
+      Line("__L" + st + ": ;");
+      Line("if(" + co + ".MoveNext()) { __state = " + st + "; return true; }");
 
-        if(callee_sm)
-          r = null;
-        else
-        {
-          r = SMField(RT + ".Ret", "__r" + (_tmp++), null, true);
-          Line(r + " = " + RT + ".Ret.Get();");
-        }
-        args = args.Concat(new string[] { callee_sm ? "null" : r }).ToArray();
-        Line(co + " = " + fs.name + "(" + string.Join(", ", args) + ");");
-
-        string st = SMSuspend();
-        Line("__L" + st + ": ;");
-        Line("if(" + co + ".MoveNext()) { __state = " + st + "; return true; }");
-
-        //NOTE: the value has to be copied out before Dispose, the next call reuses the frame
-        string v = null;
-        if(callee_sm && fs.GetReturnType() != Types.Void)
-        {
-          var rt = fs.GetReturnType();
-          v = SMField(TypeOf(rt), "__v" + (_tmp++), null, true);
-          Line(v + " = " + FromNum(rt, co + ".__val") + ";");
-        }
-        Line(co + ".Dispose(); " + co + " = null;");
-
-        if(callee_sm)
-        {
-          if(v != null)
-            _exprs.Push(v);
-          return;
-        }
-      }
-      else
-      {
-        r = "__r" + (_tmp++);
-        Line("var " + r + " = " + RT + ".Ret.Get();");
-        args = args.Concat(new string[] { r }).ToArray();
-
-        co = "__co" + (_tmp++);
-        Line("var " + co + " = " + fs.name + "(" + string.Join(", ", args) + ");");
-        //NOTE: inline rather than a Drive() helper - the extra state machine costs ~4x
-        Line("try { while(" + co + ".MoveNext()) yield return default(" + RT + ".Tick); }");
-        Line("finally { " + co + ".Dispose(); }");
-      }
-
+      //NOTE: the value has to be copied out before Dispose, the next call reuses the frame
+      string v = null;
       if(fs.GetReturnType() != Types.Void)
-        _exprs.Push(FromNum(fs.GetReturnType(), RT + ".Ret.Take(" + r + ")"));
-      else
-        Line(RT + ".Ret.Take(" + r + ");");
+      {
+        var rt = fs.GetReturnType();
+        v = SMField(TypeOf(rt), "__v" + (_tmp++), null, true);
+        Line(v + " = " + FromNum(rt, co + ".__val") + ";");
+      }
+      Line(co + ".Dispose(); " + co + " = null;");
+
+      if(v != null)
+        _exprs.Push(v);
       return;
     }
 
@@ -1208,47 +1225,17 @@ public class CsEmitter : AST_Visitor
 
 
 
-  public override void DoVisit(AST_Paral ast)    { EmitParal(ast, "Paral"); }
-  public override void DoVisit(AST_ParalAll ast) { EmitParal(ast, "ParalAll"); }
+  public override void DoVisit(AST_Paral ast)    { EmitParal(ast, true); }
+  public override void DoVisit(AST_ParalAll ast) { EmitParal(ast, false); }
 
-  //NOTE: a branch is a local iterator function, which C# allows - that keeps each branch's
-  //      own suspension points and its own finally blocks where they belong
-  void EmitParal(AST_Tree ast, string driver)
+  void EmitParal(AST_Tree ast, bool first_wins)
   {
-    if(!_in_coro)
+    if(_sm == null)
       throw new NotSupported("paral outside a coro func");
-
-    if(_sm != null)
-    {
-      EmitParalSM(ast, driver == "Paral");
-      return;
-    }
-
-    var names = new List<string>();
-    for(int i = 0; i < ast.children.Count; ++i)
-    {
-      string n = "__br" + (_tmp++);
-      names.Add(n);
-
-      Line("IEnumerator<" + RT + ".Tick> " + n + "()");
-      Line("{");
-      ++_indent;
-      Visit(ast.children[i]);
-      //NOTE: a branch with no suspension point still has to be an iterator
-      Line("yield break;");
-      --_indent;
-      Line("}");
-    }
-
-    string co = "__co" + (_tmp++);
-    Line("var " + co + " = " + RT + "." + driver + "(" +
-         string.Join(", ", names.Select(n => n + "()")) + ");");
-    Line("while(" + co + ".MoveNext()) yield return default(" + RT + ".Tick);");
-    Line(co + ".Dispose();");
+    EmitParalSM(ast, first_wins);
   }
-  //NOTE: each branch is a frame of its own, reaching the enclosing locals through __p, and
-  //      the driver is written out here rather than calling BhlRt.Paral - that would need an
-  //      array and an iterator per run, which is what the whole lowering is avoiding
+  //NOTE: each branch is a frame of its own, reaching the enclosing locals through __p. The
+  //      driver is written out inline - a shared one would need an array per run
   void EmitParalSM(AST_Tree ast, bool first_wins)
   {
     var brs = new List<string>();
@@ -1261,7 +1248,7 @@ public class CsEmitter : AST_Visitor
       EmitSMClass(br, ast.children[i],
         new List<string>() { _sm.cls + " __p" },
         new List<string>() { "__sm.__p = __p;" },
-        mk, _sm);
+        mk, _sm, "public static ", br.cls);
 
       string f = SMField(br.cls, "__br" + (_tmp++), null, true);
       _sm.children.Add(f);

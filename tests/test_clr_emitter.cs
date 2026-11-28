@@ -456,6 +456,94 @@ public class TestCLREmitter : BHL_TestBase
     ", "test");
   }
 
+  [Fact]
+  public void TestCoroMethod()
+  {
+    AssertSameTrace(@"
+    class Foo {
+      int n
+
+      coro func int twice(int k) {
+        defer { trace(""~twice;"") }
+        yield()
+        this.n = this.n + 1
+        return k * 2 + this.n
+      }
+    }
+
+    coro func test() {
+      Foo f = new Foo
+      f.n = 1
+      trace(""a="" + (string)(yield f.twice(3)) + "";"")
+      trace(""b="" + (string)(yield f.twice(3)) + "";"")
+    }
+    ", "test");
+  }
+
+  [Fact]
+  public void TestVirtualCoroMethod()
+  {
+    AssertSameTrace(@"
+    class Base {
+      coro virtual func int get() {
+        yield()
+        return 1
+      }
+    }
+
+    class Derived : Base {
+      coro override func int get() {
+        yield()
+        yield()
+        return 2
+      }
+    }
+
+    coro func int run(Base b) {
+      return yield b.get()
+    }
+
+    coro func test() {
+      Base a = new Base
+      Base d = new Derived
+      trace((string)(yield run(a)) + "";"")
+      trace((string)(yield run(d)) + "";"")
+    }
+    ", "test");
+  }
+
+  [Fact]
+  public void TestCoroMethodThroughInterface()
+  {
+    AssertSameTrace(@"
+    interface ITicker {
+      coro func int tick(int k)
+    }
+
+    class Ticker : ITicker {
+      coro func int tick(int k) {
+        paral {
+          {
+            defer { trace(""~br;"") }
+            yield()
+            yield()
+          }
+          {
+            yield()
+            return k * 10
+          }
+        }
+        return -1
+      }
+    }
+
+    coro func test() {
+      ITicker t = new Ticker
+      trace((string)(yield t.tick(4)) + "";"")
+    }
+    ", "test");
+  }
+
   void AssertSame(string bhl, string func_name, params double[] args)
   {
     var r = RunBoth(bhl, func_name, args);
