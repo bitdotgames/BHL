@@ -86,6 +86,101 @@ public class TestCLREmitterPerf : BHL_TestBase
     _o.WriteLine($"  hand C#      {t_hand,8:F3} ms   {t_vm / t_hand,6:F1}x");
 
     RunCoro();
+    RunParal();
+  }
+
+  //NOTE: paral setup and teardown rather than deep recursion - branches starting, yielding a
+  //      few frames, losing and unwinding their defers, which is what gameplay scripts do
+  const string PARAL = @"
+    coro func int worker(int k) {
+      defer { }
+      int s = 0
+      for(int i = 0; i < 3; i++) {
+        yield()
+        s = s + k
+      }
+      return s
+    }
+
+    coro func int job(int k) {
+      int r = 0
+      paral {
+        {
+          defer { }
+          r = yield worker(k)
+        }
+        {
+          yield()
+          yield()
+          yield()
+          yield()
+          yield()
+          r = -1
+        }
+      }
+      paral_all {
+        {
+          r = r + (yield worker(1))
+        }
+        {
+          defer { }
+          yield()
+          yield()
+        }
+      }
+      return r
+    }
+
+    coro func int test(int n) {
+      int s = 0
+      for(int i = 0; i < n; i++) {
+        s = s + (yield job(i))
+      }
+      return s
+    }
+    ";
+
+  void RunParal()
+  {
+    const int N = 200;
+    const int ITERS = 50;
+
+    var parse_ts = new Types();
+    var res = Parse(PARAL, parse_ts).result;
+    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+    _o.WriteLine(src);
+
+    var m = TestCLREmitter.CompileCs(src).GetType("Gen").GetMethod("test");
+    var gen = (Func<long, BhlRt.Ret, System.Collections.Generic.IEnumerator<BhlRt.Tick>>)
+      m.CreateDelegate(typeof(Func<long, BhlRt.Ret, System.Collections.Generic.IEnumerator<BhlRt.Tick>>));
+
+    var vm = MakeVM(PARAL);
+    vm.TryFindFuncAddr("test", out var addr);
+    var fs = addr.fs;
+
+    var ret = new BhlRt.Ret();
+    Action run_gen = () => BhlRt.Run(gen(N, ret), ret);
+
+    //NOTE: this one really suspends, so the fiber has to be ticked rather than run in one go
+    Func<double> tick_vm = () => {
+      var fb = vm.Start(fs, new FuncArgsInfo(1), new StackList<Val>(Val.NewInt(N)));
+      while(vm.Tick())
+      {}
+      return fb.Stack.sp > 0 ? fb.Stack.Pop().num : 0;
+    };
+    Action run_vm = () => tick_vm();
+
+    run_gen();
+    Assert.Equal(tick_vm(), ret.val);
+
+    double t_vm = Time(run_vm, ITERS);
+    double t_gen = Time(run_gen, ITERS);
+    long a_vm = Alloc(run_vm);
+    long a_gen = Alloc(run_gen);
+
+    _o.WriteLine($"paral job x{N}, x{ITERS} runs");
+    _o.WriteLine($"  VM           {t_vm,8:F3} ms   1.00x   {a_vm} bytes/run");
+    _o.WriteLine($"  generated C# {t_gen,8:F3} ms   {t_vm / t_gen,6:F1}x   {a_gen} bytes/run");
   }
 
   const string FIB_CORO = @"
