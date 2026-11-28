@@ -78,6 +78,45 @@ public class NativeManifest
     return _by_path.TryGetValue(bhl, out res) ? res : null;
   }
 
+  //NOTE: built from a Types whose bindings were registered for real - a compiled bindings
+  //      assembly keeps its typeof(..), unlike the same sources read by the front end, where
+  //      it sits behind #if !BHL_FRONT and never reaches the parser
+  public static NativeManifest FromTypes(Types ts)
+  {
+    var m = new NativeManifest();
+    Walk(ts.ns, m);
+    return m;
+  }
+
+  static void Walk(Namespace ns, NativeManifest m)
+  {
+    foreach(var s in ns)
+    {
+      if(s is Namespace child)
+      {
+        Walk(child, m);
+        continue;
+      }
+
+      //NOTE: BHL's own builtins are native classes too, but their BHL names are deliberately
+      //      not the C# ones - string.Count is Length - and the emitter knows them already
+      if(!(s is ClassSymbolNative cl) || cl.GetNativeType() == null ||
+         cl is StringSymbol || cl is ArrayTypeSymbol || cl is MapTypeSymbol)
+        continue;
+
+      string path = ScopeExtensions.GetFullTypePath((Symbol)cl).ToString();
+      m.Add(path, Kind.Type, cl.GetNativeType().FullName.Replace("+", "."), null);
+
+      //shortcut: a member keeps the name it was bound under, which a generator renaming one
+      //          would have to correct - the symbol doesn't record what it renamed
+      foreach(var member in cl)
+      {
+        if(member is FuncSymbolNative || member is FieldSymbol)
+          m.Add(path + "." + member.name, Kind.Member, null, member.name);
+      }
+    }
+  }
+
   public string ToJson()
   {
     return JsonConvert.SerializeObject(this, Formatting.Indented);

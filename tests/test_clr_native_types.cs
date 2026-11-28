@@ -52,6 +52,46 @@ public class TestCLRNativeTypes : BHL_TestBase
   }
   ";
 
+  // The same file, two ways. Read by the front end its typeof(..) is behind #if !BHL_FRONT
+  // and never reaches the parser, so the symbol has no type. Compiled and run, it does - and
+  // that's where the manifest can come from.
+  [Fact]
+  public void TestManifestFromRegisteredBindings()
+  {
+    var ts = new Types();
+    bhl.test_cs_bindings.SampleCsBindings.Register(ts);
+
+    var point = (ClassSymbolNative)ts.ns.Resolve("SamplePoint");
+    Assert.NotNull(point.GetNativeType());
+
+    var manifest = NativeManifest.FromJson(NativeManifest.FromTypes(ts).ToJson());
+
+    var e = manifest.Find("SamplePoint");
+    Assert.NotNull(e);
+    Assert.Equal(NativeManifest.Kind.Type, e.KindOrDefault);
+    Assert.Equal("bhl.test_cs_bindings.SamplePoint", e.type);
+    Assert.Equal("x", manifest.Find("SamplePoint.x")?.member);
+  }
+
+  //NOTE: the same bindings read as source instead - what the front end actually gets
+  [Fact]
+  public void TestTheSameSourceReadByTheFrontEndHasNoType()
+  {
+    var ts = new Types();
+    new CsSourceBindings(new System.Collections.Generic.List<string>() {
+      System.IO.Path.Combine(System.IO.Path.GetDirectoryName(SelfPath()),
+        "cs_bindings", "sample_bindings.cs") }).Register(ts);
+
+    var point = (ClassSymbolNative)ts.ns.Resolve("SamplePoint");
+    Assert.Null(point.GetNativeType());
+    Assert.Null(NativeManifest.FromTypes(ts).Find("SamplePoint"));
+  }
+
+  static string SelfPath([System.Runtime.CompilerServices.CallerFilePath] string self = "")
+  {
+    return self;
+  }
+
   [Fact]
   public void TestWithoutAManifestEntryItIsRefused()
   {
