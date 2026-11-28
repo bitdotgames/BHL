@@ -906,7 +906,11 @@ public class CsEmitter : AST_Visitor
     Line("public int __state;");
     Line("public bool __pooled;");
     if(sm.needs_req)
+    {
       Line("public bool __req;");
+      //NOTE: a break in a paral branch means the loop around the paral, which is a frame away
+      Line("public bool __brk;");
+    }
     if(sm.has_defers)
       Line("public int __defers;");
     //NOTE: an intrusive free list, so renting is two field reads and no allocation
@@ -1006,7 +1010,10 @@ public class CsEmitter : AST_Visitor
     Line("__sm.__pooled = false;");
     Line("__sm.__val = 0;");
     if(sm.needs_req)
+    {
       Line("__sm.__req = false;");
+      Line("__sm.__brk = false;");
+    }
     if(sm.has_defers)
       Line("__sm.__defers = 0;");
     foreach(var r in sm.resets)
@@ -1222,10 +1229,18 @@ public class CsEmitter : AST_Visitor
 
   public override void DoVisit(AST_Break ast)
   {
+    //NOTE: nothing to break out of in here means the loop is around the paral this branch
+    //      belongs to - raise the flag its driver checks and end the branch
+    if(_break_labels.Count == 0 && _sm != null && _sm.parent != null && !_sm.own_return)
+    {
+      UnwindLoopDefers();
+      Line(Root() + "__brk = true;");
+      Line("goto __done;");
+      return;
+    }
+
     UnwindLoopDefers();
-    //shortcut: an empty stack means the loop is outside this frame, which C# can't express -
-    //          it compiles to an invalid break rather than being refused, pending a flag the
-    //          paral driver could carry the way __req carries a return
+    //NOTE: a flattened loop is no longer a C# loop, so break has to be a goto
     if(_break_labels.Count > 0 && _break_labels.Peek() != null)
       Line("goto " + _break_labels.Peek() + ";");
     else
@@ -2176,6 +2191,10 @@ public class CsEmitter : AST_Visitor
     if(_in_defer)
       throw new NotSupported("a paral inside a defer of a coro func");
 
+    //NOTE: where a branch's break lands, taken here because the branches are emitted with
+    //      stacks of their own
+    string outer_break = _break_labels.Count > 0 ? _break_labels.Peek() : null;
+
     var brs = new List<string>();
     for(int i = 0; i < ast.children.Count; ++i)
     {
@@ -2213,7 +2232,7 @@ public class CsEmitter : AST_Visitor
       //      last one is gone - or sooner, if one of them returned
       foreach(var f in brs)
         Line("if(" + f + " != null && !" + f + ".MoveNext()) { " + f + ".Dispose(); " + f + " = null; }");
-      Line("if(" + Root() + "__req) goto " + end + ";");
+      Line("if(" + Root() + "__req || " + Root() + "__brk) goto " + end + ";");
       Line("if(" + string.Join(" && ", brs.Select(f => f + " == null")) + ") goto " + end + ";");
       Line("__state = " + st + "; return true;");
     }
@@ -2223,6 +2242,8 @@ public class CsEmitter : AST_Visitor
       Line("if(" + f + " != null) { " + f + ".Dispose(); " + f + " = null; }");
     //NOTE: propagates out of a nested paral one level per driver until it reaches the func
     Line("if(" + Root() + "__req) goto __done;");
+    if(outer_break != null)
+      Line("if(" + Root() + "__brk) { " + Root() + "__brk = false; goto " + outer_break + "; }");
   }
 
   //NOTE: handled by EmitBlock, which needs to see it in its block's context

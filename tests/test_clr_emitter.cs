@@ -1183,6 +1183,69 @@ public class TestCLREmitter : BHL_TestBase
     ", "test");
   }
 
+  //NOTE: drm's shape - a branch breaks the loop around the paral, which is a frame away, so
+  //      it raises a flag the driver checks after the losers have unwound
+  [Fact]
+  public void TestBreakFromAParalBranch()
+  {
+    AssertSameTrace(@"
+    coro func test() {
+      int n = 0
+      while(n < 5) {
+        n = n + 1
+        trace(""n"" + (string)n + "";"")
+        paral {
+          {
+            yield()
+            yield()
+            yield()
+            trace(""slow;"")
+          }
+          {
+            defer { trace(""~b;"") }
+            yield()
+            if(n == 2) {
+              break
+            }
+            yield()
+            yield()
+          }
+        }
+        trace(""after;"")
+      }
+      trace(""end"" + (string)n + "";"")
+    }
+    ", "test");
+  }
+
+  [Fact]
+  public void TestBreakFromAParalAllBranch()
+  {
+    AssertSameTrace(@"
+    coro func test() {
+      int n = 0
+      while(n < 4) {
+        n = n + 1
+        paral_all {
+          {
+            yield()
+            trace(""a"" + (string)n + "";"")
+          }
+          {
+            yield()
+            if(n == 2) {
+              break
+            }
+            trace(""b"" + (string)n + "";"")
+          }
+        }
+        trace(""round;"")
+      }
+      trace(""end"" + (string)n + "";"")
+    }
+    ", "test");
+  }
+
   void AssertSame(string bhl, string func_name, params double[] args)
   {
     var r = RunBoth(bhl, func_name, args);
