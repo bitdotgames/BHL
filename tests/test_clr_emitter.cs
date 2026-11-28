@@ -676,6 +676,642 @@ public class TestCLREmitter : BHL_TestBase
     ");
   }
 
+  //NOTE: an omitted argument is never pushed, so the emitter must not pop one per declared
+  //      parameter - found by running this over a real project
+  [Fact]
+  public void TestDefaultArgs()
+  {
+    AssertSame(@"
+    func int add(int a, int b = 10, int c = 100) {
+      return a + b + c
+    }
+
+    func int test(int k) {
+      return add(k) * 1000000 + add(k, 2) * 1000 + add(k, 2, 3)
+    }
+    ", "test", 1);
+  }
+
+  //NOTE: skipping a middle one, which C# can only spell with a named argument
+  [Fact]
+  public void TestDefaultArgsSkippingAMiddleOne()
+  {
+    AssertSame(@"
+    func int pick(int a, int b = 10, int c = 100) {
+      return a * 10000 + b * 100 + c
+    }
+
+    func int test(int k) {
+      return pick(k, c: 7)
+    }
+    ", "test", 3);
+  }
+
+  [Fact]
+  public void TestDefaultArgsInACoro()
+  {
+    AssertSameTrace(@"
+    coro func int step(int a, int b = 5) {
+      yield()
+      trace((string)(a + b) + "";"")
+      return a + b
+    }
+
+    coro func test() {
+      trace((string)(yield step(1)) + "";"")
+      trace((string)(yield step(1, 2)) + "";"")
+    }
+    ", "test");
+  }
+
+  //NOTE: a coro lambda is a frame of its own, reaching the enclosing locals through __p -
+  //      drm's dominant shape, 'TutorialM3(ui, script: coro func() { ... })'
+  [Fact]
+  public void TestCoroLambda()
+  {
+    AssertSameTrace(@"
+    coro func run(coro func() fn) {
+      trace(""pre;"")
+      yield fn()
+      trace(""post;"")
+    }
+
+    coro func test() {
+      int n = 2
+      yield run(coro func() {
+        trace(""a"" + (string)n + "";"")
+        yield()
+        n = n + 1
+        trace(""b"" + (string)n + "";"")
+      })
+      trace(""n="" + (string)n + "";"")
+    }
+    ", "test");
+  }
+
+  [Fact]
+  public void TestCoroLambdaWithArgsAndResult()
+  {
+    AssertSameTrace(@"
+    coro func int apply(coro func int(int) fn, int v) {
+      return (yield fn(v)) * 10
+    }
+
+    coro func test() {
+      int bias = 5
+      int r = yield apply(coro func int(int x) {
+        yield()
+        return x + bias
+      }, 2)
+      trace((string)r + "";"")
+    }
+    ", "test");
+  }
+
+  [Fact]
+  public void TestCoroLambdaWithDeferAndParal()
+  {
+    AssertSameTrace(@"
+    coro func run(coro func() fn) {
+      yield fn()
+    }
+
+    coro func test() {
+      yield run(coro func() {
+        defer { trace(""~lmb;"") }
+        paral {
+          {
+            yield()
+            yield()
+            trace(""slow;"")
+          }
+          {
+            yield()
+            trace(""fast;"")
+          }
+        }
+      })
+      trace(""done;"")
+    }
+    ", "test");
+  }
+
+  //NOTE: an explicit capture list is a copy, so the lambda needs no enclosing frame and can
+  //      be made in a plain func - drm's 'start(coro func() [prefab, delay] {..})'
+  [Fact]
+  public void TestCoroLambdaCapturingByCopyInAPlainFunc()
+  {
+    AssertSameTrace(@"
+    coro func run(coro func() fn) {
+      yield fn()
+    }
+
+    func coro func() make(int seed) {
+      int n = seed * 10
+      return coro func() [n] {
+        yield()
+        trace(""n="" + (string)n + "";"")
+      }
+    }
+
+    coro func test() {
+      coro func() fn = make(4)
+      yield run(fn)
+      yield run(fn)
+    }
+    ", "test");
+  }
+
+  //NOTE: a copy is read when the lambda is made, not when it runs
+  [Fact]
+  public void TestCopyCaptureIsReadAtCreation()
+  {
+    AssertSameTrace(@"
+    coro func run(coro func() fn) {
+      yield fn()
+    }
+
+    coro func test() {
+      int n = 1
+      coro func() fn = coro func() [n] {
+        yield()
+        trace(""saw="" + (string)n + "";"")
+      }
+      n = 99
+      yield run(fn)
+      trace(""n="" + (string)n + "";"")
+    }
+    ", "test");
+  }
+
+  //NOTE: a plain func has no frame for a coro lambda to reach through, so a by reference
+  //      capture moves into a holder both point at - later writes are visible either way
+  [Fact]
+  public void TestCoroLambdaCapturingByRefInAPlainFunc()
+  {
+    AssertSameTrace(@"
+    coro func run(coro func() fn) {
+      yield fn()
+    }
+
+    func coro func() make() {
+      int n = 1
+      coro func() fn = coro func() {
+        yield()
+        trace(""saw="" + (string)n + "";"")
+        n = n + 10
+      }
+      n = 5
+      return fn
+    }
+
+    coro func test() {
+      coro func() fn = make()
+      yield run(fn)
+      yield run(fn)
+    }
+    ", "test");
+  }
+
+  //NOTE: what follows a defer is a scope of its own, so a second one in the same block nests
+  //      inside the first - which is also what makes them unwind in reverse
+  [Fact]
+  public void TestSeveralDefersInOneBlock()
+  {
+    AssertSameTrace(@"
+    coro func test() {
+      defer { trace(""~1;"") }
+      trace(""a;"")
+      yield()
+      defer { trace(""~2;"") }
+      trace(""b;"")
+      defer { trace(""~3;"") }
+      yield()
+      trace(""c;"")
+    }
+    ", "test");
+  }
+
+  [Fact]
+  public void TestSeveralDefersInAPlainFunc()
+  {
+    AssertSameTrace(@"
+    func work() {
+      defer { trace(""~1;"") }
+      trace(""a;"")
+      defer { trace(""~2;"") }
+      trace(""b;"")
+    }
+
+    coro func test() {
+      work()
+      yield()
+      trace(""done;"")
+    }
+    ", "test");
+  }
+
+  [Fact]
+  public void TestSeveralDefersInALoopBody()
+  {
+    AssertSameTrace(@"
+    coro func test() {
+      for(int i = 0; i < 2; i++) {
+        defer { trace(""~a"" + (string)i + "";"") }
+        trace(""x"" + (string)i + "";"")
+        defer { trace(""~b"" + (string)i + "";"") }
+        yield()
+      }
+      trace(""done;"")
+    }
+    ", "test");
+  }
+
+  //NOTE: BHL returns several values by pushing them in reverse, so popping gives them back
+  //      in order - a C# tuple holds them on the way out
+  [Fact]
+  public void TestMultiReturn()
+  {
+    AssertSame(@"
+    func int,int split(int v) {
+      return v / 10, v % 10
+    }
+
+    func int test(int k) {
+      int hi, int lo = split(k)
+      return hi * 1000 + lo
+    }
+    ", "test", 47);
+  }
+
+  [Fact]
+  public void TestMultiReturnMixedTypes()
+  {
+    AssertSameTrace(@"
+    func int,string,bool describe(int v) {
+      return v * 2, ""n"" + (string)v, v > 0
+    }
+
+    coro func test() {
+      int n, string s, bool b = describe(3)
+      trace((string)n + "";"" + s + "";"" + (string)b + "";"")
+      yield()
+      int n2, string s2, bool b2 = describe(0)
+      trace((string)n2 + "";"" + s2 + "";"" + (string)b2 + "";"")
+    }
+    ", "test");
+  }
+
+  //NOTE: inside a frame the tuple lands in a field, since it may cross a suspension
+  [Fact]
+  public void TestMultiReturnInsideACoro()
+  {
+    AssertSameTrace(@"
+    func int,int split(int v) {
+      return v / 10, v % 10
+    }
+
+    coro func test() {
+      for(int i = 0; i < 2; i++) {
+        yield()
+        int hi, int lo = split(47 + i)
+        trace((string)hi + ""/"" + (string)lo + "";"")
+      }
+    }
+    ", "test");
+  }
+
+  //NOTE: a do-while never pushed a continue label, so a continue in one underflowed
+  [Fact]
+  public void TestContinueInADoWhile()
+  {
+    AssertSame(@"
+    func int test(int k) {
+      int s = 0
+      int i = 0
+      do {
+        i = i + 1
+        if(i == 2) {
+          continue
+        }
+        s = s + i
+      } while(i < k)
+      return s
+    }
+    ", "test", 5);
+  }
+
+  //NOTE: a lambda body is emitted inline, so it needs its own expression stack - otherwise
+  //      it can consume what the surrounding call already pushed
+  [Fact]
+  public void TestLambdaArgAfterAnotherArg()
+  {
+    AssertSameTrace(@"
+    func run(int n, func() fn) {
+      trace((string)n + "";"")
+      fn()
+    }
+
+    coro func test() {
+      int k = 3
+      run(7, func() [k] {
+        trace(""in"" + (string)k + "";"")
+      })
+      yield()
+      trace(""done;"")
+    }
+    ", "test");
+  }
+
+  //NOTE: the frame's double channel can't carry several values, so they ride on a field of
+  //      the frame and the caller reads them off it
+  [Fact]
+  public void TestCoroReturningSeveralValues()
+  {
+    AssertSameTrace(@"
+    coro func int,string split(int v) {
+      yield()
+      return v / 10, ""r"" + (string)(v % 10)
+    }
+
+    coro func test() {
+      int hi, string s = yield split(47)
+      trace((string)hi + "";"" + s + "";"")
+      int hi2, string s2 = yield split(82)
+      trace((string)hi2 + "";"" + s2 + "";"")
+    }
+    ", "test");
+  }
+
+  //NOTE: C# takes only a constant as a parameter default, so one that needs evaluating is
+  //      built by each call site that leaves the argument out
+  [Fact]
+  public void TestDefaultArgThatIsACall()
+  {
+    AssertSameTrace(@"
+    func int seed() {
+      trace(""seed;"")
+      return 7
+    }
+
+    func int add(int a, int b = seed()) {
+      return a + b
+    }
+
+    coro func test() {
+      trace((string)add(1) + "";"")
+      trace((string)add(1, 2) + "";"")
+      yield()
+      trace((string)add(10) + "";"")
+    }
+    ", "test");
+  }
+
+  //NOTE: an else-if whose condition needs statements can't stay an else-if - they would land
+  //      between the closing brace and the else
+  [Fact]
+  public void TestElseIfWithACallInTheCondition()
+  {
+    AssertSameTrace(@"
+    func bool check(int v, int want) {
+      trace(""c"" + (string)want + "";"")
+      return v == want
+    }
+
+    coro func test() {
+      for(int i = 1; i <= 3; i++) {
+        if(check(i, 1)) {
+          trace(""one;"")
+        } else if(check(i, 2)) {
+          trace(""two;"")
+        } else if(check(i, 3)) {
+          trace(""three;"")
+        } else {
+          trace(""none;"")
+        }
+        yield()
+      }
+    }
+    ", "test");
+  }
+
+  //NOTE: a namespace keeps two funcs of the same name apart in BHL, and the emitter flattens
+  //      everything into one class - so the later one is renamed and its callers follow
+  [Fact]
+  public void TestSameFuncNameInTwoNamespaces()
+  {
+    AssertSame(@"
+    namespace a {
+      func int pick() {
+        return 1
+      }
+    }
+
+    namespace b {
+      func int pick() {
+        return 2
+      }
+    }
+
+    func int test(int k) {
+      return a.pick() * 100 + b.pick() * 10 + k
+    }
+    ", "test", 3);
+  }
+
+  //NOTE: BHL's int is a long and List<T> takes an int index
+  [Fact]
+  public void TestArrayRemoveAtAndInsert()
+  {
+    AssertSame(@"
+    func int test(int k) {
+      []int xs = [1, 2, 3, 4]
+      xs.RemoveAt(k)
+      xs.Insert(k, 9)
+      xs.Add(7)
+      int s = 0
+      foreach(int x in xs) {
+        s = s * 10 + x
+      }
+      return s * 10 + xs.IndexOf(9)
+    }
+    ", "test", 1);
+  }
+
+  //NOTE: two sibling scopes may both declare 'i' and they are different variables, which one
+  //      C# method body can't say twice
+  [Fact]
+  public void TestSameLocalNameInSiblingScopes()
+  {
+    AssertSame(@"
+    func int test(int k) {
+      int s = 0
+      if(k > 0) {
+        int i = 1
+        s = s + i
+      } else {
+        int i = 2
+        s = s + i
+      }
+      {
+        int i = 10
+        s = s + i
+      }
+      for(int i = 0; i < 2; i++) {
+        s = s + 100
+      }
+      return s
+    }
+    ", "test", 1);
+  }
+
+  [Fact]
+  public void TestSameLocalNameInSiblingScopesInACoro()
+  {
+    AssertSameTrace(@"
+    coro func test() {
+      if(true) {
+        int i = 1
+        trace((string)i + "";"")
+      }
+      yield()
+      {
+        string i = ""x""
+        trace(i + "";"")
+      }
+    }
+    ", "test");
+  }
+
+  //NOTE: drm's shape - a branch breaks the loop around the paral, which is a frame away, so
+  //      it raises a flag the driver checks after the losers have unwound
+  [Fact]
+  public void TestBreakFromAParalBranch()
+  {
+    AssertSameTrace(@"
+    coro func test() {
+      int n = 0
+      while(n < 5) {
+        n = n + 1
+        trace(""n"" + (string)n + "";"")
+        paral {
+          {
+            yield()
+            yield()
+            yield()
+            trace(""slow;"")
+          }
+          {
+            defer { trace(""~b;"") }
+            yield()
+            if(n == 2) {
+              break
+            }
+            yield()
+            yield()
+          }
+        }
+        trace(""after;"")
+      }
+      trace(""end"" + (string)n + "";"")
+    }
+    ", "test");
+  }
+
+  [Fact]
+  public void TestBreakFromAParalAllBranch()
+  {
+    AssertSameTrace(@"
+    coro func test() {
+      int n = 0
+      while(n < 4) {
+        n = n + 1
+        paral_all {
+          {
+            yield()
+            trace(""a"" + (string)n + "";"")
+          }
+          {
+            yield()
+            if(n == 2) {
+              break
+            }
+            trace(""b"" + (string)n + "";"")
+          }
+        }
+        trace(""round;"")
+      }
+      trace(""end"" + (string)n + "";"")
+    }
+    ", "test");
+  }
+
+  //NOTE: captured by reference, but nothing writes it again - so a copy says the same thing
+  //      and the holder a plain func would otherwise allocate isn't needed
+  [Fact]
+  public void TestReadOnlyCaptureNeedsNoHolder()
+  {
+    string bhl = @"
+    coro func run(coro func() fn) {
+      yield fn()
+    }
+
+    func coro func() make(int seed) {
+      int n = seed * 10
+      return coro func() {
+        yield()
+        trace(""n="" + (string)n + "";"")
+      }
+    }
+
+    coro func test() {
+      yield run(make(4))
+      yield run(make(7))
+    }
+    ";
+
+    var parse_ts = new Types();
+    BindTrace(parse_ts, new StringBuilder());
+    var src = CsEmitter.Emit(Parse(bhl, parse_ts).result.ast, "Gen",
+      Parse(bhl, new Types()).result.module.ns);
+    Assert.DoesNotContain("__Cap", src);
+
+    AssertSameTrace(bhl, "test");
+  }
+
+  //NOTE: and when something does write it again, the holder is still there
+  [Fact]
+  public void TestRewrittenCaptureStillUsesAHolder()
+  {
+    string bhl = @"
+    coro func run(coro func() fn) {
+      yield fn()
+    }
+
+    func coro func() make() {
+      int n = 1
+      coro func() fn = coro func() {
+        yield()
+        trace(""n="" + (string)n + "";"")
+      }
+      n = 5
+      return fn
+    }
+
+    coro func test() {
+      yield run(make())
+    }
+    ";
+
+    var parse_ts = new Types();
+    BindTrace(parse_ts, new StringBuilder());
+    var src = CsEmitter.Emit(Parse(bhl, parse_ts).result.ast, "Gen",
+      Parse(bhl, new Types()).result.module.ns);
+    Assert.Contains("__Cap", src);
+
+    AssertSameTrace(bhl, "test");
+  }
+
   void AssertSame(string bhl, string func_name, params double[] args)
   {
     var r = RunBoth(bhl, func_name, args);
@@ -1119,14 +1755,15 @@ public class TestCLREmitter : BHL_TestBase
   [Fact]
   public void TestUnsupportedIsReported()
   {
+    //NOTE: a field can't hold a ref, and C# won't take one on an iterator either, so a coro
+    //      func with a ref arg has no lowering at all
     var ast = Parse(@"
-    func test() {
-      int a = 1
-      int b = typeof(int) == typeof(int) ? a : 0
+    coro func bump(ref int x) {
+      x = x + 1
     }
     ", new Types()).result.ast;
 
     var e = Assert.Throws<CsEmitter.NotSupported>(() => CsEmitter.Emit(ast));
-    Assert.Contains("typeof", e.Message);
+    Assert.Contains("ref arg", e.Message);
   }
 }

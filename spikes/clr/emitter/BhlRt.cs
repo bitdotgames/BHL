@@ -56,6 +56,26 @@ public static class BhlRt
       set { exec.vm = value; }
     }
 
+    //NOTE: what typeof(X) is in BHL - the type symbol itself, resolved once at bind time
+    //      because generated code has no symbols of its own
+    public static IType ResolveType(Types ts, string path)
+    {
+      var s = ts.ns.ResolveSymbolByPath(new NamePath(path));
+      if(s is IType t)
+        return t;
+      throw new Exception("type not found: '" + path + "'");
+    }
+
+    //NOTE: an 'any' is whatever the Val holds, so it travels as the Val itself rather than
+    //      being unpacked into something the generated code would have to name
+    public static void PushVal(Val v) { exec.stack.Push(v); }
+    public static Val PopVal() { return exec.stack.Pop(); }
+
+    public static void PushObj(object o, IType t) { exec.stack.Push(Val.NewObj(o, t)); }
+    public static object PopObj() { return exec.stack.PopRelease().obj; }
+
+    public static void PushType(IType t) { exec.stack.Push(Val.NewObj(t, Types.Type)); }
+
     public static FuncSymbolNative Resolve(Types ts, string path)
     {
       var s = ts.ns.ResolveSymbolByPath(new NamePath(path));
@@ -81,6 +101,20 @@ public static class BhlRt
     public static string PopStr() { return exec.stack.PopRelease().str; }
     public static bool PopBool() { return exec.stack.PopRelease().bval; }
   }
+
+  //NOTE: BHL's (string) cast, which C#'s Convert doesn't match for a bool - BHL says 1 and 0.
+  //      Overloads rather than one object version, so the right one is picked at compile time
+  //NOTE: widening into an 'any'
+  public static Val ToVal(long v) { return Val.NewInt(v); }
+  public static Val ToVal(double v) { return Val.NewFlt(v); }
+  public static Val ToVal(bool v) { return Val.NewBool(v); }
+  public static Val ToVal(string v) { return Val.NewStr(v); }
+
+  public static string ToStr(bool v) { return v ? "1" : "0"; }
+  public static string ToStr(long v) { return v.ToString(System.Globalization.CultureInfo.InvariantCulture); }
+  public static string ToStr(double v) { return v.ToString(System.Globalization.CultureInfo.InvariantCulture); }
+  public static string ToStr(string v) { return v; }
+  public static string ToStr(object v) { return System.Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture); }
 
   //NOTE: drives a top level coro to completion, the way the VM ticks a fiber
   public static double Run(IEnumerator<Tick> co, Ret ret)

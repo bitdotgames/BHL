@@ -30,6 +30,9 @@ public class NativeManifest
     public const string Op = "op";
     //NOTE: a coroutine native, which isn't a call at all
     public const string Coro = "coro";
+    //NOTE: not a call - the C# type behind a native class, for when the symbol has no
+    //      System.Type. A binding parsed from C# source has none, its typeof(..) was skipped
+    public const string Type = "type";
   }
 
   public class Entry
@@ -42,6 +45,10 @@ public class NativeManifest
     public string type;
     //NOTE: the C# member, which [BhlNative] may have renamed away from the BHL one
     public string member;
+    //NOTE: one per argument, the C# type to cast to or null - BHL's int is a long and its
+    //      float a double, so a binding taking int or float needs narrowing at the call. A
+    //      field has one, used when writing to it
+    public string[] casts;
 
     public string KindOrDefault => kind ?? Kind.Member;
   }
@@ -51,9 +58,10 @@ public class NativeManifest
   [JsonIgnore]
   Dictionary<string, Entry> _by_path;
 
-  public void Add(string bhl, string kind, string type, string member)
+  public void Add(string bhl, string kind, string type, string member, string[] casts = null)
   {
-    entries.Add(new Entry() { bhl = bhl, kind = kind, type = type, member = member });
+    entries.Add(new Entry() { bhl = bhl, kind = kind, type = type, member = member,
+      casts = casts });
     _by_path = null;
   }
 
@@ -68,6 +76,45 @@ public class NativeManifest
 
     Entry res;
     return _by_path.TryGetValue(bhl, out res) ? res : null;
+  }
+
+  //NOTE: built from a Types whose bindings were registered for real - a compiled bindings
+  //      assembly keeps its typeof(..), unlike the same sources read by the front end, where
+  //      it sits behind #if !BHL_FRONT and never reaches the parser
+  public static NativeManifest FromTypes(Types ts)
+  {
+    var m = new NativeManifest();
+    Walk(ts.ns, m);
+    return m;
+  }
+
+  static void Walk(Namespace ns, NativeManifest m)
+  {
+    foreach(var s in ns)
+    {
+      if(s is Namespace child)
+      {
+        Walk(child, m);
+        continue;
+      }
+
+      //NOTE: BHL's own builtins are native classes too, but their BHL names are deliberately
+      //      not the C# ones - string.Count is Length - and the emitter knows them already
+      if(!(s is ClassSymbolNative cl) || cl.GetNativeType() == null ||
+         cl is StringSymbol || cl is ArrayTypeSymbol || cl is MapTypeSymbol)
+        continue;
+
+      string path = ScopeExtensions.GetFullTypePath((Symbol)cl).ToString();
+      m.Add(path, Kind.Type, cl.GetNativeType().FullName.Replace("+", "."), null);
+
+      //shortcut: a member keeps the name it was bound under, which a generator renaming one
+      //          would have to correct - the symbol doesn't record what it renamed
+      foreach(var member in cl)
+      {
+        if(member is FuncSymbolNative || member is FieldSymbol)
+          m.Add(path + "." + member.name, Kind.Member, null, member.name);
+      }
+    }
   }
 
   public string ToJson()

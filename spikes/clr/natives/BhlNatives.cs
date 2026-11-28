@@ -77,6 +77,90 @@ public static class BhlNatives
   static Dictionary<Types, List<ClassSymbolNative>> _pending =
     new Dictionary<Types, List<ClassSymbolNative>>();
 
+  //NOTE: what the scripts actually reached for, in the order the type checker found them.
+  //      Native symbols are addressed by position (see ModuleIndexer), so the runtime has to
+  //      register the very same types in the very same order - this list is that record
+  static Dictionary<Types, List<Type>> _discovered = new Dictionary<Types, List<Type>>();
+
+  public static IReadOnlyList<Type> DiscoveredIn(Types ts)
+  {
+    List<Type> l;
+    return _discovered.TryGetValue(ts, out l) ? l : (IReadOnlyList<Type>)new List<Type>();
+  }
+
+  //NOTE: no registration at all - a name the script mentions is looked up in these assemblies
+  //      and turned into symbols on the spot. This is what F# gets for free by having the CLR
+  //      type system as its own
+  public static void EnableLazy(Types ts, params Type[] roots)
+  {
+    var by_path = new Dictionary<string, Type>();
+    var namespaces = new HashSet<string>();
+
+    var seen_asm = new HashSet<Assembly>();
+    foreach(var r in roots)
+    {
+      if(!seen_asm.Add(r.Assembly))
+        continue;
+
+      foreach(var t in r.Assembly.GetTypes())
+      {
+        if(!t.IsPublic || t.IsNested || t.Namespace == null)
+          continue;
+
+        by_path[t.Namespace + "." + t.Name] = t;
+
+        //NOTE: every prefix is a namespace a script can walk through, "a", then "a.b"
+        var parts = t.Namespace.Split('.');
+        for(int i = 0; i < parts.Length; ++i)
+          namespaces.Add(string.Join(".", parts, 0, i + 1));
+      }
+    }
+
+    _discovered[ts] = new List<Type>();
+
+    //NOTE: Define checks for a duplicate by resolving the name, which lands straight back
+    //      here - so a name being made is off limits until it's made
+    var making = new HashSet<string>();
+
+    Func<Namespace, string, string, Symbol> resolve = null;
+    resolve = (ns, prefix, name) =>
+    {
+      string path = prefix.Length == 0 ? name : prefix + "." + name;
+      if(!making.Add(path))
+        return null;
+
+      try
+      {
+        Type t;
+        if(by_path.TryGetValue(path, out t))
+        {
+          bool is_new = !ClassesOf(ts).ContainsKey(t);
+          var cl = RegisterClass(ts, t, ns);
+          //NOTE: nothing will be added to it later, so it can be set up right away
+          Finish(ts);
+          if(is_new)
+            _discovered[ts].Add(t);
+          return cl;
+        }
+
+        if(!namespaces.Contains(path))
+          return null;
+
+        //NOTE: a namespace of its own, which carries the prefix on to whatever it's asked for
+        var child = new Namespace(ts.module, name);
+        child.lazy_resolver = (n, nm) => resolve(n, path, nm);
+        ns.Define(child);
+        return child;
+      }
+      finally
+      {
+        making.Remove(path);
+      }
+    };
+
+    ts.ns.lazy_resolver = (ns, name) => resolve(ns, "", name);
+  }
+
   public static void Finish(Types ts)
   {
     List<ClassSymbolNative> pending;
@@ -103,8 +187,8 @@ public static class BhlNatives
   {
     pt = default;
     if(t == typeof(void)) pt = ts.T("void");
-    else if(t == typeof(long)) pt = ts.T("int");
-    else if(t == typeof(double)) pt = ts.T("float");
+    else if(t == typeof(long) || t == typeof(int)) pt = ts.T("int");
+    else if(t == typeof(double) || t == typeof(float)) pt = ts.T("float");
     else if(t == typeof(string)) pt = ts.T("string");
     else if(t == typeof(bool)) pt = ts.T("bool");
     else if(ClassesOf(ts).TryGetValue(t, out var cl)) pt = new ProxyType(cl);
@@ -114,10 +198,33 @@ public static class BhlNatives
 
   //NOTE: a C# value in and out of a Val. A struct boxes on the way in, which is what the
   //      VM's own ValHolder exists to avoid - the emitter's side never boxes either way
+  //NOTE: the C# type to narrow to at a call site, or null when the generated code's own type
+  //      already fits
+  static string CastFor(Type t)
+  {
+    if(t == typeof(float)) return "float";
+    if(t == typeof(int)) return "int";
+    return null;
+  }
+
+  static string[] CastsFor(ParameterInfo[] ps, int skip = 0)
+  {
+    var casts = new string[ps.Length - skip];
+    bool any = false;
+    for(int i = skip; i < ps.Length; ++i)
+    {
+      casts[i - skip] = CastFor(ps[i].ParameterType);
+      any |= casts[i - skip] != null;
+    }
+    return any ? casts : null;
+  }
+
   static Val ToVal(Type t, object o, IType bhl_type)
   {
     if(t == typeof(long)) return Val.NewInt((long)o);
+    if(t == typeof(int)) return Val.NewInt((int)o);
     if(t == typeof(double)) return Val.NewFlt((double)o);
+    if(t == typeof(float)) return Val.NewFlt((float)o);
     if(t == typeof(bool)) return Val.NewBool((bool)o);
     if(t == typeof(string)) return Val.NewStr((string)o);
     return Val.NewObj(o, bhl_type);
@@ -126,7 +233,9 @@ public static class BhlNatives
   static object FromVal(Type t, Val v)
   {
     if(t == typeof(long)) return (long)v.num;
+    if(t == typeof(int)) return (int)v.num;
     if(t == typeof(double)) return v.num;
+    if(t == typeof(float)) return (float)v.num;
     if(t == typeof(bool)) return v.bval;
     if(t == typeof(string)) return v.str;
     return v.obj;
@@ -196,13 +305,14 @@ public static class BhlNatives
 
       ts.ns.Define(fn);
       _methods[fn] = m;
-      ManifestOf(ts).Add(name, NativeManifest.Kind.Func, host.FullName.Replace("+", "."), m.Name);
+      ManifestOf(ts).Add(name, NativeManifest.Kind.Func, host.FullName.Replace("+", "."),
+        m.Name, CastsFor(ps));
     }
   }
 
   //NOTE: the symbol is defined and remembered before its members are added, so a method of
   //      the type can take or return the type itself
-  public static ClassSymbolNative RegisterClass(Types ts, Type host)
+  public static ClassSymbolNative RegisterClass(Types ts, Type host, Namespace into = null)
   {
     ClassSymbolNative existing;
     if(ClassesOf(ts).TryGetValue(host, out existing))
@@ -219,8 +329,13 @@ public static class BhlNatives
       }
     );
 
-    ts.ns.Define(cl);
+    //NOTE: into its own namespace, or normal lookup never finds it again and the lazy
+    //      resolver fires on every mention
+    (into ?? ts.ns).Define(cl);
     ClassesOf(ts)[host] = cl;
+
+    ManifestOf(ts).Add(ScopeExtensions.GetFullTypePath((Symbol)cl).ToString(), NativeManifest.Kind.Type,
+      host.FullName.Replace("+", "."), null);
 
     foreach(var f in host.GetFields(BindingFlags.Public | BindingFlags.Instance))
       DefineField(ts, cl, f.FieldType, f.Name, f.Name,
@@ -267,7 +382,9 @@ public static class BhlNatives
       }
     );
     cl.Define(fld);
-    ManifestOf(ts).Add(cl.name + "." + name, NativeManifest.Kind.Member, null, cs_member);
+    ManifestOf(ts).Add(ScopeExtensions.GetFullTypePath((Symbol)cl) + "." + name,
+      NativeManifest.Kind.Member, null, cs_member,
+      CastFor(t) == null ? null : new[] { CastFor(t) });
   }
 
   static void DefineMethods(Types ts, ClassSymbolNative cl, MethodInfo[] all)
@@ -302,7 +419,8 @@ public static class BhlNatives
       var fn = new FuncSymbolNative(new Origin(), name, rt, InstanceShim(m, ps, rt), args);
       cl.Define(fn);
       _methods[fn] = m;
-      ManifestOf(ts).Add(cl.name + "." + name, NativeManifest.Kind.Member, null, m.Name);
+      ManifestOf(ts).Add(ScopeExtensions.GetFullTypePath((Symbol)cl) + "." + name,
+        NativeManifest.Kind.Member, null, m.Name, CastsFor(ps));
     }
   }
 
@@ -343,8 +461,8 @@ public static class BhlNatives
 
     cl.Define(fn);
     _methods[fn] = m;
-    ManifestOf(ts).Add(cl.name + "." + name, NativeManifest.Kind.SelfArg,
-      host.FullName.Replace("+", "."), m.Name);
+    ManifestOf(ts).Add(ScopeExtensions.GetFullTypePath((Symbol)cl) + "." + name,
+      NativeManifest.Kind.SelfArg, host.FullName.Replace("+", "."), m.Name, CastsFor(ps, 1));
   }
 
   //NOTE: args come off the stack in reverse and the instance last, the way a hand written
