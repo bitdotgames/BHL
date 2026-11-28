@@ -510,7 +510,15 @@ public class CsEmitter : AST_Visitor
   //      is there when it reaches it
   void EmitBlock(AST_Tree ast)
   {
-    for(int i = 0; i < ast.children.Count; ++i)
+    EmitBlockFrom(ast, 0);
+  }
+
+  //NOTE: from an index, because what follows a defer is a scope of its own - a second defer
+  //      in the same block nests inside the first, which is also what makes them unwind in
+  //      reverse
+  void EmitBlockFrom(AST_Tree ast, int from)
+  {
+    for(int i = from; i < ast.children.Count; ++i)
     {
       if(!(ast.children[i] is AST_Defer def))
       {
@@ -525,8 +533,7 @@ public class CsEmitter : AST_Visitor
         int d = _sm.defers.Count;
         _sm.defers.Add(null);
         Line("__defers |= " + (1 << d) + ";");
-        for(int j = i + 1; j < ast.children.Count; ++j)
-          Visit(ast.children[j]);
+        EmitBlockFrom(ast, i + 1);
         Line("__Defers(" + d + ");");
 
         var saved_out = _out;
@@ -543,8 +550,7 @@ public class CsEmitter : AST_Visitor
       Line("try");
       Line("{");
       ++_indent;
-      for(int j = i + 1; j < ast.children.Count; ++j)
-        Visit(ast.children[j]);
+      EmitBlockFrom(ast, i + 1);
       --_indent;
       Line("}");
       Line("finally");

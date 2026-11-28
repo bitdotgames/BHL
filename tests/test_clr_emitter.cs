@@ -873,6 +873,60 @@ public class TestCLREmitter : BHL_TestBase
     ", "test");
   }
 
+  //NOTE: what follows a defer is a scope of its own, so a second one in the same block nests
+  //      inside the first - which is also what makes them unwind in reverse
+  [Fact]
+  public void TestSeveralDefersInOneBlock()
+  {
+    AssertSameTrace(@"
+    coro func test() {
+      defer { trace(""~1;"") }
+      trace(""a;"")
+      yield()
+      defer { trace(""~2;"") }
+      trace(""b;"")
+      defer { trace(""~3;"") }
+      yield()
+      trace(""c;"")
+    }
+    ", "test");
+  }
+
+  [Fact]
+  public void TestSeveralDefersInAPlainFunc()
+  {
+    AssertSameTrace(@"
+    func work() {
+      defer { trace(""~1;"") }
+      trace(""a;"")
+      defer { trace(""~2;"") }
+      trace(""b;"")
+    }
+
+    coro func test() {
+      work()
+      yield()
+      trace(""done;"")
+    }
+    ", "test");
+  }
+
+  [Fact]
+  public void TestSeveralDefersInALoopBody()
+  {
+    AssertSameTrace(@"
+    coro func test() {
+      for(int i = 0; i < 2; i++) {
+        defer { trace(""~a"" + (string)i + "";"") }
+        trace(""x"" + (string)i + "";"")
+        defer { trace(""~b"" + (string)i + "";"") }
+        yield()
+      }
+      trace(""done;"")
+    }
+    ", "test");
+  }
+
   void AssertSame(string bhl, string func_name, params double[] args)
   {
     var r = RunBoth(bhl, func_name, args);
