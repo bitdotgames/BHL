@@ -162,7 +162,7 @@ public class CsEmitter : AST_Visitor
     if(t == Types.Float) return "PushFlt";
     if(t == Types.String) return "PushStr";
     if(t == Types.Bool) return "PushBool";
-    throw new NotSupported("a native taking '" + t + "'");
+    return null;
   }
 
   static string PopOf(IType t)
@@ -171,7 +171,22 @@ public class CsEmitter : AST_Visitor
     if(t == Types.Int || t == Types.Float) return "PopNum";
     if(t == Types.String) return "PopStr";
     if(t == Types.Bool) return "PopBool";
-    throw new NotSupported("a native returning '" + t + "'");
+    return null;
+  }
+
+  //NOTE: anything else goes through the stack as an object, which needs the BHL type to tag
+  //      the Val with - the same resolved type symbol typeof() uses
+  string TypeRef(IType t)
+  {
+    string path = ScopeExtensions.GetFullTypePath(t).ToString();
+
+    string f;
+    if(!_typerefs.TryGetValue(path, out f))
+    {
+      f = "__t" + _typerefs.Count;
+      _typerefs[path] = f;
+    }
+    return f;
   }
 
   void Line(string s)
@@ -180,6 +195,16 @@ public class CsEmitter : AST_Visitor
   }
 
   string Pop() { return _exprs.Pop(); }
+
+  //NOTE: an underflow means a sibling that should have pushed a value didn't, which is worth
+  //      saying out loud rather than surfacing as 'Stack empty' from somewhere deep
+  string Pop(string what)
+  {
+    if(_exprs.Count == 0)
+      throw new NotSupported("'" + what + "' without a value to assign - " +
+        "a preceding node pushed nothing");
+    return _exprs.Pop();
+  }
 
   string TypeOf(IType t)
   {
@@ -193,13 +218,14 @@ public class CsEmitter : AST_Visitor
     if(t is ArrayTypeSymbol arr) return "List<" + TypeOf(arr.item_type.Get()) + ">";
     if(t is ClassSymbolScript cs) return cs.name;
     //NOTE: a native type is simply itself - the generated code names the real C# type, from
-    //      the symbol when it has one and from the manifest when it doesn't
-    if(t is ClassSymbolNative cn)
+    //      the symbol when it has one and from the manifest when it doesn't. A native
+    //      interface is a type the same way a native class is
+    if(t is INativeType nt && (t is ClassSymbolNative || t is InterfaceSymbolNative))
     {
-      if(cn.GetNativeType() != null)
-        return cn.GetNativeType().FullName.Replace("+", ".");
+      if(nt.GetNativeType() != null)
+        return nt.GetNativeType().FullName.Replace("+", ".");
 
-      var te = _manifest?.Find(ScopeExtensions.GetFullTypePath((Symbol)cn).ToString());
+      var te = _manifest?.Find(ScopeExtensions.GetFullTypePath((Symbol)t).ToString());
       if(te != null && te.KindOrDefault == NativeManifest.Kind.Type)
         return te.type;
     }
@@ -223,6 +249,43 @@ public class CsEmitter : AST_Visitor
 
   //NOTE: inside a state machine a local is a field, and two sibling scopes may both declare
   //      'i', so the name is per symbol rather than per spelling
+  //NOTE: an omitted argument was never pushed - the callee fills it, so popping one per
+  //      declared parameter empties the stack. Positional until something is left out, named
+  //      after that, which is the shape C# needs
+  string[] CollectArgs(FuncSymbol fs, uint cargs_bits)
+  {
+    var info = new FuncArgsInfo(cargs_bits);
+    int n = fs.GetTotalArgsNum();
+    int required = fs.GetRequiredArgsNum();
+
+    var given = new bool[n];
+    for(int i = 0; i < n; ++i)
+    {
+      int d = i - required;
+      given[i] = !(d >= 0 && info.IsDefaultArgUsed(d));
+    }
+
+    var vals = new string[n];
+    for(int i = n - 1; i >= 0; --i)
+      if(given[i])
+        vals[i] = Pop();
+
+    var res = new List<string>();
+    bool skipped = false;
+    for(int i = 0; i < n; ++i)
+    {
+      var a = fs.TryGetArg(i);
+      if(!given[i])
+      {
+        skipped = true;
+        continue;
+      }
+      string v = (a != null && a.is_ref ? "ref " : "") + vals[i];
+      res.Add(skipped && a != null ? Name(a) + ": " + v : v);
+    }
+    return res.ToArray();
+  }
+
   //NOTE: a default lives on the arg's AST_VarDecl as its only child, and the VM evaluates it
   //      in the callee - C# can do the same with an optional parameter, as long as the value
   //      is one it accepts there
@@ -979,10 +1042,11 @@ public class CsEmitter : AST_Visitor
     if(_sm != null && !(vs is GlobalVariableSymbol))
     {
       string f = ast.is_decl ? SMField(TypeOf(vs.type.Get()), "v_" + vs.name, vs, true) : Name(vs);
-      Line(f + " = " + Pop() + ";");
+      Line(f + " = " + Pop(vs.name) + ";");
       return;
     }
-    Line((ast.is_decl ? Mods(vs) + TypeOf(vs.type.Get()) + " " : "") + Name(vs) + " = " + Pop() + ";");
+    Line((ast.is_decl ? Mods(vs) + TypeOf(vs.type.Get()) + " " : "") + Name(vs) + " = " +
+      Pop(vs.name) + ";");
   }
 
   public override void DoVisit(AST_Inc ast) { Line(Name(ast.symbol) + "++;"); }
@@ -1172,10 +1236,7 @@ public class CsEmitter : AST_Visitor
     VisitChildren(ast);
 
     var fs = (FuncSymbol)ast.symbol;
-    int n = fs.GetTotalArgsNum();
-    var args = new string[n];
-    for(int i = n - 1; i >= 0; --i)
-      args[i] = Pop();
+    var args = CollectArgs(fs, ast.cargs_bits);
 
     //NOTE: the instance was pushed before the args
     var inst = Pop();
@@ -1345,39 +1406,7 @@ public class CsEmitter : AST_Visitor
 
     VisitChildren(ast);
 
-    //NOTE: an omitted argument was never pushed - the callee fills it, so popping one per
-    //      declared parameter empties the stack
-    var info = new FuncArgsInfo(ast.cargs_bits);
-    int n = fs.GetTotalArgsNum();
-    int required = fs.GetRequiredArgsNum();
-
-    var given = new bool[n];
-    for(int i = 0; i < n; ++i)
-    {
-      int d = i - required;
-      given[i] = !(d >= 0 && info.IsDefaultArgUsed(d));
-    }
-
-    var vals = new string[n];
-    for(int i = n - 1; i >= 0; --i)
-      if(given[i])
-        vals[i] = Pop();
-
-    //NOTE: positional until something is left out, named after that - the same shape C# needs
-    var arg_list = new List<string>();
-    bool skipped = false;
-    for(int i = 0; i < n; ++i)
-    {
-      var a = fs.TryGetArg(i);
-      if(!given[i])
-      {
-        skipped = true;
-        continue;
-      }
-      string v = (a != null && a.is_ref ? "ref " : "") + vals[i];
-      arg_list.Add(skipped && a != null ? Name(a) + ": " + v : v);
-    }
-    var args = arg_list.ToArray();
+    var args = CollectArgs(fs, ast.cargs_bits);
 
     if(fs.attribs.HasFlag(FuncAttrib.Coro))
     {
@@ -1445,7 +1474,13 @@ public class CsEmitter : AST_Visitor
     }
 
     for(int i = 0; i < n; ++i)
-      Line(RT + ".Natives." + PushOf(nfs.TryGetArg(i).type.Get()) + "(" + args[i] + ");");
+    {
+      var at = nfs.TryGetArg(i).type.Get();
+      string push = PushOf(at);
+      Line(push != null
+        ? RT + ".Natives." + push + "(" + args[i] + ");"
+        : RT + ".Natives.PushObj(" + args[i] + ", " + TypeRef(at) + ");");
+    }
 
     Line(RT + ".Natives.Call(" + NativeField(nfs) + ", " + cargs_bits + "u);");
 
@@ -1460,7 +1495,10 @@ public class CsEmitter : AST_Visitor
     else
       Line("var " + v + "_tmp = 0;");
 
-    string read = RT + ".Natives." + PopOf(rt) + "()";
+    string pop = PopOf(rt);
+    string read = pop != null
+      ? RT + ".Natives." + pop + "()"
+      : "((" + TypeOf(rt) + ")" + RT + ".Natives.PopObj())";
     if(rt == Types.Int)
       read = "(long)" + read;
 

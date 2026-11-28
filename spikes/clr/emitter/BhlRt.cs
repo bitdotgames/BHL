@@ -66,6 +66,9 @@ public static class BhlRt
       throw new Exception("type not found: '" + path + "'");
     }
 
+    public static void PushObj(object o, IType t) { exec.stack.Push(Val.NewObj(o, t)); }
+    public static object PopObj() { return exec.stack.PopRelease().obj; }
+
     public static void PushType(IType t) { exec.stack.Push(Val.NewObj(t, Types.Type)); }
 
     public static FuncSymbolNative Resolve(Types ts, string path)
