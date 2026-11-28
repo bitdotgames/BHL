@@ -87,6 +87,110 @@ public class TestCLREmitterPerf : BHL_TestBase
 
     RunCoro();
     RunParal();
+    RunFibers();
+  }
+
+  //NOTE: what a frame actually looks like - many independent coros, each stepped once, most
+  //      of them suspended most of the time
+  const string FIBERS = @"
+    coro func int step(int k) {
+      yield()
+      return k + 1
+    }
+
+    coro func worker(int k) {
+      defer { }
+      int s = 0
+      paral {
+        {
+          defer { }
+          for(int i = 0; i < 3; i++) {
+            s = s + (yield step(k))
+          }
+        }
+        {
+          yield()
+          yield()
+          yield()
+          yield()
+          yield()
+          yield()
+          yield()
+          yield()
+        }
+      }
+    }
+    ";
+
+  void RunFibers()
+  {
+    const int N = 500;
+    const int ITERS = 20;
+
+    var parse_ts = new Types();
+    var res = Parse(FIBERS, parse_ts).result;
+    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+
+    var m = TestCLREmitter.CompileCs(src).GetType("Gen").GetMethod("worker");
+    var gen = (Func<long, BhlRt.Ret, BhlRt.Coro>)
+      m.CreateDelegate(typeof(Func<long, BhlRt.Ret, BhlRt.Coro>));
+
+    var vm = MakeVM(FIBERS);
+    vm.TryFindFuncAddr("worker", out var addr);
+    var fs = addr.fs;
+
+    int vm_frames = 0;
+    Action run_vm = () => {
+      for(int i = 0; i < N; ++i)
+        vm.Start(fs, new FuncArgsInfo(1), new StackList<Val>(Val.NewInt(i)));
+      //NOTE: the Tick that returns false is the one the last fiber finished on, so it counts
+      vm_frames = 0;
+      while(true)
+      {
+        bool more = vm.Tick();
+        ++vm_frames;
+        if(!more)
+          break;
+      }
+    };
+
+    //NOTE: the scheduler the generated side doesn't have - step each, swap out the finished
+    var live = new BhlRt.Coro[N];
+    int gen_frames = 0;
+    Action run_gen = () => {
+      for(int i = 0; i < N; ++i)
+        live[i] = gen(i, null);
+
+      gen_frames = 0;
+      int n = N;
+      while(n > 0)
+      {
+        for(int i = 0; i < n; )
+        {
+          if(live[i].MoveNext())
+            ++i;
+          else
+          {
+            live[i].Dispose();
+            live[i] = live[--n];
+          }
+        }
+        ++gen_frames;
+      }
+    };
+
+    run_vm();
+    run_gen();
+    Assert.Equal(vm_frames, gen_frames);
+
+    double t_vm = Time(run_vm, ITERS);
+    double t_gen = Time(run_gen, ITERS);
+    long a_vm = Alloc(run_vm);
+    long a_gen = Alloc(run_gen);
+
+    _o.WriteLine($"{N} fibers x {vm_frames} frames, x{ITERS} runs");
+    _o.WriteLine($"  VM           {t_vm,8:F3} ms   1.00x   {t_vm / vm_frames * 1000,7:F1} us/frame   {a_vm} bytes/run");
+    _o.WriteLine($"  generated C# {t_gen,8:F3} ms   {t_vm / t_gen,6:F1}x   {t_gen / gen_frames * 1000,7:F1} us/frame   {a_gen} bytes/run");
   }
 
   //NOTE: paral setup and teardown rather than deep recursion - branches starting, yielding a

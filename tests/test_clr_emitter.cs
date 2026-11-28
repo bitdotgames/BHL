@@ -8,6 +8,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using bhl;
 using System.Text;
 using bhl.spike.clr;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -542,6 +543,128 @@ public class TestCLREmitter : BHL_TestBase
       trace((string)(yield t.tick(4)) + "";"")
     }
     ", "test");
+  }
+
+  //NOTE: stronger than comparing the final trace - a lowering that did the right things in
+  //      the wrong frames would pass that and fail this, and for gameplay the frame is the
+  //      unit that matters
+  void AssertSameTicks(string bhl)
+  {
+    var parse_ts = new Types();
+    BindTrace(parse_ts, new StringBuilder());
+    var res = Parse(bhl, parse_ts).result;
+    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+
+    var vm_log = new StringBuilder();
+    var vm = MakeVM(bhl, ts => BindTrace(ts, vm_log));
+    vm.TryFindFuncAddr("test", out var addr);
+    vm.Start(addr.fs, new FuncArgsInfo(0), new StackList<Val>());
+
+    var vm_ticks = new List<string>();
+    while(vm.Tick())
+      vm_ticks.Add(vm_log.ToString());
+    vm_ticks.Add(vm_log.ToString());
+
+    var gen = CompileCs(src).GetType("Gen");
+    var cs_log = new StringBuilder();
+    gen.GetField("__trace").SetValue(null, new Action<string>(x => cs_log.Append(x)));
+
+    var co = (BhlRt.Coro)gen.GetMethod("test").Invoke(null, new object[] { null });
+    var cs_ticks = new List<string>();
+    while(co.MoveNext())
+      cs_ticks.Add(cs_log.ToString());
+    cs_ticks.Add(cs_log.ToString());
+    co.Dispose();
+
+    Assert.True(string.Join(" / ", vm_ticks) == string.Join(" / ", cs_ticks),
+      "per tick:\n  VM  " + string.Join("\n  VM  ", vm_ticks) +
+      "\n  C#  " + string.Join("\n  C#  ", cs_ticks) + "\n--- generated ---\n" + src);
+  }
+
+  [Fact]
+  public void TestTickByTickYields()
+  {
+    AssertSameTicks(@"
+    coro func test() {
+      trace(""a;"")
+      yield()
+      trace(""b;"")
+      yield()
+      trace(""c;"")
+    }
+    ");
+  }
+
+  [Fact]
+  public void TestTickByTickCoroCall()
+  {
+    AssertSameTicks(@"
+    coro func step(int n) {
+      trace(""s"" + (string)n + ""0;"")
+      yield()
+      trace(""s"" + (string)n + ""1;"")
+    }
+
+    coro func test() {
+      trace(""a;"")
+      yield step(1)
+      trace(""b;"")
+      yield step(2)
+      trace(""c;"")
+    }
+    ");
+  }
+
+  [Fact]
+  public void TestTickByTickParal()
+  {
+    AssertSameTicks(@"
+    coro func test() {
+      paral {
+        {
+          defer { trace(""~A;"") }
+          trace(""A0;"")
+          yield()
+          yield()
+          trace(""A1;"")
+        }
+        {
+          defer { trace(""~B;"") }
+          trace(""B0;"")
+          yield()
+          yield()
+          yield()
+          trace(""B1;"")
+        }
+      }
+      trace(""after;"")
+    }
+    ");
+  }
+
+  [Fact]
+  public void TestTickByTickParalAllWithCoroCalls()
+  {
+    AssertSameTicks(@"
+    coro func step(string n) {
+      trace(n + ""0;"")
+      yield()
+      trace(n + ""1;"")
+    }
+
+    coro func test() {
+      paral_all {
+        {
+          yield step(""A"")
+          yield step(""B"")
+        }
+        {
+          yield step(""C"")
+        }
+      }
+      trace(""after;"")
+    }
+    ");
   }
 
   void AssertSame(string bhl, string func_name, params double[] args)
