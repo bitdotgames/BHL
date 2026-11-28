@@ -369,6 +369,10 @@ public class Namespace : Symbol, IScope,
 
   IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
+  //NOTE: consulted only when a name isn't here, so a scope can make a symbol on demand -
+  //      e.g. out of .NET metadata. Installed on the global namespace only
+  public Func<Namespace, string, Symbol> lazy_resolver;
+
   public virtual Symbol Resolve(string name)
   {
     var s = members.Find(name);
@@ -391,6 +395,20 @@ public class Namespace : Symbol, IScope,
         if(ns == null || (ns.indirectness == 0 && !ns.is_alias))
           return s;
       }
+    }
+
+    if(lazy_resolver != null)
+      return lazy_resolver(this, name);
+
+    //NOTE: a linked namespace is searched by member above, not through its own Resolve, so
+    //      its hook has to be asked separately
+    foreach(var lnk in links)
+    {
+      if(lnk.lazy_resolver == null)
+        continue;
+      s = lnk.lazy_resolver(lnk, name);
+      if(s != null)
+        return s;
     }
 
     return null;

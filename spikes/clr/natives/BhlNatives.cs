@@ -77,6 +77,66 @@ public static class BhlNatives
   static Dictionary<Types, List<ClassSymbolNative>> _pending =
     new Dictionary<Types, List<ClassSymbolNative>>();
 
+  //NOTE: what the scripts actually reached for, in the order the type checker found them.
+  //      Native symbols are addressed by position (see ModuleIndexer), so the runtime has to
+  //      register the very same types in the very same order - this list is that record
+  static Dictionary<Types, List<Type>> _discovered = new Dictionary<Types, List<Type>>();
+
+  public static IReadOnlyList<Type> DiscoveredIn(Types ts)
+  {
+    List<Type> l;
+    return _discovered.TryGetValue(ts, out l) ? l : (IReadOnlyList<Type>)new List<Type>();
+  }
+
+  //NOTE: no registration at all - a name the script mentions is looked up in these assemblies
+  //      and turned into symbols on the spot. This is what F# gets for free by having the CLR
+  //      type system as its own
+  public static void EnableLazy(Types ts, params Type[] roots)
+  {
+    var candidates = new List<Type>();
+    var seen_asm = new HashSet<Assembly>();
+    foreach(var r in roots)
+      if(seen_asm.Add(r.Assembly))
+        candidates.AddRange(r.Assembly.GetTypes());
+
+    var by_name = new Dictionary<string, Type>();
+    foreach(var t in candidates)
+    {
+      if(!t.IsPublic && !t.IsNestedPublic)
+        continue;
+      //NOTE: a simple name is ambiguous across namespaces, so the first one wins and the
+      //      rest are unreachable - a real one would take the path the script wrote
+      if(!by_name.ContainsKey(t.Name))
+        by_name[t.Name] = t;
+    }
+
+    _discovered[ts] = new List<Type>();
+
+    //NOTE: Define checks for a duplicate by resolving the name, which lands straight back
+    //      here - so a name being made is off limits until it's made
+    var making = new HashSet<string>();
+
+    ts.ns.lazy_resolver = (ns, name) =>
+    {
+      Type t;
+      if(!by_name.TryGetValue(name, out t) || !making.Add(name))
+        return null;
+
+      try
+      {
+        var cl = RegisterClass(ts, t);
+        //NOTE: nothing will be added to it later, so it can be set up right away
+        Finish(ts);
+        _discovered[ts].Add(t);
+        return cl;
+      }
+      finally
+      {
+        making.Remove(name);
+      }
+    };
+  }
+
   public static void Finish(Types ts)
   {
     List<ClassSymbolNative> pending;
