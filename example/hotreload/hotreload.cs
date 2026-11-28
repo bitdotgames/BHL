@@ -35,7 +35,7 @@ public class HotReloadExample
     //NOTE: mirrors VM.FromBytecode - attaches the real Trace/Rand delegates (from
     //      bindings.cs's self-registered MyBindings) to `ts`, matched against the
     //      bytecode's declared required-bindings list
-    BindingsRegistry.RegisterRequiredBindings(ts, loader);
+    BindingsRegistry.EnsureRequiredBindings(ts, loader);
 
     var vm = new VM(ts);
     //NOTE: "combat" has to be loaded before "hotreload", since "hotreload" imports it and
