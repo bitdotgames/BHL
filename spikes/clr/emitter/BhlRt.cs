@@ -38,6 +38,26 @@ public static class BhlRt
     }
   }
 
+  //NOTE: what a generated state machine derives from - it's an IEnumerator<Tick> so it drops
+  //      into the same call sites and Paral() as a compiler generated iterator does
+  public abstract class Coro : IEnumerator<Tick>
+  {
+    public Tick Current { get { return default(Tick); } }
+    object System.Collections.IEnumerator.Current { get { return default(Tick); } }
+    public void Reset() { throw new NotSupportedException(); }
+    public abstract bool MoveNext();
+    public abstract void Dispose();
+  }
+
+  //NOTE: the free list head for one generated state machine class. It lives here rather than
+  //      as a static of the generated class because a [ThreadStatic] in the dynamically loaded
+  //      assembly measured ~2.5x slower to reach
+  public static class CoroPool<T> where T : Coro
+  {
+    [ThreadStatic]
+    public static T head;
+  }
+
   //NOTE: steps each branch once per tick, ends when one of them does, disposes the rest -
   //      disposing runs their pending finally blocks, which is how a cancelled branch still
   //      runs its defers

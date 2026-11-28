@@ -30,6 +30,26 @@ public class CsEmitter : AST_Visitor
   //NOTE: 'continue' lands before a for's increment, not at the condition the way C#'s does,
   //      so each loop gets a label and a real continue is a goto to it
   Stack<string> _cont_labels = new Stack<string>();
+  //NOTE: null for a loop emitted as a real C# loop, a label for a flattened one
+  Stack<string> _break_labels = new Stack<string>();
+
+  //NOTE: the coro func currently being emitted as a pooled state machine class, see EmitCoroSM
+  CoroSM _sm;
+  //NOTE: decided up front for the whole module so a call site can name the callee's class and
+  //      step it without going through IEnumerator - mutual recursion needs it before emission
+  Dictionary<FuncSymbolScript, string> _sm_cls = new Dictionary<FuncSymbolScript, string>();
+
+  class CoroSM
+  {
+    public string cls;
+    public List<string> fields = new List<string>();
+    public List<string> resets = new List<string>();
+    public List<string> children = new List<string>();
+    public List<string> resume = new List<string>();
+    public Dictionary<Symbol, string> names = new Dictionary<Symbol, string>();
+    public HashSet<string> taken = new HashSet<string>();
+    public int states;
+  }
 
   const string RT = "bhl.spike.clr.BhlRt";
 
@@ -50,6 +70,9 @@ public class CsEmitter : AST_Visitor
     ++e._indent;
     //NOTE: the one native the spike knows, so trace based scripts can be compared
     e.Line("public static Action<string> __trace;");
+
+    foreach(var m in modules)
+      e.PlanCoroSMs(m.ast);
 
     foreach(var m in modules)
     {
@@ -97,7 +120,96 @@ public class CsEmitter : AST_Visitor
     throw new NotSupported("type '" + t + "'");
   }
 
-  static string Name(Symbol s) { return "v_" + s.name; }
+  //NOTE: inside a state machine a local is a field, and two sibling scopes may both declare
+  //      'i', so the name is per symbol rather than per spelling
+  string Name(Symbol s)
+  {
+    string n;
+    if(_sm != null && _sm.names.TryGetValue(s, out n))
+      return n;
+    return "v_" + s.name;
+  }
+
+  //NOTE: methods keep the iterator form, so this doesn't descend into a class decl
+  void PlanCoroSMs(IAST n)
+  {
+    if(n is AST_ClassDecl)
+      return;
+
+    if(n is AST_FuncDecl fd && fd.symbol.attribs.HasFlag(FuncAttrib.Coro) && CanBeSM(fd, fd.symbol))
+      _sm_cls[fd.symbol] = "__SM" + _sm_cls.Count + "_" + fd.symbol.name;
+
+    if(n is AST_Tree t)
+      foreach(var c in t.children)
+        PlanCoroSMs(c);
+  }
+
+  string SMField(string type, string prefix, Symbol s, bool reset)
+  {
+    string n;
+    if(s != null && _sm.names.TryGetValue(s, out n))
+      return n;
+
+    string name = prefix;
+    for(int i = 2; _sm.taken.Contains(name); ++i)
+      name = prefix + "__" + i;
+    _sm.taken.Add(name);
+    _sm.fields.Add("public " + type + " " + name + ";");
+    if(reset)
+      _sm.resets.Add(name + " = default(" + type + ");");
+    if(s != null)
+      _sm.names[s] = name;
+    return name;
+  }
+
+  //NOTE: the return channel is a double, so a coro returning anything else needs converting
+  //      back on the way out
+  static string FromNum(IType t, string expr)
+  {
+    string cs = TypeOf(t);
+    if(cs == "double") return expr;
+    if(cs == "bool") return "(" + expr + " != 0)";
+    return "((" + cs + ")" + expr + ")";
+  }
+
+  static bool Contains(IAST n, Func<IAST, bool> pred)
+  {
+    if(pred(n))
+      return true;
+    if(n is AST_Tree t)
+      foreach(var c in t.children)
+        if(Contains(c, pred))
+          return true;
+    return false;
+  }
+
+  //NOTE: anything that can give the tick back, so the surrounding control flow has to be
+  //      flattened into states instead of staying a C# if/while
+  static bool HasSuspension(IAST n)
+  {
+    return Contains(n, x =>
+      x is AST_Yield || x is AST_Paral || x is AST_ParalAll ||
+      (x is AST_CallFunc c && c.symbol is FuncSymbolScript f && f.attribs.HasFlag(FuncAttrib.Coro)));
+  }
+
+  //shortcut: defer and paral keep the 'yield' lowering, upgrade when their states are worth
+  //          hand rolling too
+  static bool CanBeSM(AST_FuncDecl ast, FuncSymbolScript fs)
+  {
+    for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
+      if(fs.TryGetArg(i).is_ref)
+        return false;
+    return !Contains(ast.children[1],
+      n => n is AST_Defer || n is AST_Paral || n is AST_ParalAll);
+  }
+
+  //NOTE: a suspension point - the state to resume at, and the label to resume into
+  string SMSuspend()
+  {
+    int st = ++_sm.states;
+    _sm.resume.Add("case " + st + ": goto __L" + st + ";");
+    return st.ToString();
+  }
 
   //////////////////////////////// structure
 
@@ -165,6 +277,15 @@ public class CsEmitter : AST_Visitor
     {
       //NOTE: the value leaves through __ret, an IEnumerator can't return one
       args.Add(RT + ".Ret __ret");
+
+      string sm_cls;
+      if(_sm_cls.TryGetValue(fs, out sm_cls))
+      {
+        EmitCoroSM(ast, fs, args, sm_cls);
+        _in_coro = was_coro;
+        return;
+      }
+
       Line(mods + "IEnumerator<" + RT + ".Tick> " + fs.name +
            "(" + string.Join(", ", args) + ")");
     }
@@ -182,8 +303,140 @@ public class CsEmitter : AST_Visitor
     _in_coro = was_coro;
   }
 
+  //NOTE: the same shape the C# compiler builds for an iterator, except it's ours so it can be
+  //      pooled - locals become fields, every suspension point becomes a state, and the
+  //      control flow around one is flattened into gotos. Dispose() returns it to the pool.
+  void EmitCoroSM(AST_FuncDecl ast, FuncSymbolScript fs, List<string> arg_decls, string cls)
+  {
+    var prev_sm = _sm;
+    var sm = new CoroSM();
+    sm.cls = cls;
+    _sm = sm;
+
+    var init = new List<string>();
+    for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
+    {
+      var a = fs.TryGetArg(i);
+      string f = SMField(TypeOf(a.type.Get()), "v_" + a.name, a, false);
+      init.Add("__sm." + f + " = v_" + a.name + ";");
+    }
+    sm.taken.Add("__ret");
+    sm.fields.Add("public " + RT + ".Ret __ret;");
+    init.Add("__sm.__ret = __ret;");
+
+    //NOTE: the body is emitted first because only then is the field list known
+    var saved_out = _out;
+    int saved_indent = _indent;
+    _out = new StringBuilder();
+    _indent = saved_indent + 2;
+    Visit(ast.children[1]);
+    string body = _out.ToString();
+    _out = saved_out;
+    _indent = saved_indent;
+
+    //NOTE: sealed so the JIT can devirtualize MoveNext at a call site that knows the class
+    Line("public sealed class " + sm.cls + " : " + RT + ".Coro");
+    Line("{");
+    ++_indent;
+    foreach(var f in sm.fields)
+      Line(f);
+    Line("public int __state;");
+    Line("public bool __pooled;");
+    //NOTE: the result lives on the frame, so a state machine calling another needs no Ret
+    Line("public double __val;");
+    //NOTE: an intrusive free list, so renting is two field reads and no allocation
+    //NOTE: [ThreadStatic] like the VM's own pools. Keeping the head here rather than as a
+    //      static of the generated class costs ~20%, an unguarded static would win it back
+    string pool = RT + ".CoroPool<" + sm.cls + ">.head";
+    Line("public " + sm.cls + " __next;");
+    Line("public static " + sm.cls + " __Get()");
+    Line("{");
+    ++_indent;
+    Line("var c = " + pool + ";");
+    Line("if(c == null) return new " + sm.cls + "();");
+    Line(pool + " = c.__next;");
+    Line("c.__next = null;");
+    Line("return c;");
+    --_indent;
+    Line("}");
+
+    Line("public override bool MoveNext()");
+    Line("{");
+    ++_indent;
+    Line("switch(__state)");
+    Line("{");
+    ++_indent;
+    Line("case -1: return false;");
+    foreach(var r in sm.resume)
+      Line(r);
+    --_indent;
+    Line("}");
+    _out.Append(body);
+    //NOTE: the single exit - a caller that passed a Ret still gets its value there
+    Line("__done: ;");
+    Line("if(__ret != null) __ret.val = __val;");
+    Line("__state = -1;");
+    Line("return false;");
+    --_indent;
+    Line("}");
+
+    Line("public override void Dispose()");
+    Line("{");
+    ++_indent;
+    //NOTE: the drive loop disposes on the way out too, and a cancelled parent disposes again
+    Line("if(__pooled) return;");
+    Line("__pooled = true;");
+    foreach(var c in sm.children)
+      Line("if(" + c + " != null) { " + c + ".Dispose(); " + c + " = null; }");
+    Line("__next = " + pool + "; " + pool + " = this;");
+    --_indent;
+    Line("}");
+
+    --_indent;
+    Line("}");
+
+    //NOTE: returns the class, not IEnumerator<Tick> - a caller that knows the concrete type
+    //      calls MoveNext directly instead of through the interface
+    Line("public static " + sm.cls + " " + fs.name +
+         "(" + string.Join(", ", arg_decls) + ")");
+    Line("{");
+    ++_indent;
+    Line("var __sm = " + sm.cls + ".__Get();");
+    Line("__sm.__state = 0;");
+    Line("__sm.__pooled = false;");
+    Line("__sm.__val = 0;");
+    foreach(var r in sm.resets)
+      Line("__sm." + r);
+    foreach(var i in init)
+      Line(i);
+    Line("return __sm;");
+    --_indent;
+    Line("}");
+
+    _sm = prev_sm;
+  }
+
   public override void DoVisit(AST_If ast)
   {
+    if(_sm != null && HasSuspension(ast))
+    {
+      string end = "__if" + (_tmp++) + "e";
+      for(int b = 0; b < ast.BranchCount(); ++b)
+      {
+        string next = "__if" + (_tmp++) + "n";
+        Visit(ast.BranchCond(b));
+        Line("if(!(" + Pop() + ")) goto " + next + ";");
+        Visit(ast.BranchBody(b));
+        Line("goto " + end + ";");
+        Line(next + ": ;");
+      }
+      var els_flat = ast.ElseBody();
+      if(els_flat != null)
+        Visit(els_flat);
+      Line(end + ": ;");
+      return;
+    }
+
     for(int b = 0; b < ast.BranchCount(); ++b)
     {
       Visit(ast.BranchCond(b));
@@ -223,6 +476,28 @@ public class CsEmitter : AST_Visitor
     string label = "__cont" + (_tmp++);
     bool marked = HasContinueMarker(ast.children[1]);
 
+    if(_sm != null && HasSuspension(ast))
+    {
+      string top = "__w" + (_tmp++) + "t";
+      string end = "__w" + (_tmp++) + "e";
+
+      Line(top + ": ;");
+      Visit(ast.children[0]);
+      Line("if(!(" + Pop() + ")) goto " + end + ";");
+
+      _cont_labels.Push(label);
+      _break_labels.Push(end);
+      Visit(ast.children[1]);
+      if(!marked)
+        Line(label + ": ;");
+      _break_labels.Pop();
+      _cont_labels.Pop();
+
+      Line("goto " + top + ";");
+      Line(end + ": ;");
+      return;
+    }
+
     //NOTE: the condition is re-evaluated each pass, so it's emitted inside the loop
     Line("while(true)");
     Line("{");
@@ -231,10 +506,12 @@ public class CsEmitter : AST_Visitor
     Line("if(!(" + Pop() + ")) break;");
 
     _cont_labels.Push(label);
+    _break_labels.Push(null);
     Visit(ast.children[1]);
     //NOTE: a plain while has no marker, so its continue lands at the end of the body
     if(!marked)
       Line(label + ": ;");
+    _break_labels.Pop();
     _cont_labels.Pop();
 
     --_indent;
@@ -243,17 +520,45 @@ public class CsEmitter : AST_Visitor
 
   public override void DoVisit(AST_DoWhile ast)
   {
+    if(_sm != null && HasSuspension(ast))
+    {
+      string top = "__d" + (_tmp++) + "t";
+      string end = "__d" + (_tmp++) + "e";
+      string cont = "__cont" + (_tmp++);
+
+      Line(top + ": ;");
+      _cont_labels.Push(cont);
+      _break_labels.Push(end);
+      Visit(ast.children[0]);
+      _break_labels.Pop();
+      _cont_labels.Pop();
+      Line(cont + ": ;");
+      Visit(ast.children[1]);
+      Line("if(" + Pop() + ") goto " + top + ";");
+      Line(end + ": ;");
+      return;
+    }
+
     Line("do");
     Line("{");
     ++_indent;
+    _break_labels.Push(null);
     Visit(ast.children[0]);
+    _break_labels.Pop();
     --_indent;
     Line("}");
     Visit(ast.children[1]);
     Line("while(" + Pop() + ");");
   }
 
-  public override void DoVisit(AST_Break ast) { Line("break;"); }
+  public override void DoVisit(AST_Break ast)
+  {
+    //NOTE: a flattened loop is no longer a C# loop, so break has to be a goto
+    if(_break_labels.Count > 0 && _break_labels.Peek() != null)
+      Line("goto " + _break_labels.Peek() + ";");
+    else
+      Line("break;");
+  }
   public override void DoVisit(AST_Continue ast)
   {
     if(ast.jump_marker)
@@ -266,7 +571,13 @@ public class CsEmitter : AST_Visitor
   {
     VisitChildren(ast);
 
-    if(_in_coro)
+    if(_sm != null)
+    {
+      if(_exprs.Count > 0)
+        Line("__val = " + Pop() + ";");
+      Line("goto __done;");
+    }
+    else if(_in_coro)
     {
       if(_exprs.Count > 0)
         Line("__ret.val = " + Pop() + ";");
@@ -278,6 +589,13 @@ public class CsEmitter : AST_Visitor
 
   public override void DoVisit(AST_Yield ast)
   {
+    if(_sm != null)
+    {
+      string st = SMSuspend();
+      Line("__state = " + st + "; return true;");
+      Line("__L" + st + ": ;");
+      return;
+    }
     Line("yield return default(" + RT + ".Tick);");
   }
 
@@ -286,7 +604,13 @@ public class CsEmitter : AST_Visitor
   public override void DoVisit(AST_VarDecl ast)
   {
     var vs = ast.symb;
-    Line(Mods(vs) + TypeOf(vs.type.Get()) + " " + Name(vs) + " = default(" + TypeOf(vs.type.Get()) + ");");
+    string t = TypeOf(vs.type.Get());
+    if(_sm != null && !(vs is GlobalVariableSymbol))
+    {
+      Line(SMField(t, "v_" + vs.name, vs, true) + " = default(" + t + ");");
+      return;
+    }
+    Line(Mods(vs) + t + " " + Name(vs) + " = default(" + t + ");");
   }
 
   public override void DoVisit(AST_VarRead ast)
@@ -320,6 +644,12 @@ public class CsEmitter : AST_Visitor
     }
 
     var vs = (VariableSymbol)ast.symbol;
+    if(_sm != null && !(vs is GlobalVariableSymbol))
+    {
+      string f = ast.is_decl ? SMField(TypeOf(vs.type.Get()), "v_" + vs.name, vs, true) : Name(vs);
+      Line(f + " = " + Pop() + ";");
+      return;
+    }
     Line((ast.is_decl ? Mods(vs) + TypeOf(vs.type.Get()) + " " : "") + Name(vs) + " = " + Pop() + ";");
   }
 
@@ -628,18 +958,65 @@ public class CsEmitter : AST_Visitor
       if(!_in_coro)
         throw new NotSupported("calling a coro from a plain func");
 
-      string r = "__r" + (_tmp++);
-      Line("var " + r + " = " + RT + ".Ret.Get();");
-      args = args.Concat(new string[] { r }).ToArray();
+      string r;
+      string co;
 
-      string co = "__co" + (_tmp++);
-      Line("var " + co + " = " + fs.name + "(" + string.Join(", ", args) + ");");
-      //NOTE: inline rather than a Drive() helper - the extra state machine costs ~4x
-      Line("try { while(" + co + ".MoveNext()) yield return default(" + RT + ".Tick); }");
-      Line("finally { " + co + ".Dispose(); }");
+      if(_sm != null)
+      {
+        string callee_cls;
+        bool callee_sm = _sm_cls.TryGetValue(fs, out callee_cls);
+
+        co = SMField(callee_sm ? callee_cls : "IEnumerator<" + RT + ".Tick>",
+          "__co" + (_tmp++), null, true);
+        //NOTE: a cancelled parent has to dispose whatever it was waiting on
+        _sm.children.Add(co);
+
+        if(callee_sm)
+          r = null;
+        else
+        {
+          r = SMField(RT + ".Ret", "__r" + (_tmp++), null, true);
+          Line(r + " = " + RT + ".Ret.Get();");
+        }
+        args = args.Concat(new string[] { callee_sm ? "null" : r }).ToArray();
+        Line(co + " = " + fs.name + "(" + string.Join(", ", args) + ");");
+
+        string st = SMSuspend();
+        Line("__L" + st + ": ;");
+        Line("if(" + co + ".MoveNext()) { __state = " + st + "; return true; }");
+
+        //NOTE: the value has to be copied out before Dispose, the next call reuses the frame
+        string v = null;
+        if(callee_sm && fs.GetReturnType() != Types.Void)
+        {
+          var rt = fs.GetReturnType();
+          v = SMField(TypeOf(rt), "__v" + (_tmp++), null, true);
+          Line(v + " = " + FromNum(rt, co + ".__val") + ";");
+        }
+        Line(co + ".Dispose(); " + co + " = null;");
+
+        if(callee_sm)
+        {
+          if(v != null)
+            _exprs.Push(v);
+          return;
+        }
+      }
+      else
+      {
+        r = "__r" + (_tmp++);
+        Line("var " + r + " = " + RT + ".Ret.Get();");
+        args = args.Concat(new string[] { r }).ToArray();
+
+        co = "__co" + (_tmp++);
+        Line("var " + co + " = " + fs.name + "(" + string.Join(", ", args) + ");");
+        //NOTE: inline rather than a Drive() helper - the extra state machine costs ~4x
+        Line("try { while(" + co + ".MoveNext()) yield return default(" + RT + ".Tick); }");
+        Line("finally { " + co + ".Dispose(); }");
+      }
 
       if(fs.GetReturnType() != Types.Void)
-        _exprs.Push(RT + ".Ret.Take(" + r + ")");
+        _exprs.Push(FromNum(fs.GetReturnType(), RT + ".Ret.Take(" + r + ")"));
       else
         Line(RT + ".Ret.Take(" + r + ");");
       return;

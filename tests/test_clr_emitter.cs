@@ -195,6 +195,106 @@ public class TestCLREmitter : BHL_TestBase
     ", "test", 3);
   }
 
+  [Fact]
+  public void TestCoroLoopWithBreakAndContinue()
+  {
+    AssertSameTrace(@"
+    coro func int count(int n) {
+      int s = 0
+      for(int i = 0; i < n; i++) {
+        if(i == 2) {
+          continue
+        }
+        if(i == 5) {
+          break
+        }
+        yield()
+        s = s + i
+        trace((string)i + "";"")
+      }
+      return s
+    }
+
+    coro func test() {
+      int r = yield count(8)
+      trace(""="" + (string)r)
+    }
+    ", "test");
+  }
+
+  [Fact]
+  public void TestCoroCancelledMidYieldStillRunsDefers()
+  {
+    AssertSameTrace(@"
+    coro func slow() {
+      defer { trace(""~slow;"") }
+      yield()
+      yield()
+      yield()
+      trace(""never;"")
+    }
+
+    coro func quick() {
+      yield()
+      trace(""quick;"")
+    }
+
+    coro func test() {
+      paral {
+        yield slow()
+        yield quick()
+      }
+      trace(""done;"")
+    }
+    ", "test");
+  }
+
+  //NOTE: the point of the state machine lowering - a coro call rents its frame instead of
+  //      allocating one, so a warm steady state allocates nothing at all
+  [Fact]
+  public void TestCoroSteadyStateAllocatesNothing()
+  {
+    string bhl = @"
+    coro func int inner(int x) {
+      yield()
+      return x * 2
+    }
+
+    coro func int test() {
+      int s = 0
+      for(int i = 0; i < 8; i++) {
+        s = s + (yield inner(i))
+      }
+      return s
+    }
+    ";
+
+    var parse_ts = new Types();
+    var res = Parse(bhl, parse_ts).result;
+    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+    var m = CompileCs(src).GetType("Gen").GetMethod("test");
+
+    //NOTE: a delegate and one Ret up front, so nothing the harness does lands in the count
+    var make = (Func<BhlRt.Ret, System.Collections.Generic.IEnumerator<BhlRt.Tick>>)
+      m.CreateDelegate(typeof(Func<BhlRt.Ret, System.Collections.Generic.IEnumerator<BhlRt.Tick>>));
+    var ret = new BhlRt.Ret();
+    Action run = () => BhlRt.Run(make(ret), ret);
+
+    //NOTE: the VM result is the contract, the allocation count is the point
+    var vm = MakeVM(bhl);
+    Assert.Equal(56, Execute(vm, "test").Stack.Pop().num);
+    CommonChecks(vm);
+
+    run();
+    run();
+
+    long before = GC.GetAllocatedBytesForCurrentThread();
+    run();
+    long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+    Assert.True(allocated == 0, "steady state allocated " + allocated + " bytes\n" + src);
+  }
+
   void AssertSame(string bhl, string func_name, params double[] args)
   {
     var r = RunBoth(bhl, func_name, args);
