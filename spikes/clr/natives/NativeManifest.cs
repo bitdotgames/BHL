@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Reflection;
 using Newtonsoft.Json;
 
 namespace bhl.spike.clr
@@ -78,6 +80,69 @@ public class NativeManifest
     return _by_path.TryGetValue(bhl, out res) ? res : null;
   }
 
+  //NOTE: the C# type to narrow to at a call site, or null when the generated code's own type
+  //      already fits - BHL's int is a long and its float a double
+  public static string CastFor(Type t)
+  {
+    //NOTE: an enum's type code is its underlying one, and (int) is not what it needs
+    if(t.IsEnum)
+      return null;
+
+    switch(Type.GetTypeCode(t))
+    {
+      case TypeCode.Single: return "float";
+      case TypeCode.Int32: return "int";
+      case TypeCode.UInt32: return "uint";
+      case TypeCode.Int16: return "short";
+      case TypeCode.UInt16: return "ushort";
+      case TypeCode.Byte: return "byte";
+      case TypeCode.SByte: return "sbyte";
+      case TypeCode.UInt64: return "ulong";
+      case TypeCode.Decimal: return "decimal";
+      default: return null;
+    }
+  }
+
+  public static string[] CastsFor(ParameterInfo[] ps, int skip = 0)
+  {
+    var casts = new string[ps.Length - skip];
+    bool any = false;
+    for(int i = skip; i < ps.Length; ++i)
+    {
+      casts[i - skip] = CastFor(ps[i].ParameterType);
+      any |= casts[i - skip] != null;
+    }
+    return any ? casts : null;
+  }
+
+  const BindingFlags ANY = BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static |
+    BindingFlags.FlattenHierarchy;
+
+  //NOTE: the symbol says the member is a BHL float, never whether the C# one is a float or a
+  //      double, so the narrowing can only come from the type itself
+  static string[] CastsOf(Type host, Symbol member)
+  {
+    if(member is FieldSymbol)
+    {
+      var t = host.GetField(member.name, ANY)?.FieldType ??
+              host.GetProperty(member.name, ANY)?.PropertyType;
+      string c = t == null ? null : CastFor(t);
+      return c == null ? null : new[] { c };
+    }
+
+    MethodInfo found = null;
+    foreach(var m in host.GetMethods(ANY))
+    {
+      if(m.Name != member.name)
+        continue;
+      //shortcut: an overloaded name is left alone, the casts would be a guess
+      if(found != null)
+        return null;
+      found = m;
+    }
+    return found == null ? null : CastsFor(found.GetParameters());
+  }
+
   //NOTE: built from a Types whose bindings were registered for real - a compiled bindings
   //      assembly keeps its typeof(..), unlike the same sources read by the front end, where
   //      it sits behind #if !BHL_FRONT and never reaches the parser
@@ -112,7 +177,8 @@ public class NativeManifest
       foreach(var member in cl)
       {
         if(member is FuncSymbolNative || member is FieldSymbol)
-          m.Add(path + "." + member.name, Kind.Member, null, member.name);
+          m.Add(path + "." + member.name, Kind.Member, null, member.name,
+            CastsOf(cl.GetNativeType(), member));
       }
     }
   }

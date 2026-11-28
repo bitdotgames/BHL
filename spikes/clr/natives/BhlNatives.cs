@@ -198,25 +198,11 @@ public static class BhlNatives
 
   //NOTE: a C# value in and out of a Val. A struct boxes on the way in, which is what the
   //      VM's own ValHolder exists to avoid - the emitter's side never boxes either way
-  //NOTE: the C# type to narrow to at a call site, or null when the generated code's own type
-  //      already fits
-  static string CastFor(Type t)
-  {
-    if(t == typeof(float)) return "float";
-    if(t == typeof(int)) return "int";
-    return null;
-  }
+  static string CastFor(Type t) { return NativeManifest.CastFor(t); }
 
   static string[] CastsFor(ParameterInfo[] ps, int skip = 0)
   {
-    var casts = new string[ps.Length - skip];
-    bool any = false;
-    for(int i = skip; i < ps.Length; ++i)
-    {
-      casts[i - skip] = CastFor(ps[i].ParameterType);
-      any |= casts[i - skip] != null;
-    }
-    return any ? casts : null;
+    return NativeManifest.CastsFor(ps, skip);
   }
 
   static Val ToVal(Type t, object o, IType bhl_type)

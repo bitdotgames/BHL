@@ -73,6 +73,41 @@ public class TestCLRNativeTypes : BHL_TestBase
     Assert.Equal("x", manifest.Find("SamplePoint.x")?.member);
   }
 
+  //NOTE: the field is a C# float but BHL knows it as a float, which is a double - both the
+  //      write and the json init have to narrow
+  [Fact]
+  public void TestNarrowingIntoANativeFloatField()
+  {
+    string script = @"
+    func float test(float k) {
+      SamplePoint p = {x: 1.5}
+      p.x = p.x + k
+      return p.x
+    }
+    ";
+
+    var ts = new Types();
+    bhl.test_cs_bindings.SampleCsBindings.Register(ts);
+
+    var manifest = NativeManifest.FromTypes(ts);
+    Assert.Equal(new[] { "float" }, manifest.Find("SamplePoint.x").casts);
+
+    var res = Parse(script, ts, throw_errors: true).result;
+    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns, manifest);
+    Assert.Contains("(float)", src);
+
+    var vm = MakeVM(script, t => bhl.test_cs_bindings.SampleCsBindings.Register(t));
+    double vm_res = Execute(vm, "test", Val.NewFlt(0.25)).Stack.Pop().num;
+    CommonChecks(vm);
+
+    var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
+    TestCLREmitter.BindNatives(gen, ts);
+    double cs_res = Convert.ToDouble(gen.GetMethod("test").Invoke(null, new object[] { 0.25 }));
+
+    Assert.Equal(1.75, vm_res);
+    Assert.Equal(vm_res, cs_res);
+  }
+
   //NOTE: the same bindings read as source instead - what the front end actually gets
   [Fact]
   public void TestTheSameSourceReadByTheFrontEndHasNoType()

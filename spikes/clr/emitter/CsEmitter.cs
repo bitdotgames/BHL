@@ -1365,6 +1365,14 @@ public class CsEmitter : AST_Visitor
     return f.scope is ArrayTypeSymbol ? f.name : "v_" + Ident(f.name);
   }
 
+  //NOTE: a native field's C# type may be narrower than the BHL one it was bound as
+  string FieldVal(FieldSymbol f, string val)
+  {
+    var e = EntryOf(f);
+    return e?.casts != null && e.casts.Length > 0 && e.casts[0] != null
+      ? "(" + e.casts[0] + ")(" + val + ")" : val;
+  }
+
   public override void DoVisit(AST_VarWrite ast)
   {
     if(ast.symbol is FieldSymbol fld)
@@ -1372,10 +1380,7 @@ public class CsEmitter : AST_Visitor
       //NOTE: value pushed first, then the instance
       var inst = Pop();
       var val = Pop();
-      var fe = EntryOf(fld);
-      if(fe?.casts != null && fe.casts.Length > 0 && fe.casts[0] != null)
-        val = "(" + fe.casts[0] + ")(" + val + ")";
-      Line(inst + "." + MemberName(fld) + " = " + val + ";");
+      Line(inst + "." + MemberName(fld) + " = " + FieldVal(fld, val) + ";");
       return;
     }
 
@@ -2327,7 +2332,8 @@ public class CsEmitter : AST_Visitor
       //NOTE: a native class keeps its own member names, only a script one is prefixed
       var fld = (ast.type as ClassSymbol)?.Resolve(pair.name) as FieldSymbol;
       string member = fld != null ? MemberName(fld) : "v_" + Ident(pair.name);
-      inits.Add(member + " = " + Pop());
+      string val = Pop();
+      inits.Add(member + " = " + (fld != null ? FieldVal(fld, val) : val));
     }
     _exprs.Push("new " + TypeOf(ast.type) + "() { " + string.Join(", ", inits) + " }");
   }
