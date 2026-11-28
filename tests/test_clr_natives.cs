@@ -41,7 +41,9 @@ public class TestCLRNatives : BHL_TestBase
     var ts = new Types();
     RegisterAll(ts);
     var res = Parse(bhl, ts).result;
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+    //NOTE: round tripped through JSON, which is how BindGen would hand it over
+    var manifest = NativeManifest.FromJson(BhlNatives.ManifestOf(ts).ToJson());
+    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns, manifest);
 
     Host.log.Clear();
     var vm = MakeVM(bhl, t => RegisterAll(t));
@@ -126,7 +128,7 @@ public class TestCLRNatives : BHL_TestBase
     ";
 
     var res = Parse(bhl, ts, throw_errors: true).result;
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns, BhlNatives.ManifestOf(ts));
     Assert.Contains("System.Math.Sqrt(", src);
 
     var vm = MakeVM(bhl, t => { BhlNatives.Register(t, typeof(Math)); BhlNatives.Register(t, typeof(Host)); });
@@ -155,6 +157,10 @@ public class TestCLRNatives : BHL_TestBase
     }
 
     public string Describe() { return name + ":" + hp; }
+
+    //NOTE: the BHL name differs from the C# one, which is what [BhlNative] does in UnityBHL
+    [BhlFunc("Heal")]
+    public double Restore(double amount) { hp = hp + amount; return hp; }
   }
 
   public struct Pair
@@ -209,6 +215,31 @@ public class TestCLRNatives : BHL_TestBase
     Assert.Contains("TestCLRNatives.Unit v_u = new TestCLRNatives.Unit()", r.src);
     Assert.Contains("v_u.Damage(", r.src);
     Assert.Contains("v_u.hp =", r.src);
+  }
+
+  //NOTE: the emitter needs nothing but the manifest - no reflection, no symbols, which is how
+  //      BindGen can drive it from another repo entirely
+  [Fact]
+  public void TestManifestCarriesTheRename()
+  {
+    var ts = new Types();
+    RegisterAll(ts);
+
+    var json = BhlNatives.ManifestOf(ts).ToJson();
+    Assert.Contains("\"bhl\": \"Unit.Heal\"", json);
+    Assert.Contains("\"member\": \"Restore\"", json);
+
+    var r = RunBoth(@"
+    func float test(int k) {
+      Unit u = new Unit
+      u.hp = 10
+      return u.Heal((float)k)
+    }
+    ", "test", 5);
+
+    //NOTE: BHL calls Heal, the generated C# calls Restore
+    Assert.Contains("v_u.Restore(", r.src);
+    Assert.DoesNotContain(".Heal(", r.src);
   }
 
   //NOTE: the friction that matters - .NET overloads by signature and BHL doesn't, so a name

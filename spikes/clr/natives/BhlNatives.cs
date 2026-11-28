@@ -25,10 +25,28 @@ public sealed class BhlFuncAttribute : Attribute
 
 public static class BhlNatives
 {
-  //NOTE: the side table the emitter asks - keeping it here rather than on FuncSymbolNative
-  //      leaves the VM untouched by the experiment
+  //NOTE: kept here rather than on FuncSymbolNative, which leaves the VM untouched
   static Dictionary<FuncSymbolNative, MethodInfo> _methods =
     new Dictionary<FuncSymbolNative, MethodInfo>();
+
+  //NOTE: what the emitter consumes - reflection is one way to produce it, BindGen reading
+  //      [BhlClass] declarations is another
+  static Dictionary<Types, NativeManifest> _manifests = new Dictionary<Types, NativeManifest>();
+
+  public static NativeManifest ManifestOf(Types ts)
+  {
+    NativeManifest m;
+    if(!_manifests.TryGetValue(ts, out m))
+      _manifests[ts] = m = new NativeManifest();
+    return m;
+  }
+
+
+  public static MethodInfo MethodOf(FuncSymbolNative n)
+  {
+    MethodInfo m;
+    return _methods.TryGetValue(n, out m) ? m : null;
+  }
 
   //NOTE: per Types, since each one gets its own symbols - a C# type already handed over to
   //      this Types, so another one can take it as an argument
@@ -42,12 +60,6 @@ public static class BhlNatives
     if(!_classes.TryGetValue(ts, out m))
       _classes[ts] = m = new Dictionary<Type, ClassSymbolNative>();
     return m;
-  }
-
-  public static MethodInfo MethodOf(FuncSymbolNative n)
-  {
-    MethodInfo m;
-    return _methods.TryGetValue(n, out m) ? m : null;
   }
 
   //shortcut: BHL's int is a C# long and its float a double, so a binding spells them that way
@@ -143,6 +155,7 @@ public static class BhlNatives
 
       ts.ns.Define(fn);
       _methods[fn] = m;
+      ManifestOf(ts).Add(name, host.FullName.Replace("+", "."), m.Name);
     }
   }
 
@@ -168,7 +181,7 @@ public static class BhlNatives
     ClassesOf(ts)[host] = cl;
 
     foreach(var f in host.GetFields(BindingFlags.Public | BindingFlags.Instance))
-      DefineField(ts, cl, f.FieldType, f.Name,
+      DefineField(ts, cl, f.FieldType, f.Name, f.Name,
         o => f.GetValue(o), (o, v) => f.SetValue(o, v));
 
     foreach(var p in host.GetProperties(BindingFlags.Public | BindingFlags.Instance))
@@ -176,18 +189,17 @@ public static class BhlNatives
       if(p.GetIndexParameters().Length > 0 || p.GetMethod == null || !p.GetMethod.IsPublic)
         continue;
       var setter = p.SetMethod != null && p.SetMethod.IsPublic ? p : null;
-      DefineField(ts, cl, p.PropertyType, p.Name,
+      DefineField(ts, cl, p.PropertyType, p.Name, p.Name,
         o => p.GetValue(o), setter == null ? (Action<object, object>)null : (o, v) => p.SetValue(o, v));
     }
 
-    DefineMethods(ts, cl, host,
-      host.GetMethods(BindingFlags.Public | BindingFlags.Instance));
+    DefineMethods(ts, cl, host.GetMethods(BindingFlags.Public | BindingFlags.Instance));
 
     cl.Setup();
     return cl;
   }
 
-  static void DefineField(Types ts, ClassSymbolNative cl, Type t, string name,
+  static void DefineField(Types ts, ClassSymbolNative cl, Type t, string name, string cs_member,
     Func<object, object> get, Action<object, object> set)
   {
     ProxyType pt;
@@ -209,9 +221,10 @@ public static class BhlNatives
       }
     );
     cl.Define(fld);
+    ManifestOf(ts).Add(cl.name + "." + name, null, cs_member);
   }
 
-  static void DefineMethods(Types ts, ClassSymbolNative cl, Type host, MethodInfo[] all)
+  static void DefineMethods(Types ts, ClassSymbolNative cl, MethodInfo[] all)
   {
     var seen = new Dictionary<string, int>();
     foreach(var m in all)
@@ -243,6 +256,7 @@ public static class BhlNatives
       var fn = new FuncSymbolNative(new Origin(), name, rt, InstanceShim(m, ps, rt), args);
       cl.Define(fn);
       _methods[fn] = m;
+      ManifestOf(ts).Add(cl.name + "." + name, null, m.Name);
     }
   }
 

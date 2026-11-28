@@ -45,6 +45,9 @@ public class CsEmitter : AST_Visitor
   int _cls_indent;
   //NOTE: every native the module calls, resolved once by __BindNatives at startup
   Dictionary<FuncSymbolNative, string> _natives = new Dictionary<FuncSymbolNative, string>();
+  //NOTE: what each BHL symbol is in C#, see NativeManifest - without one, a native call has
+  //      to go through the VM's stack instead
+  NativeManifest _manifest;
   //NOTE: the class currently being emitted, so a coro method's frame can type its __this
   string _cls_name;
 
@@ -74,16 +77,19 @@ public class CsEmitter : AST_Visitor
 
   const string RT = "bhl.spike.clr.BhlRt";
 
-  public static string Emit(AST_Module ast, string class_name = "Gen", Namespace ns = null)
+  public static string Emit(AST_Module ast, string class_name = "Gen", Namespace ns = null,
+    NativeManifest manifest = null)
   {
-    return Emit(new[] { (ast, ns) }, class_name);
+    return Emit(new[] { (ast, ns) }, class_name, manifest);
   }
 
   //shortcut: every module lands in one class, so imports need no qualification but two modules
   //          may not share a name, upgrade to a class per module when they must
-  public static string Emit(IEnumerable<(AST_Module ast, Namespace ns)> modules, string class_name = "Gen")
+  public static string Emit(IEnumerable<(AST_Module ast, Namespace ns)> modules,
+    string class_name = "Gen", NativeManifest manifest = null)
   {
     var e = new CsEmitter();
+    e._manifest = manifest;
 
     foreach(var m in modules)
       e.PlanCoroSMs(m.ast);
@@ -198,6 +204,15 @@ public class CsEmitter : AST_Visitor
 
   //NOTE: inside a state machine a local is a field, and two sibling scopes may both declare
   //      'i', so the name is per symbol rather than per spelling
+  //NOTE: the manifest keys members by owner, "Unit.Damage", and globals by name
+  string CsMemberOf(Symbol s)
+  {
+    if(_manifest == null)
+      return null;
+    string owner = s.scope is ClassSymbolNative cl ? cl.name + "." : "";
+    return _manifest.Find(owner + s.name)?.member;
+  }
+
   string Name(Symbol s)
   {
     string n;
@@ -867,9 +882,11 @@ public class CsEmitter : AST_Visitor
 
   //NOTE: a native member keeps its own name, only a script one is prefixed - an array's Count
   //      is a native field and C#'s List spells it the same
-  static string MemberName(FieldSymbol f)
+  string MemberName(FieldSymbol f)
   {
-    return f.scope is ArrayTypeSymbol || f.scope is ClassSymbolNative ? f.name : "v_" + f.name;
+    if(f.scope is ClassSymbolNative)
+      return CsMemberOf(f) ?? f.name;
+    return f.scope is ArrayTypeSymbol ? f.name : "v_" + f.name;
   }
 
   public override void DoVisit(AST_VarWrite ast)
@@ -1116,12 +1133,9 @@ public class CsEmitter : AST_Visitor
       return;
     }
 
-    //NOTE: a reflected method may have been renamed on the way in, so its C# name comes from
-    //      the method itself. A built in native like an array's Add has no MethodInfo and its
-    //      name is already the C# one
-    string member = fs.name;
-    if(fs is FuncSymbolNative nm)
-      member = BhlNatives.MethodOf(nm)?.Name ?? fs.name;
+    //NOTE: [BhlNative] may have renamed it, so the C# name comes from the manifest. A built
+    //      in native like an array's Add isn't in there and its name is already the C# one
+    string member = CsMemberOf(fs) ?? fs.name;
 
     var call = inst + "." + member + "(" + string.Join(", ", args) + ")";
 
@@ -1288,14 +1302,13 @@ public class CsEmitter : AST_Visitor
     for(int i = n - 1; i >= 0; --i)
       args[i] = Pop();
 
-    //NOTE: when the C# method behind the symbol is known there is nothing to marshal - the
+    //NOTE: when the manifest says what the symbol is in C# there is nothing to marshal - the
     //      generated code just calls it
-    var mi = BhlNatives.MethodOf(nfs);
-    if(mi != null)
+    var mi = _manifest?.Find(nfs.name);
+    if(mi != null && mi.type != null)
     {
-      string call = mi.DeclaringType.FullName.Replace("+", ".") + "." + mi.Name +
-        "(" + string.Join(", ", args) + ")";
-      if(mi.ReturnType == typeof(void))
+      string call = mi.type + "." + mi.member + "(" + string.Join(", ", args) + ")";
+      if(nfs.GetReturnType() == Types.Void)
         Line(call + ";");
       else
         _exprs.Push(call);
