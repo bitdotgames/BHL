@@ -34,6 +34,14 @@ public class TestCLREmitterPerf : BHL_TestBase
     return HandFib(x - 1) + HandFib(x - 2);
   }
 
+  static long Alloc(Action a)
+  {
+    a();
+    long before = GC.GetAllocatedBytesForCurrentThread();
+    a();
+    return GC.GetAllocatedBytesForCurrentThread() - before;
+  }
+
   static double Time(Action a, int iters)
   {
     //NOTE: tiered JIT needs more than one pass before it settles
@@ -155,5 +163,27 @@ public class TestCLREmitterPerf : BHL_TestBase
 
     _o.WriteLine($"  generated C# {t_gen,8:F3} ms   {t_vm / t_gen,6:F1}x");
     _o.WriteLine($"  hand C# coro {t_hand,8:F3} ms   {t_vm / t_hand,6:F1}x");
+
+    //NOTE: 2*fib(N+1)-1 = 21891 fib calls for N=20
+    long a_vm = Alloc(() => vm.Execute(fs, N));
+    const int CALLS = 21891;
+
+    var gen_co = (Func<long, BhlRt.Ret, System.Collections.Generic.IEnumerator<BhlRt.Tick>>)
+      m.CreateDelegate(typeof(Func<long, BhlRt.Ret, System.Collections.Generic.IEnumerator<BhlRt.Tick>>));
+
+    long a_gen = Alloc(() => {
+      var ret = new BhlRt.Ret();
+      BhlRt.Run(gen_co(N, ret), ret);
+    });
+    long a_hand = Alloc(() => {
+      var ret = new BhlRt.Ret();
+      BhlRt.Run(HandCoro(N, ret), ret);
+    });
+    _o.WriteLine($"  bytes/run    VM {a_vm}   generated {a_gen} ({a_gen / (double)CALLS:F0}/call)   hand {a_hand} ({a_hand / (double)CALLS:F0}/call)");
+
+    long a_ret = Alloc(() => { var r = new BhlRt.Ret(); GC.KeepAlive(r); });
+    long a_iter = Alloc(() => { var c = HandCoro(0, null); GC.KeepAlive(c); });
+    long a_gen_iter = Alloc(() => { var c = gen_co(0, null); GC.KeepAlive(c); });
+    _o.WriteLine($"  Ret {a_ret}   hand iterator {a_iter}   generated iterator {a_gen_iter}");
   }
 }
