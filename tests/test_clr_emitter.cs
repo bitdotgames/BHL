@@ -724,6 +724,78 @@ public class TestCLREmitter : BHL_TestBase
     ", "test");
   }
 
+  //NOTE: a coro lambda is a frame of its own, reaching the enclosing locals through __p -
+  //      drm's dominant shape, 'TutorialM3(ui, script: coro func() { ... })'
+  [Fact]
+  public void TestCoroLambda()
+  {
+    AssertSameTrace(@"
+    coro func run(coro func() fn) {
+      trace(""pre;"")
+      yield fn()
+      trace(""post;"")
+    }
+
+    coro func test() {
+      int n = 2
+      yield run(coro func() {
+        trace(""a"" + (string)n + "";"")
+        yield()
+        n = n + 1
+        trace(""b"" + (string)n + "";"")
+      })
+      trace(""n="" + (string)n + "";"")
+    }
+    ", "test");
+  }
+
+  [Fact]
+  public void TestCoroLambdaWithArgsAndResult()
+  {
+    AssertSameTrace(@"
+    coro func int apply(coro func int(int) fn, int v) {
+      return (yield fn(v)) * 10
+    }
+
+    coro func test() {
+      int bias = 5
+      int r = yield apply(coro func int(int x) {
+        yield()
+        return x + bias
+      }, 2)
+      trace((string)r + "";"")
+    }
+    ", "test");
+  }
+
+  [Fact]
+  public void TestCoroLambdaWithDeferAndParal()
+  {
+    AssertSameTrace(@"
+    coro func run(coro func() fn) {
+      yield fn()
+    }
+
+    coro func test() {
+      yield run(coro func() {
+        defer { trace(""~lmb;"") }
+        paral {
+          {
+            yield()
+            yield()
+            trace(""slow;"")
+          }
+          {
+            yield()
+            trace(""fast;"")
+          }
+        }
+      })
+      trace(""done;"")
+    }
+    ", "test");
+  }
+
   void AssertSame(string bhl, string func_name, params double[] args)
   {
     var r = RunBoth(bhl, func_name, args);

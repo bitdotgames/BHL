@@ -72,6 +72,8 @@ public class CsEmitter : AST_Visitor
     public bool needs_req;
     //NOTE: set for a coro method's frame - it keeps the instance in __this
     public bool has_this;
+    //NOTE: a paral branch's return is the enclosing func's, a lambda's is its own
+    public bool own_return;
   }
 
   //NOTE: generated classes for paral branches, written out next to the func they belong to
@@ -238,6 +240,15 @@ public class CsEmitter : AST_Visitor
     if(t is FuncSignature sig)
     {
       var ps = sig.arg_types.Select(a => TypeOf(a.Get())).ToList();
+
+      //NOTE: calling a coro hands back a frame to step, not the value - the value comes off
+      //      the frame once it's done
+      if(sig.attribs.HasFlag(FuncSignatureAttrib.Coro))
+      {
+        ps.Add(RT + ".Coro");
+        return "Func<" + string.Join(", ", ps) + ">";
+      }
+
       bool is_void = sig.return_type.Get() == Types.Void;
       if(is_void)
         return ps.Count == 0 ? "Action" : "Action<" + string.Join(", ", ps) + ">";
@@ -439,13 +450,20 @@ public class CsEmitter : AST_Visitor
     return "this";
   }
 
-  //NOTE: the way from the current frame to the func's own, which is where a return lands
+  //NOTE: the way from the current frame to the one a return lands in - the func's own, or
+  //      the lambda's when there is one in between
   string Root()
   {
     string pfx = "";
-    for(var sm = _sm; sm.parent != null; sm = sm.parent)
+    for(var sm = _sm; sm.parent != null && !sm.own_return; sm = sm.parent)
       pfx += "__p.";
     return pfx;
+  }
+
+  //NOTE: true when a return here has to tell the frames above to unwind
+  bool ReturnsThroughParal()
+  {
+    return _sm.parent != null && !_sm.own_return;
   }
 
   //NOTE: a suspension point - the state to resume at, and the label to resume into
@@ -615,7 +633,7 @@ public class CsEmitter : AST_Visitor
     _sm = sm;
     sm.parent = parent;
     sm.has_defers = Contains(body_ast, n => n is AST_Defer);
-    sm.needs_req = parent == null &&
+    sm.needs_req = (parent == null || sm.own_return) &&
       Contains(body_ast, n => n is AST_Paral || n is AST_ParalAll);
 
     //NOTE: a branch body is emitted inline inside its parent's, but its breaks and continues
@@ -965,11 +983,12 @@ public class CsEmitter : AST_Visitor
     if(_sm != null)
     {
       //NOTE: a branch's return is the func's - it parks the value on the func's frame and
-      //      raises the flag every paral driver on the way out checks
+      //      raises the flag every paral driver on the way out checks. A lambda returns from
+      //      itself, so its value stays on its own frame
       string root = Root();
       if(_exprs.Count > 0)
         Line(root + "__val = " + Pop() + ";");
-      if(_sm.parent != null)
+      if(ReturnsThroughParal())
         Line(root + "__req = true;");
       Line("goto __done;");
     }
@@ -1092,9 +1111,68 @@ public class CsEmitter : AST_Visitor
 
   //NOTE: emitted as a local before the expression that uses it, so its body can be written as
   //      statements. C# closures capture by reference, which is what the VM does too
+  //NOTE: a coro lambda is a frame of its own, like a paral branch - it reaches the enclosing
+  //      locals through __p, and the value is a delegate that makes one
+  //shortcut: so it must not outlive the call that made it. drm's pattern - passing one to a
+  //          native that runs it within the call - holds, a stored one wouldn't
+  void EmitCoroLambda(AST_LambdaDecl ast)
+  {
+    if(_sm == null)
+      throw new NotSupported("a coro lambda outside a coro func");
+
+    var fs = ast.symbol;
+    var lam = new CoroSM();
+    lam.cls = _sm.cls + "_l" + (_tmp++);
+    lam.own_return = true;
+    string mk = "__mk" + (_tmp++);
+
+    var decls = new List<string>() { _sm.cls + " __p" };
+    var init = new List<string>() { "__sm.__p = __p;" };
+    var ps = new List<string>();
+
+    //NOTE: a captured variable is a symbol of the lambda's own, so it has to be pointed at
+    //      the enclosing frame's field - resolved here, while _sm is still that frame
+    //NOTE: 'upval' is the symbol the enclosing scope knows, 'local' the one the lambda body
+    //      uses - so the body's symbol points at the enclosing frame's field
+    var captured = new Dictionary<Symbol, string>();
+    foreach(var uv in ast.upvals)
+      captured[uv.local] = "__p." + Name(uv.upval);
+
+    var prev = _sm;
+    _sm = lam;
+    foreach(var kv in captured)
+      lam.names[kv.Key] = kv.Value;
+
+    for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
+    {
+      var a = fs.TryGetArg(i);
+      string f = SMField(TypeOf(a.type.Get()), "v_" + a.name, a, false);
+      decls.Add(TypeOf(a.type.Get()) + " " + f);
+      init.Add("__sm." + f + " = " + f + ";");
+      ps.Add(TypeOf(a.type.Get()) + " " + f);
+    }
+    _sm = prev;
+
+    EmitSMClass(lam, ast.children[1], decls, init, mk, _sm, "public static ", lam.cls);
+
+    var call_args = new List<string>() { "this" };
+    for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
+      call_args.Add("v_" + fs.TryGetArg(i).name);
+
+    _exprs.Push("(" + string.Join(", ", ps) + ") => " +
+      mk + "(" + string.Join(", ", call_args) + ")");
+  }
+
   public override void DoVisit(AST_LambdaDecl ast)
   {
     var fs = ast.symbol;
+
+    if(fs.signature.attribs.HasFlag(FuncSignatureAttrib.Coro))
+    {
+      EmitCoroLambda(ast);
+      return;
+    }
+
     string name = "__lmb" + (_tmp++);
 
     var ps = new List<string>();
@@ -1165,10 +1243,43 @@ public class CsEmitter : AST_Visitor
       args[i] = Pop();
 
     string call = target + "(" + string.Join(", ", args) + ")";
+
+    if(sig.attribs.HasFlag(FuncSignatureAttrib.Coro))
+    {
+      EmitDriveCoro(call, sig.return_type.Get());
+      return;
+    }
+
     if(sig.return_type.Get() == Types.Void)
       Line(call + ";");
     else
       _exprs.Push(call);
+  }
+
+  //NOTE: the same stepping a direct coro call does, over a frame that came from elsewhere
+  void EmitDriveCoro(string make, IType ret)
+  {
+    if(_sm == null)
+      throw new NotSupported("calling a coro from a plain func");
+
+    string co = SMField(RT + ".Coro", "__co" + (_tmp++), null, true);
+    _sm.children.Add(co);
+    Line(co + " = " + make + ";");
+
+    string st = SMSuspend();
+    Line("__L" + st + ": ;");
+    Line("if(" + co + ".MoveNext()) { __state = " + st + "; return true; }");
+
+    string v = null;
+    if(ret != Types.Void)
+    {
+      v = SMField(TypeOf(ret), "__v" + (_tmp++), null, true);
+      Line(v + " = " + FromNum(ret, co + ".__val") + ";");
+    }
+    Line(co + ".Dispose(); " + co + " = null;");
+
+    if(v != null)
+      _exprs.Push(v);
   }
 
   //////////////////////////////// classes and arrays
