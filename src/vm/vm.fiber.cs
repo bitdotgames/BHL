@@ -364,7 +364,9 @@ public partial class VM : INamedResolver
   {
     fb.id = ++fibers_ids;
     fb.exec.status = BHS.NONE;
-    if(!opts.HasFlag(FiberOptions.Detach))
+    //NOTE: a bitwise test, not HasFlag - that one boxes both operands, which measured as
+    //      48 bytes per fiber start
+    if((opts & FiberOptions.Detach) == 0)
     {
       fibers.Add(fb);
       parent?.AddChild(fb);
