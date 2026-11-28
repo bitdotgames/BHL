@@ -41,6 +41,9 @@ public class CsEmitter : AST_Visitor
   //NOTE: decided up front for the whole module so a call site can name the callee's class and
   //      step it without going through IEnumerator - mutual recursion needs it before emission
   Dictionary<FuncSymbolScript, string> _sm_cls = new Dictionary<FuncSymbolScript, string>();
+  //NOTE: so a call site can reach a default the declaration couldn't express in C#
+  Dictionary<FuncSymbolScript, AST_FuncDecl> _decls =
+    new Dictionary<FuncSymbolScript, AST_FuncDecl>();
   //NOTE: a generated class is written at the func decl's level, not wherever emission is
   int _cls_indent;
   //NOTE: every native the module calls, resolved once by __BindNatives at startup
@@ -82,6 +85,9 @@ public class CsEmitter : AST_Visitor
     public bool has_this;
     //NOTE: a paral branch's return is the enclosing func's, a lambda's is its own
     public bool own_return;
+    //NOTE: set when the func returns several values - the double channel can't carry them,
+    //      so they ride on the frame in a field of their own
+    public TupleType ret_tuple;
     //NOTE: the holder class it reaches the enclosing func's captured locals through
     public string holder_cls;
     //NOTE: whether it reaches an enclosing frame at all - a lambda capturing only by copy
@@ -307,6 +313,26 @@ public class CsEmitter : AST_Visitor
       if(given[i])
         vals[i] = Pop();
 
+    //NOTE: a default the declaration couldn't carry has to be built right here
+    AST_FuncDecl decl = null;
+    if(fs is FuncSymbolScript fss)
+      _decls.TryGetValue(fss, out decl);
+
+    for(int i = 0; i < n; ++i)
+    {
+      if(given[i] || decl == null)
+        continue;
+
+      string def, setup;
+      if(!DefaultOf(decl, fs.TryGetArg(i), out def, out setup) || setup.Length == 0)
+        continue;
+
+      if(setup.Trim().Length > 0)
+        _out.Append(setup);
+      vals[i] = def;
+      given[i] = true;
+    }
+
     var res = new List<string>();
     bool skipped = false;
     for(int i = 0; i < n; ++i)
@@ -326,37 +352,53 @@ public class CsEmitter : AST_Visitor
   //NOTE: a default lives on the arg's AST_VarDecl as its only child, and the VM evaluates it
   //      in the callee - C# can do the same with an optional parameter, as long as the value
   //      is one it accepts there
-  string DefaultOf(AST_FuncDecl decl, Symbol arg)
+  //NOTE: a default evaluates to an expression, and may have to emit statements to get there -
+  //      a C# parameter default takes only the first kind, the rest is materialised by each
+  //      call site that leaves the argument out
+  //NOTE: C# wants a compile time constant, which emitting no statements doesn't make it -
+  //      a call to another func emits nothing either and is still not one
+  static bool IsConstExpr(IAST n)
   {
+    if(n is AST_Literal)
+      return true;
+    if(n is AST_UnaryOpExp u && u.children.Count == 1)
+      return IsConstExpr(u.children[0]);
+    if(n is AST_Interim it && it.children.Count == 1)
+      return IsConstExpr(it.children[0]);
+    return false;
+  }
+
+  bool DefaultOf(AST_FuncDecl decl, Symbol arg, out string expr, out string setup)
+  {
+    expr = null;
+    setup = null;
+
     if(!(decl.children[0] is AST_Tree ps))
-      return null;
+      return false;
 
     foreach(var c in ps.children)
     {
       if(!(c is AST_VarDecl vd) || vd.symb != arg || vd.children.Count == 0)
         continue;
 
-      //NOTE: it has to be an expression and nothing else - C# won't take statements in a
-      //      parameter default, and it still has to be a constant, which Roslyn checks
+      var saved = _out;
+      _out = new StringBuilder();
       int before = _exprs.Count;
-      int written = _out.Length;
       Visit(vd.children[0]);
-      if(_exprs.Count != before + 1 || _out.Length != written)
-        throw new NotSupported("a default argument that isn't a plain expression");
-      return Pop();
+      //NOTE: anything but a constant has to be built where it's used, even when getting
+      //      there emitted nothing
+      setup = _out.ToString();
+      if(setup.Length == 0 && !IsConstExpr(vd.children[0]))
+        setup = " ";
+      _out = saved;
+
+      if(_exprs.Count != before + 1)
+        throw new NotSupported("a default argument that isn't an expression");
+
+      expr = Pop();
+      return true;
     }
-    return null;
-  }
-
-  //NOTE: a native enum is a long on BHL's side, so passing one to a binding needs a cast to
-  //      the C# enum - its own type when it has one, else whatever the manifest says
-  string CsEnumName(EnumSymbolNative en)
-  {
-    if(en.GetNativeType() != null)
-      return en.GetNativeType().FullName.Replace("+", ".");
-
-    var e = _manifest?.Find(ScopeExtensions.GetFullTypePath((Symbol)en).ToString());
-    return e != null && e.KindOrDefault == NativeManifest.Kind.Type ? e.type : null;
+    return false;
   }
 
   //NOTE: BHL's int is a long and its float a double, so a binding taking int or float needs
@@ -400,8 +442,12 @@ public class CsEmitter : AST_Visitor
 
   void PlanCoroSMs(IAST n)
   {
-    if(n is AST_FuncDecl fd && fd.symbol.attribs.HasFlag(FuncAttrib.Coro) && CanBeSM(fd, fd.symbol))
-      _sm_cls[fd.symbol] = "__SM" + _sm_cls.Count + "_" + fd.symbol.name;
+    if(n is AST_FuncDecl fd)
+    {
+      _decls[fd.symbol] = fd;
+      if(fd.symbol.attribs.HasFlag(FuncAttrib.Coro) && CanBeSM(fd, fd.symbol))
+        _sm_cls[fd.symbol] = "__SM" + _sm_cls.Count + "_" + fd.symbol.name;
+    }
 
     if(n is AST_Tree t)
       foreach(var c in t.children)
@@ -591,9 +637,10 @@ public class CsEmitter : AST_Visitor
     for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
     {
       var a = fs.TryGetArg(i);
-      string def = DefaultOf(ast, a);
+      string def, setup;
+      bool has = DefaultOf(ast, a, out def, out setup);
       args.Add((a.is_ref ? "ref " : "") + TypeOf(a.type.Get()) + " " + Name(a) +
-        (def != null ? " = " + def : ""));
+        (has && setup.Length == 0 ? " = " + def : ""));
     }
 
     string mods = "public static ";
@@ -648,6 +695,7 @@ public class CsEmitter : AST_Visitor
     var sm = new CoroSM();
     sm.cls = cls;
     sm.has_this = _in_method;
+    sm.ret_tuple = fs.GetReturnType() as TupleType;
     var prev_sm = _sm;
     _sm = sm;
 
@@ -724,6 +772,8 @@ public class CsEmitter : AST_Visitor
       Line("public " + parent.cls + " __p;");
     if(sm.holder_cls != null)
       Line("public " + sm.holder_cls + " __h;");
+    if(sm.ret_tuple != null)
+      Line("public " + TypeOf(sm.ret_tuple) + " __valt;");
     //NOTE: a branch never gets one, but it shares the exit path that writes through it
     Line("public " + RT + ".Ret __ret;");
     Line("public int __state;");
@@ -1041,13 +1091,21 @@ public class CsEmitter : AST_Visitor
     //NOTE: the values were pushed in reverse, so popping gives them back in order
     if(_ret_type is TupleType rt)
     {
-      if(_sm != null)
-        throw new NotSupported("a coro func returning several values");
-
       var vals = new List<string>();
       for(int i = 0; i < rt.Count; ++i)
         vals.Add(Pop());
-      Line("return (" + string.Join(", ", vals) + ");");
+
+      if(_sm == null)
+      {
+        Line("return (" + string.Join(", ", vals) + ");");
+        return;
+      }
+
+      string root = Root();
+      Line(root + "__valt = (" + string.Join(", ", vals) + ");");
+      if(ReturnsThroughParal())
+        Line(root + "__req = true;");
+      Line("goto __done;");
       return;
     }
 
@@ -1264,6 +1322,7 @@ public class CsEmitter : AST_Visitor
     var lam = new CoroSM();
     lam.cls = (_sm != null ? _sm.cls : "__L") + "_l" + (_tmp++);
     lam.own_return = true;
+    lam.ret_tuple = fs.GetReturnType() as TupleType;
     lam.has_parent_ref = refs.Count > 0 && !via_holder;
     if(via_holder)
       lam.holder_cls = _held_cls;
@@ -1726,14 +1785,26 @@ public class CsEmitter : AST_Visitor
       Line("if(" + co + ".MoveNext()) { __state = " + st + "; return true; }");
 
       //NOTE: the value has to be copied out before Dispose, the next call reuses the frame
+      var crt = fs.GetReturnType();
       string v = null;
-      if(fs.GetReturnType() != Types.Void)
+      if(crt is TupleType ctup)
       {
-        var rt = fs.GetReturnType();
-        v = SMField(TypeOf(rt), "__v" + (_tmp++), null, true);
-        Line(v + " = " + FromNum(rt, co + ".__val") + ";");
+        v = SMField(TypeOf(ctup), "__v" + (_tmp++), null, true);
+        Line(v + " = " + co + ".__valt;");
+      }
+      else if(crt != Types.Void)
+      {
+        v = SMField(TypeOf(crt), "__v" + (_tmp++), null, true);
+        Line(v + " = " + FromNum(crt, co + ".__val") + ";");
       }
       Line(co + ".Dispose(); " + co + " = null;");
+
+      if(crt is TupleType ctup2)
+      {
+        for(int i = ctup2.Count; i-- > 0;)
+          _exprs.Push(v + ".Item" + (i + 1));
+        return;
+      }
 
       if(v != null)
         _exprs.Push(v);

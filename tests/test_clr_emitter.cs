@@ -1023,6 +1023,50 @@ public class TestCLREmitter : BHL_TestBase
     ", "test");
   }
 
+  //NOTE: the frame's double channel can't carry several values, so they ride on a field of
+  //      the frame and the caller reads them off it
+  [Fact]
+  public void TestCoroReturningSeveralValues()
+  {
+    AssertSameTrace(@"
+    coro func int,string split(int v) {
+      yield()
+      return v / 10, ""r"" + (string)(v % 10)
+    }
+
+    coro func test() {
+      int hi, string s = yield split(47)
+      trace((string)hi + "";"" + s + "";"")
+      int hi2, string s2 = yield split(82)
+      trace((string)hi2 + "";"" + s2 + "";"")
+    }
+    ", "test");
+  }
+
+  //NOTE: C# takes only a constant as a parameter default, so one that needs evaluating is
+  //      built by each call site that leaves the argument out
+  [Fact]
+  public void TestDefaultArgThatIsACall()
+  {
+    AssertSameTrace(@"
+    func int seed() {
+      trace(""seed;"")
+      return 7
+    }
+
+    func int add(int a, int b = seed()) {
+      return a + b
+    }
+
+    coro func test() {
+      trace((string)add(1) + "";"")
+      trace((string)add(1, 2) + "";"")
+      yield()
+      trace((string)add(10) + "";"")
+    }
+    ", "test");
+  }
+
   void AssertSame(string bhl, string func_name, params double[] args)
   {
     var r = RunBoth(bhl, func_name, args);
