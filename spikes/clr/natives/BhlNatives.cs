@@ -11,6 +11,12 @@ namespace bhl.spike.clr
 // Today a binding is written against the VM's stack only, which leaves generated code no
 // choice but to borrow a stack too - and that measured at 1.8x the VM where a direct call is
 // 145x. See tests/test_clr_natives.cs.
+//NOTE: a static method whose first parameter is an already registered type, bound as a method
+//      of that type - the way to add one to a type you don't own. UnityBHL spells this
+//      Script.<Class>_<Name>(self, ..) and names it in the members list
+[AttributeUsage(AttributeTargets.Method)]
+public sealed class BhlSelfAttribute : Attribute {}
+
 //NOTE: optional, and only to rename
 [AttributeUsage(AttributeTargets.Method)]
 public sealed class BhlFuncAttribute : Attribute
@@ -53,6 +59,34 @@ public static class BhlNatives
   //shortcut: never pruned, so a long lived process accumulates an entry per Types
   static Dictionary<Types, Dictionary<Type, ClassSymbolNative>> _classes =
     new Dictionary<Types, Dictionary<Type, ClassSymbolNative>>();
+
+  //NOTE: registering twice would define every member twice, which the VM only notices as a
+  //      member index out of range much later
+  static Dictionary<Types, HashSet<Type>> _done = new Dictionary<Types, HashSet<Type>>();
+
+  static bool AlreadyDone(Types ts, Type host)
+  {
+    HashSet<Type> set;
+    if(!_done.TryGetValue(ts, out set))
+      _done[ts] = set = new HashSet<Type>();
+    return !set.Add(host);
+  }
+
+  //NOTE: a class is set up once every member it will ever have is defined - adding one
+  //      afterwards leaves the member indices the bytecode was compiled against stale
+  static Dictionary<Types, List<ClassSymbolNative>> _pending =
+    new Dictionary<Types, List<ClassSymbolNative>>();
+
+  public static void Finish(Types ts)
+  {
+    List<ClassSymbolNative> pending;
+    if(!_pending.TryGetValue(ts, out pending))
+      return;
+
+    foreach(var cl in pending)
+      cl.Setup();
+    pending.Clear();
+  }
 
   static Dictionary<Type, ClassSymbolNative> ClassesOf(Types ts)
   {
@@ -113,6 +147,9 @@ public static class BhlNatives
   //      callable. [BhlFunc] only renames one
   public static void Register(Types ts, Type host)
   {
+    if(AlreadyDone(ts, host))
+      return;
+
     //NOTE: a static class has nothing to instantiate, so its methods become global funcs
     if(!(host.IsAbstract && host.IsSealed))
     {
@@ -122,12 +159,16 @@ public static class BhlNatives
 
     var all = host.GetMethods(BindingFlags.Public | BindingFlags.Static);
 
+    foreach(var m in all)
+      if(m.GetCustomAttribute<BhlSelfAttribute>() != null)
+        DefineSelfArg(ts, host, m);
+
     //NOTE: BHL has no overloading, so a name carrying more than one usable signature is
     //      ambiguous and left out rather than silently resolved to one of them
     var seen = new Dictionary<string, int>();
     foreach(var m in all)
     {
-      if(!IsUsable(ts, m))
+      if(!IsUsable(ts, m) || m.GetCustomAttribute<BhlSelfAttribute>() != null)
         continue;
       string n = m.GetCustomAttribute<BhlFuncAttribute>()?.name ?? m.Name;
       seen[n] = seen.TryGetValue(n, out var c) ? c + 1 : 1;
@@ -135,7 +176,7 @@ public static class BhlNatives
 
     foreach(var m in all)
     {
-      if(!IsUsable(ts, m))
+      if(!IsUsable(ts, m) || m.GetCustomAttribute<BhlSelfAttribute>() != null)
         continue;
 
       string name = m.GetCustomAttribute<BhlFuncAttribute>()?.name ?? m.Name;
@@ -155,7 +196,7 @@ public static class BhlNatives
 
       ts.ns.Define(fn);
       _methods[fn] = m;
-      ManifestOf(ts).Add(name, host.FullName.Replace("+", "."), m.Name);
+      ManifestOf(ts).Add(name, NativeManifest.Kind.Func, host.FullName.Replace("+", "."), m.Name);
     }
   }
 
@@ -166,6 +207,7 @@ public static class BhlNatives
     ClassSymbolNative existing;
     if(ClassesOf(ts).TryGetValue(host, out existing))
       return existing;
+    AlreadyDone(ts, host);
 
     var ctor = host.GetConstructor(Type.EmptyTypes);
     var cl = new ClassSymbolNative(new Origin(), host.Name, host,
@@ -195,7 +237,11 @@ public static class BhlNatives
 
     DefineMethods(ts, cl, host.GetMethods(BindingFlags.Public | BindingFlags.Instance));
 
-    cl.Setup();
+    List<ClassSymbolNative> pending;
+    if(!_pending.TryGetValue(ts, out pending))
+      _pending[ts] = pending = new List<ClassSymbolNative>();
+    pending.Add(cl);
+
     return cl;
   }
 
@@ -221,7 +267,7 @@ public static class BhlNatives
       }
     );
     cl.Define(fld);
-    ManifestOf(ts).Add(cl.name + "." + name, null, cs_member);
+    ManifestOf(ts).Add(cl.name + "." + name, NativeManifest.Kind.Member, null, cs_member);
   }
 
   static void DefineMethods(Types ts, ClassSymbolNative cl, MethodInfo[] all)
@@ -256,8 +302,49 @@ public static class BhlNatives
       var fn = new FuncSymbolNative(new Origin(), name, rt, InstanceShim(m, ps, rt), args);
       cl.Define(fn);
       _methods[fn] = m;
-      ManifestOf(ts).Add(cl.name + "." + name, null, m.Name);
+      ManifestOf(ts).Add(cl.name + "." + name, NativeManifest.Kind.Member, null, m.Name);
     }
+  }
+
+  //NOTE: the instance is the static method's first argument rather than its receiver
+  static void DefineSelfArg(Types ts, Type host, MethodInfo m)
+  {
+    var ps = m.GetParameters();
+    if(ps.Length == 0 || !ClassesOf(ts).TryGetValue(ps[0].ParameterType, out var cl))
+      throw new Exception("[BhlSelf] " + m.Name + ": first arg must be a registered type");
+
+    if(!IsUsable(ts, m))
+      throw new Exception("[BhlSelf] " + m.Name + ": signature doesn't map onto BHL's types");
+
+    var args = new FuncArgSymbol[ps.Length - 1];
+    for(int i = 1; i < ps.Length; ++i)
+    {
+      TryBhlType(ts, ps[i].ParameterType, out var apt);
+      args[i - 1] = new FuncArgSymbol(ps[i].Name, apt);
+    }
+
+    TryBhlType(ts, m.ReturnType, out var rt);
+    string name = m.GetCustomAttribute<BhlFuncAttribute>()?.name ?? m.Name;
+
+    var fn = new FuncSymbolNative(new Origin(), name, rt,
+      (VM.ExecState exec, FuncArgsInfo _) =>
+      {
+        var vals = new object[ps.Length];
+        for(int i = ps.Length; i-- > 1;)
+          vals[i] = FromVal(ps[i].ParameterType, exec.stack.PopRelease());
+        vals[0] = exec.stack.PopRelease().obj;
+
+        var res = m.Invoke(null, vals);
+        if(m.ReturnType != typeof(void))
+          exec.stack.Push(ToVal(m.ReturnType, res, rt.Get()));
+        return null;
+      },
+      args);
+
+    cl.Define(fn);
+    _methods[fn] = m;
+    ManifestOf(ts).Add(cl.name + "." + name, NativeManifest.Kind.SelfArg,
+      host.FullName.Replace("+", "."), m.Name);
   }
 
   //NOTE: args come off the stack in reverse and the instance last, the way a hand written

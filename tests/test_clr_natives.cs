@@ -34,6 +34,9 @@ public class TestCLRNatives : BHL_TestBase
     BhlNatives.RegisterClass(ts, typeof(Unit));
     BhlNatives.RegisterClass(ts, typeof(Pair));
     BhlNatives.Register(ts, typeof(Host));
+    BhlNatives.Register(ts, typeof(UnitExt));
+    //NOTE: every member is defined by now, so the classes can be set up
+    BhlNatives.Finish(ts);
   }
 
   (double vm, double cs, string src) RunBoth(string bhl, string fn, params double[] args)
@@ -215,6 +218,63 @@ public class TestCLRNatives : BHL_TestBase
     Assert.Contains("TestCLRNatives.Unit v_u = new TestCLRNatives.Unit()", r.src);
     Assert.Contains("v_u.Damage(", r.src);
     Assert.Contains("v_u.hp =", r.src);
+  }
+
+  // A static helper over a type it doesn't own - no member is added to Unit itself.
+  public static class UnitExt
+  {
+    [BhlSelf]
+    public static double Boost(Unit self, double by)
+    {
+      self.hp = self.hp * by;
+      return self.hp;
+    }
+  }
+
+  //NOTE: the same type and member name mean different C# depending on the kind
+  [Fact]
+  public void TestSelfArgIsSpelledAsAStaticCall()
+  {
+    var ts = new Types();
+    RegisterAll(ts);
+
+    var json = BhlNatives.ManifestOf(ts).ToJson();
+    Assert.Contains("\"bhl\": \"Unit.Boost\"", json);
+    Assert.Contains("\"kind\": \"self_arg\"", json);
+
+    var r = RunBoth(@"
+    func float test(int k) {
+      Unit u = new Unit
+      u.hp = (float)k
+      return u.Boost(3)
+    }
+    ", "test", 4);
+
+    //NOTE: BHL calls it on the instance, C# passes the instance in
+    Assert.Contains("UnitExt.Boost(v_u, 3", r.src);
+    Assert.DoesNotContain("v_u.Boost(", r.src);
+  }
+
+  //NOTE: a kind the emitter can carry but not yet spell gets refused rather than guessed at
+  [Fact]
+  public void TestUnsupportedKindIsRefused()
+  {
+    var ts = new Types();
+    RegisterAll(ts);
+
+    var manifest = BhlNatives.ManifestOf(ts);
+    var hit = manifest.Find("Unit.Damage");
+    hit.kind = NativeManifest.Kind.Coro;
+
+    var res = Parse(@"
+    func float test(int k) {
+      Unit u = new Unit
+      return u.Damage(1)
+    }
+    ", ts).result;
+
+    Assert.Throws<CsEmitter.NotSupported>(
+      () => CsEmitter.Emit(res.ast, "Gen", res.module.ns, manifest));
   }
 
   //NOTE: the emitter needs nothing but the manifest - no reflection, no symbols, which is how

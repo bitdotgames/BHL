@@ -13,14 +13,37 @@ namespace bhl.spike.clr
 // typeof(T) when it constructs one.
 public class NativeManifest
 {
+  //NOTE: how the call is spelled, not just which member it is - the same type and member
+  //      name mean four different pieces of C# depending on this
+  public static class Kind
+  {
+    //NOTE: a global func, "Type.Member(a)"
+    public const string Func = "func";
+    //NOTE: an instance member, "inst.Member(a)"
+    public const string Member = "member";
+    //NOTE: a static helper taking the instance first, "Type.Member(inst, a)" - UnityBHL's
+    //      SelfArgType and HasBody
+    public const string SelfArg = "self_arg";
+    //NOTE: a static method of the class, "Type.Member(a)" - UnityBHL's IsStatic
+    public const string Static = "static";
+    //NOTE: an operator, "(a == b)" - UnityBHL's Op, where member is the operator itself
+    public const string Op = "op";
+    //NOTE: a coroutine native, which isn't a call at all
+    public const string Coro = "coro";
+  }
+
   public class Entry
   {
     //NOTE: the BHL path, "nat_add" or "Unit.Damage"
     public string bhl;
-    //NOTE: only for a global func, a member's type comes from the class symbol
+    //NOTE: see Kind. Absent means Member, which is what a plain binding is
+    public string kind;
+    //NOTE: the declaring type, needed by every kind but Member
     public string type;
     //NOTE: the C# member, which [BhlNative] may have renamed away from the BHL one
     public string member;
+
+    public string KindOrDefault => kind ?? Kind.Member;
   }
 
   public List<Entry> entries = new List<Entry>();
@@ -28,9 +51,9 @@ public class NativeManifest
   [JsonIgnore]
   Dictionary<string, Entry> _by_path;
 
-  public void Add(string bhl, string type, string member)
+  public void Add(string bhl, string kind, string type, string member)
   {
-    entries.Add(new Entry() { bhl = bhl, type = type, member = member });
+    entries.Add(new Entry() { bhl = bhl, kind = kind, type = type, member = member });
     _by_path = null;
   }
 

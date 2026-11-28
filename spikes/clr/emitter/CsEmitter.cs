@@ -205,12 +205,12 @@ public class CsEmitter : AST_Visitor
   //NOTE: inside a state machine a local is a field, and two sibling scopes may both declare
   //      'i', so the name is per symbol rather than per spelling
   //NOTE: the manifest keys members by owner, "Unit.Damage", and globals by name
-  string CsMemberOf(Symbol s)
+  NativeManifest.Entry EntryOf(Symbol s)
   {
     if(_manifest == null)
       return null;
     string owner = s.scope is ClassSymbolNative cl ? cl.name + "." : "";
-    return _manifest.Find(owner + s.name)?.member;
+    return _manifest.Find(owner + s.name);
   }
 
   string Name(Symbol s)
@@ -885,7 +885,7 @@ public class CsEmitter : AST_Visitor
   string MemberName(FieldSymbol f)
   {
     if(f.scope is ClassSymbolNative)
-      return CsMemberOf(f) ?? f.name;
+      return EntryOf(f)?.member ?? f.name;
     return f.scope is ArrayTypeSymbol ? f.name : "v_" + f.name;
   }
 
@@ -1133,11 +1133,35 @@ public class CsEmitter : AST_Visitor
       return;
     }
 
-    //NOTE: [BhlNative] may have renamed it, so the C# name comes from the manifest. A built
-    //      in native like an array's Add isn't in there and its name is already the C# one
-    string member = CsMemberOf(fs) ?? fs.name;
+    //NOTE: the manifest says how the call is spelled, not just which member it is. A built in
+    //      native like an array's Add isn't in there and its name is already the C# one
+    var e = EntryOf(fs);
+    string call;
+    switch(e?.KindOrDefault ?? NativeManifest.Kind.Member)
+    {
+      case NativeManifest.Kind.SelfArg:
+        //NOTE: the instance is the first argument of a static helper
+        call = e.type + "." + e.member +
+          "(" + string.Join(", ", new[] { inst }.Concat(args)) + ")";
+        break;
 
-    var call = inst + "." + member + "(" + string.Join(", ", args) + ")";
+      case NativeManifest.Kind.Static:
+        call = e.type + "." + e.member + "(" + string.Join(", ", args) + ")";
+        break;
+
+      case NativeManifest.Kind.Op:
+        if(args.Length != 2)
+          throw new NotSupported("an operator taking " + args.Length + " args");
+        call = "(" + args[0] + " " + e.member + " " + args[1] + ")";
+        break;
+
+      case NativeManifest.Kind.Coro:
+        throw new NotSupported("a coroutine native");
+
+      default:
+        call = inst + "." + (e?.member ?? fs.name) + "(" + string.Join(", ", args) + ")";
+        break;
+    }
 
     if(fs.GetReturnType() == Types.Void)
       Line(call + ";");
@@ -1305,7 +1329,7 @@ public class CsEmitter : AST_Visitor
     //NOTE: when the manifest says what the symbol is in C# there is nothing to marshal - the
     //      generated code just calls it
     var mi = _manifest?.Find(nfs.name);
-    if(mi != null && mi.type != null)
+    if(mi != null && mi.KindOrDefault == NativeManifest.Kind.Func)
     {
       string call = mi.type + "." + mi.member + "(" + string.Join(", ", args) + ")";
       if(nfs.GetReturnType() == Types.Void)
