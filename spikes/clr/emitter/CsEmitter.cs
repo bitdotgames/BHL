@@ -35,6 +35,13 @@ public class CsEmitter : AST_Visitor
 
   public static string Emit(AST_Module ast, string class_name = "Gen", Namespace ns = null)
   {
+    return Emit(new[] { (ast, ns) }, class_name);
+  }
+
+  //shortcut: every module lands in one class, so imports need no qualification but two modules
+  //          may not share a name, upgrade to a class per module when they must
+  public static string Emit(IEnumerable<(AST_Module ast, Namespace ns)> modules, string class_name = "Gen")
+  {
     var e = new CsEmitter();
     e.Line("using System;");
     e.Line("using System.Collections.Generic;");
@@ -44,10 +51,13 @@ public class CsEmitter : AST_Visitor
     //NOTE: the one native the spike knows, so trace based scripts can be compared
     e.Line("public static Action<string> __trace;");
 
-    //NOTE: an interface is only a symbol, it has no AST node of its own
-    if(ns != null)
-      e.EmitInterfaces(ns);
-    e.Visit(ast);
+    foreach(var m in modules)
+    {
+      //NOTE: an interface is only a symbol, it has no AST node of its own
+      if(m.ns != null)
+        e.EmitInterfaces(m.ns);
+      e.Visit(m.ast);
+    }
     --e._indent;
     e.Line("}");
     return e._out.ToString();
@@ -70,6 +80,9 @@ public class CsEmitter : AST_Visitor
     if(t is ArrayTypeSymbol arr) return "List<" + TypeOf(arr.item_type.Get()) + ">";
     if(t is ClassSymbolScript cs) return cs.name;
     if(t is InterfaceSymbolScript isy) return isy.name;
+    //shortcut: enums are plain longs since the AST folds items to int literals, upgrade when
+    //          a named C# enum is needed for interop
+    if(t is EnumSymbolScript || t is EnumItemSymbol) return "long";
     if(t is MapTypeSymbol map)
       return "Dictionary<" + TypeOf(map.key_type.Get()) + ", " + TypeOf(map.val_type.Get()) + ">";
     if(t is FuncSignature sig)
@@ -122,7 +135,8 @@ public class CsEmitter : AST_Visitor
       return;
     }
   }
-  public override void DoVisit(AST_Import ast) { throw new NotSupported("imports"); }
+  //NOTE: nothing to emit - all modules share one class, see Emit()
+  public override void DoVisit(AST_Import ast) {}
 
   public override void DoVisit(AST_FuncDecl ast)
   {
@@ -134,7 +148,7 @@ public class CsEmitter : AST_Visitor
     for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
     {
       var a = fs.TryGetArg(i);
-      args.Add(TypeOf(a.type.Get()) + " " + Name(a));
+      args.Add((a.is_ref ? "ref " : "") + TypeOf(a.type.Get()) + " " + Name(a));
     }
 
     string mods = "public static ";
@@ -272,7 +286,7 @@ public class CsEmitter : AST_Visitor
   public override void DoVisit(AST_VarDecl ast)
   {
     var vs = ast.symb;
-    Line(TypeOf(vs.type.Get()) + " " + Name(vs) + " = default(" + TypeOf(vs.type.Get()) + ");");
+    Line(Mods(vs) + TypeOf(vs.type.Get()) + " " + Name(vs) + " = default(" + TypeOf(vs.type.Get()) + ");");
   }
 
   public override void DoVisit(AST_VarRead ast)
@@ -285,6 +299,9 @@ public class CsEmitter : AST_Visitor
     }
     _exprs.Push(ast.symbol.name == "this" ? "this" : Name(ast.symbol));
   }
+
+  //NOTE: a module level var becomes a field of the static class, a local stays a local
+  static string Mods(VariableSymbol vs) { return vs is GlobalVariableSymbol ? "public static " : ""; }
 
   //NOTE: an array's Count is a field on the native type, and C#'s List spells it the same
   static string MemberName(FieldSymbol f)
@@ -303,12 +320,13 @@ public class CsEmitter : AST_Visitor
     }
 
     var vs = (VariableSymbol)ast.symbol;
-    Line((ast.is_decl ? TypeOf(vs.type.Get()) + " " : "") + Name(vs) + " = " + Pop() + ";");
+    Line((ast.is_decl ? Mods(vs) + TypeOf(vs.type.Get()) + " " : "") + Name(vs) + " = " + Pop() + ";");
   }
 
   public override void DoVisit(AST_Inc ast) { Line(Name(ast.symbol) + "++;"); }
   public override void DoVisit(AST_Dec ast) { Line(Name(ast.symbol) + "--;"); }
 
+  //NOTE: an interface has no AST node, it lives only as a symbol
   void EmitInterfaces(Namespace ns)
   {
     foreach(var s in ns)
@@ -600,7 +618,10 @@ public class CsEmitter : AST_Visitor
     int n = fs.GetTotalArgsNum();
     var args = new string[n];
     for(int i = n - 1; i >= 0; --i)
-      args[i] = Pop();
+    {
+      var a = fs.TryGetArg(i);
+      args[i] = (a != null && a.is_ref ? "ref " : "") + Pop();
+    }
 
     if(fs.attribs.HasFlag(FuncAttrib.Coro))
     {
@@ -673,14 +694,34 @@ public class CsEmitter : AST_Visitor
   public override void DoVisit(AST_Defer ast)        { throw new NotSupported("defer outside a block"); }
 
 
-  public override void DoVisit(AST_TypeAs ast)       { throw new NotSupported("as"); }
-  public override void DoVisit(AST_TypeIs ast)       { throw new NotSupported("is"); }
+  public override void DoVisit(AST_TypeAs ast)
+  {
+    VisitChildren(ast);
+    _exprs.Push("(" + Pop() + " as " + TypeOf(ast.type) + ")");
+  }
+  public override void DoVisit(AST_TypeIs ast)
+  {
+    VisitChildren(ast);
+    _exprs.Push("(" + Pop() + " is " + TypeOf(ast.type) + ")");
+  }
   public override void DoVisit(AST_Typeof ast)       { throw new NotSupported("typeof"); }
 
 
 
 
-  public override void DoVisit(AST_JsonObj ast)      { throw new NotSupported("json init"); }
+  public override void DoVisit(AST_JsonObj ast)
+  {
+    //NOTE: the VM sets each field on the instance it keeps on the stack, which is C#'s
+    //      object initializer
+    var inits = new List<string>();
+    foreach(var c in ast.children)
+    {
+      var pair = (AST_JsonPair)c;
+      VisitChildren(pair);
+      inits.Add("v_" + pair.name + " = " + Pop());
+    }
+    _exprs.Push("new " + TypeOf(ast.type) + "() { " + string.Join(", ", inits) + " }");
+  }
 
 
   public override void DoVisit(AST_JsonMap ast)

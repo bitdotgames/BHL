@@ -8,6 +8,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using bhl;
 using System.Text;
 using bhl.spike.clr;
+using System.Threading.Tasks;
 using Xunit;
 
 // Runs a script on the VM and on generated C#, and compares. The emitter is a slice - scalar
@@ -75,6 +76,123 @@ public class TestCLREmitter : BHL_TestBase
     double cs_res = Convert.ToDouble(m.Invoke(null, boxed) ?? 0.0);
 
     return (vm_res, cs_res, src);
+  }
+
+  //NOTE: imports only resolve when the modules are parsed together, the way
+  //      CompilationExecutor does it - and only off real files, ParseImport stats them
+  List<(AST_Module, Namespace)> ParseModules(List<string> files, Types ts)
+  {
+    var imports = new FileImports();
+    foreach(var f in files)
+      imports.Add(Path.GetFileNameWithoutExtension(f), f);
+
+    var hub = CompileErrorsHub.MakeEmpty();
+    var procs = new Dictionary<string, ANTLR_Processor>();
+    foreach(var f in files)
+    {
+      var mdl = new bhl.ModuleDeclared(Path.GetFileNameWithoutExtension(f), f);
+      procs.Add(f, ANTLR_Processor.ParseAndMakeProcessor(
+        mdl, imports, File.OpenRead(f), ts, hub, null, out _));
+    }
+
+    var bundle = new ProjectCompilationStateBundle(ts);
+    bundle.file2proc = procs;
+    bundle.file2cached = null;
+    ANTLR_Processor.ProcessAll(bundle);
+
+    var res = new List<(AST_Module, Namespace)>();
+    foreach(var f in files)
+    {
+      var r = procs[f].result;
+      if(r.errors.Count > 0)
+        throw new CompileErrorsException(r.errors);
+      res.Add((r.ast, r.module.ns));
+    }
+    return res;
+  }
+
+  async Task AssertSameModules(Dictionary<string, string> file2src, string main_module,
+    string func_name, params double[] args)
+  {
+    var files = MakeFiles(file2src);
+
+    var vm = await MakeVM(files);
+    vm.LoadModule(main_module);
+    var fb = args.Length == 0
+      ? Execute(vm, func_name)
+      : Execute(vm, func_name, args.Select(a => Val.NewFlt(a)).ToArray());
+    double vm_res = fb.Stack.sp > 0 ? fb.Stack.Pop().num : 0;
+    CommonChecks(vm);
+
+    var src = CsEmitter.Emit(ParseModules(files, new Types()), "Gen");
+    var asm = CompileCs(src);
+    var m = asm.GetType("Gen").GetMethod(func_name);
+
+    var boxed = new object[args.Length];
+    var ps = m.GetParameters();
+    for(int i = 0; i < args.Length; ++i)
+      boxed[i] = Convert.ChangeType(args[i], ps[i].ParameterType);
+
+    double cs_res = Convert.ToDouble(m.Invoke(null, boxed) ?? 0.0);
+
+    Assert.True(vm_res == cs_res,
+      $"VM gave {vm_res}, generated C# gave {cs_res}\n--- generated ---\n{src}");
+  }
+
+  [Fact]
+  public async Task TestImports()
+  {
+    await AssertSameModules(new Dictionary<string, string>()
+      {
+        {"clr_main.bhl", @"
+         import ""clr_lib""
+
+         func int test(int k) {
+           Point p = new Point
+           p.x = k
+           return twice(p.x) + shift()
+         }
+        "},
+        {"clr_lib.bhl", @"
+         class Point { int x }
+
+         func int shift() { return 5 }
+
+         func int twice(int v) { return v * 2 }
+        "},
+      }, "clr_main", "test", 4);
+  }
+
+  [Fact]
+  public void TestJsonInit()
+  {
+    AssertSame(@"
+    class Inner { int v }
+    class Outer { int a  Inner i  []int xs }
+
+    func int test(int k) {
+      Outer o = { a : k, i : { v : 3 }, xs : [1, 2] }
+      return o.a*100 + o.i.v*10 + o.xs[1]
+    }
+    ", "test", 7);
+  }
+
+  [Fact]
+  public void TestGlobalVars()
+  {
+    AssertSame(@"
+    int g = 10
+
+    func bump(int by) {
+      g = g + by
+    }
+
+    func int test(int k) {
+      bump(k)
+      bump(k)
+      return g
+    }
+    ", "test", 3);
   }
 
   void AssertSame(string bhl, string func_name, params double[] args)
@@ -337,6 +455,67 @@ public class TestCLREmitter : BHL_TestBase
       return m[""a""] * 100 + m[""b""] * 10 + m[""c""]
     }
     ", "test", 7);
+  }
+
+  [Fact]
+  public void TestEnums()
+  {
+    AssertSame(@"
+    enum Color {
+      Red = 1
+      Green = 2
+      Blue = 7
+    }
+
+    func int test(int k) {
+      Color c = Color.Blue
+      if(c == Color.Blue) {
+        return (int)c + k
+      }
+      return 0
+    }
+    ", "test", 3);
+  }
+
+  [Fact]
+  public void TestAsAndIs()
+  {
+    AssertSame(@"
+    class Base { int a }
+    class Foo : Base { int x }
+
+    func int check(Base b) {
+      if(b is Foo) {
+        Foo f = b as Foo
+        return f.x
+      }
+      return -1
+    }
+
+    func int test(int k) {
+      Foo f = new Foo
+      f.x = k
+      Base plain = new Base
+      return check(f) * 10 + check(plain)
+    }
+    ", "test", 4);
+  }
+
+  [Fact]
+  public void TestRefArgs()
+  {
+    AssertSame(@"
+    func bump(ref int v, int by) {
+      v = v + by
+    }
+
+    func int test(int k) {
+      int n = k
+      bump(ref n, 5)
+      bump(ref n, 5)
+      return n
+    }
+    ", "test", 1);
   }
 
   //NOTE: what the slice refuses, so the boundary is explicit rather than a mystery crash
