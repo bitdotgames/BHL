@@ -65,6 +65,9 @@ public class CsEmitter : AST_Visitor
   //      holder object both the func and the lambda's frame point at, since there's no frame
   //      to reach through and the lambda may outlive the call
   Dictionary<Symbol, string> _held = new Dictionary<Symbol, string>();
+  //NOTE: captured by reference, but nothing ever writes it again - so a copy says the same
+  //      thing and the holder it would have needed isn't allocated
+  HashSet<Symbol> _copyable = new HashSet<Symbol>();
   //NOTE: a plain lambda's captured symbols are its own, so inside its body they have to be
   //      pointed at whatever the enclosing scope calls them - a C# closure can reach a local
   //      but not a name that was never declared
@@ -1442,8 +1445,20 @@ public class CsEmitter : AST_Visitor
   //      by reference moves into a holder the func and the lambda both point at
   void OpenHolder(IAST body)
   {
+    var candidates = new List<VariableSymbol>();
+    CollectRefCaptures(body, candidates);
+
+    //NOTE: a by reference capture only has to be one if something writes it after the lambda
+    //      exists. Writing it once, where it's declared, means a copy is the same thing
     var held = new List<VariableSymbol>();
-    CollectRefCaptures(body, held);
+    foreach(var v in candidates)
+    {
+      if(IsRewritten(body, v))
+        held.Add(v);
+      else
+        _copyable.Add(v);
+    }
+
     if(held.Count == 0)
       return;
 
@@ -1474,9 +1489,20 @@ public class CsEmitter : AST_Visitor
 
   void CloseHolder()
   {
+    _copyable.Clear();
     _held.Clear();
     _holder = null;
     _held_cls = null;
+  }
+
+  //NOTE: a declaration's own write doesn't count - the value is settled before any lambda
+  //      could have been made
+  static bool IsRewritten(IAST n, Symbol s)
+  {
+    return Contains(n, x =>
+      (x is AST_VarWrite w && w.symbol == s && !w.is_decl) ||
+      (x is AST_Inc i && i.symbol == s) ||
+      (x is AST_Dec d && d.symbol == s));
   }
 
   static void CollectRefCaptures(IAST n, List<VariableSymbol> into)
@@ -1503,7 +1529,13 @@ public class CsEmitter : AST_Visitor
     var copies = new List<AST_UpVal>();
     var refs = new List<AST_UpVal>();
     foreach(var uv in ast.upvals)
-      (uv.mode == UpvalMode.COPY ? copies : refs).Add(uv);
+    {
+      //NOTE: by reference in BHL, but nothing writes it again, so a copy is the same thing -
+      //      and it saves the holder a plain func would otherwise need
+      bool as_copy = uv.mode == UpvalMode.COPY ||
+        (_sm == null && _copyable.Contains(uv.upval));
+      (as_copy ? copies : refs).Add(uv);
+    }
 
     bool via_holder = refs.Count > 0 && _sm == null;
     if(via_holder && _holder == null)
@@ -1561,7 +1593,7 @@ public class CsEmitter : AST_Visitor
 
     foreach(var uv in copies)
     {
-      string f = SMField(TypeOf(uv.local.type.Get()), "v_" + Ident(uv.local.name), uv.local, false);
+      string f = SMField(TypeOf(uv.upval.type.Get()), "v_" + Ident(uv.local.name), uv.local, false);
       decls.Add(TypeOf(uv.local.type.Get()) + " " + f);
       init.Add("__sm." + f + " = " + f + ";");
     }

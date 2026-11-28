@@ -1246,6 +1246,72 @@ public class TestCLREmitter : BHL_TestBase
     ", "test");
   }
 
+  //NOTE: captured by reference, but nothing writes it again - so a copy says the same thing
+  //      and the holder a plain func would otherwise allocate isn't needed
+  [Fact]
+  public void TestReadOnlyCaptureNeedsNoHolder()
+  {
+    string bhl = @"
+    coro func run(coro func() fn) {
+      yield fn()
+    }
+
+    func coro func() make(int seed) {
+      int n = seed * 10
+      return coro func() {
+        yield()
+        trace(""n="" + (string)n + "";"")
+      }
+    }
+
+    coro func test() {
+      yield run(make(4))
+      yield run(make(7))
+    }
+    ";
+
+    var parse_ts = new Types();
+    BindTrace(parse_ts, new StringBuilder());
+    var src = CsEmitter.Emit(Parse(bhl, parse_ts).result.ast, "Gen",
+      Parse(bhl, new Types()).result.module.ns);
+    Assert.DoesNotContain("__Cap", src);
+
+    AssertSameTrace(bhl, "test");
+  }
+
+  //NOTE: and when something does write it again, the holder is still there
+  [Fact]
+  public void TestRewrittenCaptureStillUsesAHolder()
+  {
+    string bhl = @"
+    coro func run(coro func() fn) {
+      yield fn()
+    }
+
+    func coro func() make() {
+      int n = 1
+      coro func() fn = coro func() {
+        yield()
+        trace(""n="" + (string)n + "";"")
+      }
+      n = 5
+      return fn
+    }
+
+    coro func test() {
+      yield run(make())
+    }
+    ";
+
+    var parse_ts = new Types();
+    BindTrace(parse_ts, new StringBuilder());
+    var src = CsEmitter.Emit(Parse(bhl, parse_ts).result.ast, "Gen",
+      Parse(bhl, new Types()).result.module.ns);
+    Assert.Contains("__Cap", src);
+
+    AssertSameTrace(bhl, "test");
+  }
+
   void AssertSame(string bhl, string func_name, params double[] args)
   {
     var r = RunBoth(bhl, func_name, args);
