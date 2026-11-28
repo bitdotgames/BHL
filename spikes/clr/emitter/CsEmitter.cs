@@ -992,10 +992,28 @@ public class CsEmitter : AST_Visitor
       return;
     }
 
+    //NOTE: a condition may need statements to get to its value, and those can't sit between
+    //      a closing brace and an 'else if' - such a branch nests inside an else block
+    int opened = 0;
     for(int b = 0; b < ast.BranchCount(); ++b)
     {
+      var saved = _out;
+      _out = new StringBuilder();
       Visit(ast.BranchCond(b));
-      Line((b == 0 ? "if(" : "else if(") + Pop() + ")");
+      string setup = _out.ToString();
+      _out = saved;
+      string cond = Pop();
+
+      if(b > 0 && setup.Length > 0)
+      {
+        Line("else");
+        Line("{");
+        ++_indent;
+        ++opened;
+      }
+
+      _out.Append(setup);
+      Line((b == 0 || setup.Length > 0 ? "if(" : "else if(") + cond + ")");
       Line("{");
       ++_indent;
       Visit(ast.BranchBody(b));
@@ -1010,6 +1028,12 @@ public class CsEmitter : AST_Visitor
       Line("{");
       ++_indent;
       Visit(els);
+      --_indent;
+      Line("}");
+    }
+
+    while(opened-- > 0)
+    {
       --_indent;
       Line("}");
     }

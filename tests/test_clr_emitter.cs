@@ -1067,6 +1067,34 @@ public class TestCLREmitter : BHL_TestBase
     ", "test");
   }
 
+  //NOTE: an else-if whose condition needs statements can't stay an else-if - they would land
+  //      between the closing brace and the else
+  [Fact]
+  public void TestElseIfWithACallInTheCondition()
+  {
+    AssertSameTrace(@"
+    func bool check(int v, int want) {
+      trace(""c"" + (string)want + "";"")
+      return v == want
+    }
+
+    coro func test() {
+      for(int i = 1; i <= 3; i++) {
+        if(check(i, 1)) {
+          trace(""one;"")
+        } else if(check(i, 2)) {
+          trace(""two;"")
+        } else if(check(i, 3)) {
+          trace(""three;"")
+        } else {
+          trace(""none;"")
+        }
+        yield()
+      }
+    }
+    ", "test");
+  }
+
   void AssertSame(string bhl, string func_name, params double[] args)
   {
     var r = RunBoth(bhl, func_name, args);
