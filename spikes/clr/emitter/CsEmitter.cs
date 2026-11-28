@@ -63,6 +63,21 @@ public class CsEmitter : AST_Visitor
   //      pointed at whatever the enclosing scope calls them - a C# closure can reach a local
   //      but not a name that was never declared
   Dictionary<Symbol, string> _aliases = new Dictionary<Symbol, string>();
+  //NOTE: anywhere the name already means something - this frame, one above it, a holder or a
+  //      lambda's alias. Only a name that means nothing yet is being declared
+  bool Known(Symbol s)
+  {
+    if(_aliases.ContainsKey(s) || _held.ContainsKey(s))
+      return true;
+    for(var sm = _sm; sm != null; sm = sm.parent)
+      if(sm.names.ContainsKey(s))
+        return true;
+    return false;
+  }
+
+  //NOTE: a lowered foreach never declares its temporaries - the VM just gives them a slot -
+  //      so the first write to an unseen local is what declares it here
+  HashSet<Symbol> _declared = new HashSet<Symbol>();
   string _holder;
   //NOTE: what the func being emitted returns, so a return knows how many values to take
   IType _ret_type;
@@ -708,6 +723,10 @@ public class CsEmitter : AST_Visitor
 
     Line("{");
     ++_indent;
+    //NOTE: a parameter is already declared by the signature
+    _declared.Clear();
+    for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
+      _declared.Add(fs.TryGetArg(i));
     OpenHolder(ast.children[1]);
     //NOTE: child 0 is the params interim, child 1 the body
     Visit(ast.children[1]);
@@ -777,8 +796,14 @@ public class CsEmitter : AST_Visitor
     var saved_conts = _cont_labels;
     var saved_floors = _defer_floors;
     var saved_exprs = _exprs;
+    //NOTE: a frame reaches the holder through its own __h field, not through the enclosing
+    //      func's local, so neither that map nor the enclosing declarations carry inside
     var saved_aliases = _aliases;
+    var saved_held = _held;
+    var saved_declared = _declared;
     _aliases = new Dictionary<Symbol, string>();
+    _held = new Dictionary<Symbol, string>();
+    _declared = new HashSet<Symbol>();
     _break_labels = new Stack<string>();
     _cont_labels = new Stack<string>();
     _defer_floors = new Stack<int>();
@@ -936,6 +961,8 @@ public class CsEmitter : AST_Visitor
     else
       _pending.Add(text);
 
+    _declared = saved_declared;
+    _held = saved_held;
     _aliases = saved_aliases;
     _exprs = saved_exprs;
     _defer_floors = saved_floors;
@@ -1189,6 +1216,7 @@ public class CsEmitter : AST_Visitor
       Line(SMField(t, "v_" + Ident(vs.name), vs, true) + " = default(" + t + ");");
       return;
     }
+    _declared.Add(vs);
     Line(Mods(vs) + t + " " + Name(vs) + " = default(" + t + ");");
   }
 
@@ -1237,11 +1265,14 @@ public class CsEmitter : AST_Visitor
     }
     if(_sm != null && !(vs is GlobalVariableSymbol))
     {
-      string f = ast.is_decl ? SMField(TypeOf(vs.type.Get()), "v_" + Ident(vs.name), vs, true) : Name(vs);
+      string f = ast.is_decl || !Known(vs)
+        ? SMField(TypeOf(vs.type.Get()), "v_" + Ident(vs.name), vs, true) : Name(vs);
       Line(f + " = " + Pop(vs.name) + ";");
       return;
     }
-    Line((ast.is_decl ? Mods(vs) + TypeOf(vs.type.Get()) + " " : "") + Name(vs) + " = " +
+
+    bool first = !(vs is GlobalVariableSymbol) && _declared.Add(vs);
+    Line((ast.is_decl || first ? Mods(vs) + TypeOf(vs.type.Get()) + " " : "") + Name(vs) + " = " +
       Pop(vs.name) + ";");
   }
 
@@ -1328,6 +1359,7 @@ public class CsEmitter : AST_Visitor
 
   void CloseHolder()
   {
+    _declared.Clear();
     _held.Clear();
     _holder = null;
     _held_cls = null;
@@ -1466,6 +1498,9 @@ public class CsEmitter : AST_Visitor
     Line(TypeOf(fs.signature) + " " + name + " = (" + string.Join(", ", ps) + ") =>");
     Line("{");
     ++_indent;
+
+    for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
+      _declared.Add(fs.TryGetArg(i));
 
     //NOTE: resolved out here, where the enclosing names still mean something
     var alias = new Dictionary<Symbol, string>(_aliases);
@@ -1904,7 +1939,22 @@ public class CsEmitter : AST_Visitor
   {
     VisitChildren(ast);
 
-    int n = new FuncArgsInfo(cargs_bits).CountArgs();
+    //NOTE: the given args are not the first N declared ones - a default may sit among them,
+    //      and the type to push with belongs to the declared position
+    var info = new FuncArgsInfo(cargs_bits);
+    int n = info.CountArgs();
+    int total = nfs.GetTotalArgsNum();
+    int required = nfs.GetRequiredArgsNum();
+
+    var at = new List<IType>();
+    for(int i = 0; i < total && at.Count < n; ++i)
+    {
+      int d = i - required;
+      if(d >= 0 && info.IsDefaultArgUsed(d))
+        continue;
+      at.Add(nfs.TryGetArg(i).type.Get());
+    }
+
     var args = new string[n];
     for(int i = n - 1; i >= 0; --i)
       args[i] = Pop();
@@ -1924,11 +1974,11 @@ public class CsEmitter : AST_Visitor
 
     for(int i = 0; i < n; ++i)
     {
-      var at = nfs.TryGetArg(i).type.Get();
-      string push = PushOf(at);
+      var t = i < at.Count ? at[i] : nfs.TryGetArg(i).type.Get();
+      string push = PushOf(t);
       Line(push != null
         ? RT + ".Natives." + push + "(" + args[i] + ");"
-        : RT + ".Natives.PushObj(" + args[i] + ", " + TypeRef(at) + ");");
+        : RT + ".Natives.PushObj(" + args[i] + ", " + TypeRef(t) + ");");
     }
 
     Line(RT + ".Natives.Call(" + NativeField(nfs) + ", " + cargs_bits + "u);");
