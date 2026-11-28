@@ -17,21 +17,6 @@ public static class BhlRt
     public double val;
   }
 
-  //NOTE: 'yield <coro>' - the callee has to be disposed, or cancelling the caller leaves the
-  //      callee's defers unrun and nothing else ever will
-  public static IEnumerator<Tick> Drive(IEnumerator<Tick> co)
-  {
-    try
-    {
-      while(co.MoveNext())
-        yield return default(Tick);
-    }
-    finally
-    {
-      co.Dispose();
-    }
-  }
-
   //NOTE: steps each branch once per tick, ends when one of them does, disposes the rest -
   //      disposing runs their pending finally blocks, which is how a cancelled branch still
   //      runs its defers

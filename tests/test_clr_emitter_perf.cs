@@ -1,0 +1,159 @@
+using System;
+using System.Diagnostics;
+using System.Linq;
+using System.Reflection;
+using bhl;
+using bhl.spike.clr;
+using Xunit;
+using Xunit.Abstractions;
+
+public class TestCLREmitterPerf : BHL_TestBase
+{
+  readonly ITestOutputHelper _o;
+  public TestCLREmitterPerf(ITestOutputHelper o) { _o = o; }
+
+  const string FIB = @"
+    func int fib(int x)
+    {
+      if(x == 0) {
+        return 0
+      } else {
+        if(x == 1) {
+          return 1
+        } else {
+          return fib(x - 1) + fib(x - 2)
+        }
+      }
+    }
+    ";
+
+  static long HandFib(long x)
+  {
+    if(x == 0) return 0;
+    if(x == 1) return 1;
+    return HandFib(x - 1) + HandFib(x - 2);
+  }
+
+  static double Time(Action a, int iters)
+  {
+    //NOTE: tiered JIT needs more than one pass before it settles
+    for(int i = 0; i < iters; ++i)
+      a();
+    var sw = Stopwatch.StartNew();
+    for(int i = 0; i < iters; ++i)
+      a();
+    sw.Stop();
+    return sw.Elapsed.TotalMilliseconds / iters;
+  }
+
+  //NOTE: run with -v detailed to see the numbers, the asserts only guard correctness
+  [Fact]
+  public void Run()
+  {
+    const int N = 25;
+    const int ITERS = 20;
+
+    var parse_ts = new Types();
+    var res = Parse(FIB, parse_ts).result;
+    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+    _o.WriteLine(src);
+
+    var m = TestCLREmitter.CompileCs(src).GetType("Gen").GetMethod("fib");
+    var gen = (Func<long, long>)m.CreateDelegate(typeof(Func<long, long>));
+
+    var vm = MakeVM(FIB);
+    vm.TryFindFuncAddr("fib", out var addr);
+    var fs = addr.fs;
+
+    Assert.Equal(75025, gen(N));
+    Assert.Equal(75025, HandFib(N));
+
+    double t_vm = Time(() => vm.Execute(fs, N), ITERS);
+    double t_gen = Time(() => gen(N), ITERS);
+    double t_hand = Time(() => HandFib(N), ITERS);
+
+    _o.WriteLine($"fib({N}) x{ITERS}");
+    _o.WriteLine($"  VM           {t_vm,8:F3} ms   1.00x");
+    _o.WriteLine($"  generated C# {t_gen,8:F3} ms   {t_vm / t_gen,6:F1}x");
+    _o.WriteLine($"  hand C#      {t_hand,8:F3} ms   {t_vm / t_hand,6:F1}x");
+
+    RunCoro();
+  }
+
+  const string FIB_CORO = @"
+    coro func int fib(int x)
+    {
+      if(x == 0) {
+        return 0
+      } else {
+        if(x == 1) {
+          return 1
+        } else {
+          return (yield fib(x - 1)) + (yield fib(x - 2))
+        }
+      }
+    }
+    ";
+
+  //NOTE: what the emitter would produce without the Drive() wrapper - the try/finally inline
+  static System.Collections.Generic.IEnumerator<BhlRt.Tick> HandCoro(long x, BhlRt.Ret ret)
+  {
+    if(x == 0) { ret.val = 0; yield break; }
+    if(x == 1) { ret.val = 1; yield break; }
+
+    var r1 = new BhlRt.Ret();
+    var co1 = HandCoro(x - 1, r1);
+    try { while(co1.MoveNext()) yield return default(BhlRt.Tick); }
+    finally { co1.Dispose(); }
+
+    var r2 = new BhlRt.Ret();
+    var co2 = HandCoro(x - 2, r2);
+    try { while(co2.MoveNext()) yield return default(BhlRt.Tick); }
+    finally { co2.Dispose(); }
+
+    ret.val = r1.val + r2.val;
+  }
+
+  void RunCoro()
+  {
+    const int N = 20;
+    const int ITERS = 200;
+
+    var parse_ts = new Types();
+    var res = Parse(FIB_CORO, parse_ts).result;
+    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+    _o.WriteLine(src);
+
+    var m = TestCLREmitter.CompileCs(src).GetType("Gen").GetMethod("fib");
+
+    var vm = MakeVM(FIB_CORO);
+    vm.TryFindFuncAddr("fib", out var addr);
+    var fs = addr.fs;
+
+    {
+      var r0 = new BhlRt.Ret();
+      var c0 = (System.Collections.Generic.IEnumerator<BhlRt.Tick>)m.Invoke(null, new object[] { (long)N, r0 });
+      BhlRt.Run(c0, r0);
+      Assert.Equal(6765, r0.val);
+      Assert.Equal(6765, vm.Execute(fs, N).Pop().num);
+    }
+
+    double t_vm = Time(() => vm.Execute(fs, N), ITERS);
+    double t_gen = Time(() => {
+      var ret = new BhlRt.Ret();
+      var co = (System.Collections.Generic.IEnumerator<BhlRt.Tick>)m.Invoke(null, new object[] { (long)N, ret });
+      BhlRt.Run(co, ret);
+    }, ITERS);
+
+    _o.WriteLine($"coro fib({N}) x{ITERS}");
+    _o.WriteLine($"  VM           {t_vm,8:F3} ms   1.00x");
+    double t_hand = Time(() => {
+      var ret = new BhlRt.Ret();
+      var co = HandCoro(N, ret);
+      BhlRt.Run(co, ret);
+    }, ITERS);
+
+    _o.WriteLine($"  generated C# {t_gen,8:F3} ms   {t_vm / t_gen,6:F1}x");
+    _o.WriteLine($"  hand C# coro {t_hand,8:F3} ms   {t_vm / t_hand,6:F1}x");
+  }
+}

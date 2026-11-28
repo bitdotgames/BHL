@@ -16,7 +16,7 @@ using Xunit;
 // backend. See spikes/clr/emitter/CsEmitter.cs.
 public class TestCLREmitter : BHL_TestBase
 {
-  static Assembly CompileCs(string src)
+  public static Assembly CompileCs(string src)
   {
     var tree = CSharpSyntaxTree.ParseText(src);
 

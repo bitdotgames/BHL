@@ -633,8 +633,10 @@ public class CsEmitter : AST_Visitor
       args = args.Concat(new string[] { r }).ToArray();
 
       string co = "__co" + (_tmp++);
-      Line("var " + co + " = " + RT + ".Drive(" + fs.name + "(" + string.Join(", ", args) + "));");
-      Line("while(" + co + ".MoveNext()) yield return default(" + RT + ".Tick);");
+      Line("var " + co + " = " + fs.name + "(" + string.Join(", ", args) + ");");
+      //NOTE: inline rather than a Drive() helper - the extra state machine costs ~4x
+      Line("try { while(" + co + ".MoveNext()) yield return default(" + RT + ".Tick); }");
+      Line("finally { " + co + ".Dispose(); }");
 
       if(fs.GetReturnType() != Types.Void)
         _exprs.Push(r + ".val");
