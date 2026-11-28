@@ -1119,6 +1119,25 @@ public class TestCLREmitter : BHL_TestBase
     ", "test", 3);
   }
 
+  //NOTE: BHL's int is a long and List<T> takes an int index
+  [Fact]
+  public void TestArrayRemoveAtAndInsert()
+  {
+    AssertSame(@"
+    func int test(int k) {
+      []int xs = [1, 2, 3, 4]
+      xs.RemoveAt(k)
+      xs.Insert(k, 9)
+      xs.Add(7)
+      int s = 0
+      foreach(int x in xs) {
+        s = s * 10 + x
+      }
+      return s * 10 + xs.IndexOf(9)
+    }
+    ", "test", 1);
+  }
+
   void AssertSame(string bhl, string func_name, params double[] args)
   {
     var r = RunBoth(bhl, func_name, args);

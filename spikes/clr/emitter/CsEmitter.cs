@@ -1804,6 +1804,12 @@ public class CsEmitter : AST_Visitor
     var e = EntryOf(fs);
     args = Narrow(args, e);
 
+    //NOTE: BHL's int is a long and List<T> takes an int index - the same narrowing an
+    //      indexer gets. Only these two take one; Add and IndexOf take the item
+    if(fs.scope is ArrayTypeSymbol && args.Length > 0 &&
+       (fs.name == "RemoveAt" || fs.name == "Insert"))
+      args[0] = "(int)(" + args[0] + ")";
+
     string call;
     switch(e?.KindOrDefault ?? NativeManifest.Kind.Member)
     {
