@@ -172,7 +172,7 @@ public class CsEmitter : AST_Visitor
 
   string Pop() { return _exprs.Pop(); }
 
-  static string TypeOf(IType t)
+  string TypeOf(IType t)
   {
     if(t == null || t == Types.Void) return "void";
     if(t == Types.Int) return "long";
@@ -181,9 +181,17 @@ public class CsEmitter : AST_Visitor
     if(t == Types.String) return "string";
     if(t is ArrayTypeSymbol arr) return "List<" + TypeOf(arr.item_type.Get()) + ">";
     if(t is ClassSymbolScript cs) return cs.name;
-    //NOTE: a native type is simply itself - the generated code names the real C# type
-    if(t is ClassSymbolNative cn && cn.GetNativeType() != null)
-      return cn.GetNativeType().FullName.Replace("+", ".");
+    //NOTE: a native type is simply itself - the generated code names the real C# type, from
+    //      the symbol when it has one and from the manifest when it doesn't
+    if(t is ClassSymbolNative cn)
+    {
+      if(cn.GetNativeType() != null)
+        return cn.GetNativeType().FullName.Replace("+", ".");
+
+      var te = _manifest?.Find(ScopeExtensions.GetFullTypePath((Symbol)cn).ToString());
+      if(te != null && te.KindOrDefault == NativeManifest.Kind.Type)
+        return te.type;
+    }
     if(t is InterfaceSymbolScript isy) return isy.name;
     //shortcut: enums are plain longs since the AST folds items to int literals, upgrade when
     //          a named C# enum is needed for interop
@@ -270,7 +278,7 @@ public class CsEmitter : AST_Visitor
 
   //NOTE: the return channel is a double, so a coro returning anything else needs converting
   //      back on the way out
-  static string FromNum(IType t, string expr)
+  string FromNum(IType t, string expr)
   {
     string cs = TypeOf(t);
     if(cs == "double") return expr;

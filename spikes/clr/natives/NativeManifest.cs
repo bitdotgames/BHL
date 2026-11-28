@@ -30,6 +30,9 @@ public class NativeManifest
     public const string Op = "op";
     //NOTE: a coroutine native, which isn't a call at all
     public const string Coro = "coro";
+    //NOTE: not a call - the C# type behind a native class, for when the symbol has no
+    //      System.Type. A binding parsed from C# source has none, its typeof(..) was skipped
+    public const string Type = "type";
   }
 
   public class Entry

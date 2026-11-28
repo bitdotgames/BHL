@@ -1,0 +1,97 @@
+using System;
+using bhl;
+using bhl.spike.clr;
+using Xunit;
+
+// A binding parsed from C# source has no System.Type - its typeof(..) is skipped by the
+// parser - so the symbol knows the BHL name and nothing else. The manifest carries the C#
+// name instead, which is what lets the emitter write a call against it.
+public class TestCLRNativeTypes : BHL_TestBase
+{
+  public class Engine
+  {
+    public double rpm;
+    public double Rev(double by) { rpm = rpm + by; return rpm; }
+  }
+
+  //NOTE: built the way the C# source binder builds one - no native type on the symbol
+  static ClassSymbolNative BindEngineWithoutItsType(Types ts)
+  {
+    var cl = new ClassSymbolNative(new Origin(), "Engine", (System.Type)null,
+      delegate(VM.ExecState exec, ref Val v, IType type) { v.SetObj(new Engine(), type); }
+    );
+    ts.ns.Define(cl);
+
+    cl.Define(new FieldSymbol(new Origin(), "rpm", ts.T("float"),
+      delegate(VM.ExecState exec, Val ctx, ref Val v, FieldSymbol _)
+      { v.SetFlt(((Engine)ctx.obj).rpm); },
+      delegate(VM.ExecState exec, ref Val ctx, Val v, FieldSymbol _)
+      { ((Engine)ctx.obj).rpm = v.num; }
+    ));
+
+    cl.Define(new FuncSymbolNative(new Origin(), "Rev", ts.T("float"),
+      (VM.ExecState exec, FuncArgsInfo _) =>
+      {
+        double by = exec.stack.PopRelease().num;
+        var self = (Engine)exec.stack.PopRelease().obj;
+        exec.stack.Push(Val.NewFlt(self.Rev(by)));
+        return null;
+      },
+      new FuncArgSymbol("by", ts.T("float"))
+    ));
+
+    cl.Setup();
+    return cl;
+  }
+
+  const string BHL = @"
+  func float test(int k) {
+    Engine e = new Engine
+    e.rpm = 100
+    return e.Rev((float)k)
+  }
+  ";
+
+  [Fact]
+  public void TestWithoutAManifestEntryItIsRefused()
+  {
+    var ts = new Types();
+    BindEngineWithoutItsType(ts);
+    var res = Parse(BHL, ts, throw_errors: true).result;
+
+    //NOTE: the symbol can't say what it is in C#, so the emitter won't guess
+    Assert.Throws<CsEmitter.NotSupported>(() => CsEmitter.Emit(res.ast, "Gen", res.module.ns));
+  }
+
+  [Fact]
+  public void TestManifestNamesTheTypeAndItEmits()
+  {
+    var ts = new Types();
+    BindEngineWithoutItsType(ts);
+
+    //NOTE: what a bindings generator knows and the symbol doesn't
+    var manifest = new NativeManifest();
+    manifest.Add("Engine", NativeManifest.Kind.Type,
+      "TestCLRNativeTypes.Engine", null);
+    manifest.Add("Engine.rpm", NativeManifest.Kind.Member, null, "rpm");
+    manifest.Add("Engine.Rev", NativeManifest.Kind.Member, null, "Rev");
+
+    var res = Parse(BHL, ts, throw_errors: true).result;
+    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns,
+      NativeManifest.FromJson(manifest.ToJson()));
+
+    Assert.Contains("TestCLRNativeTypes.Engine v_e = new TestCLRNativeTypes.Engine()", src);
+    Assert.Contains("v_e.Rev(", src);
+
+    var vm = MakeVM(BHL, t => BindEngineWithoutItsType(t));
+    double vm_res = Execute(vm, "test", Val.NewInt(5)).Stack.Pop().num;
+    CommonChecks(vm);
+
+    var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
+    gen.GetMethod("__BindNatives").Invoke(null, new object[] { ts });
+    double cs_res = Convert.ToDouble(gen.GetMethod("test").Invoke(null, new object[] { 5L }));
+
+    Assert.Equal(105, vm_res);
+    Assert.Equal(vm_res, cs_res);
+  }
+}

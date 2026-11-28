@@ -334,6 +334,9 @@ public static class BhlNatives
     (into ?? ts.ns).Define(cl);
     ClassesOf(ts)[host] = cl;
 
+    ManifestOf(ts).Add(ScopeExtensions.GetFullTypePath((Symbol)cl).ToString(), NativeManifest.Kind.Type,
+      host.FullName.Replace("+", "."), null);
+
     foreach(var f in host.GetFields(BindingFlags.Public | BindingFlags.Instance))
       DefineField(ts, cl, f.FieldType, f.Name, f.Name,
         o => f.GetValue(o), (o, v) => f.SetValue(o, v));
