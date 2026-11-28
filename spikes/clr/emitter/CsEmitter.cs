@@ -172,6 +172,7 @@ public class CsEmitter : AST_Visitor
   //      out in generated code - that's the next slice
   static string PushOf(IType t)
   {
+    if(t == Types.Any) return "PushVal";
     if(t == Types.Type) return "PushType";
     if(t is EnumSymbolNative) return "PushInt";
     if(t == Types.Int) return "PushInt";
@@ -183,6 +184,7 @@ public class CsEmitter : AST_Visitor
 
   static string PopOf(IType t)
   {
+    if(t == Types.Any) return "PopVal";
     if(t is EnumSymbolNative) return "PopNum";
     if(t == Types.Int || t == Types.Float) return "PopNum";
     if(t == Types.String) return "PopStr";
@@ -231,6 +233,8 @@ public class CsEmitter : AST_Visitor
     if(t == Types.String) return "string";
     //NOTE: a typeof() value is the type symbol, the way the VM has it
     if(t == Types.Type) return "bhl.IType";
+    //NOTE: an 'any' is whatever a Val holds, kept as the Val rather than unpacked
+    if(t == Types.Any) return "bhl.Val";
     if(t is ArrayTypeSymbol arr) return "List<" + TypeOf(arr.item_type.Get()) + ">";
     if(t is ClassSymbolScript cs) return cs.name;
     //NOTE: a native type is simply itself - the generated code names the real C# type, from
@@ -1680,7 +1684,11 @@ public class CsEmitter : AST_Visitor
     var v = Pop();
     var t = TypeOf(ast.type);
     //NOTE: BHL's (string) converts, C#'s cast from a number doesn't compile
-    _exprs.Push(t == "string" ? RT + ".ToStr(" + v + ")" : "((" + t + ")" + v + ")");
+    //NOTE: widening into an 'any' is a conversion, not a cast
+    _exprs.Push(
+      t == "string" ? RT + ".ToStr(" + v + ")" :
+      t == "bhl.Val" ? RT + ".ToVal(" + v + ")" :
+      "((" + t + ")" + v + ")");
   }
 
   public override void DoVisit(AST_CallFunc ast)

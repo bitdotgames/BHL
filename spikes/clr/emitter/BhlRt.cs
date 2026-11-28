@@ -66,6 +66,11 @@ public static class BhlRt
       throw new Exception("type not found: '" + path + "'");
     }
 
+    //NOTE: an 'any' is whatever the Val holds, so it travels as the Val itself rather than
+    //      being unpacked into something the generated code would have to name
+    public static void PushVal(Val v) { exec.stack.Push(v); }
+    public static Val PopVal() { return exec.stack.Pop(); }
+
     public static void PushObj(object o, IType t) { exec.stack.Push(Val.NewObj(o, t)); }
     public static object PopObj() { return exec.stack.PopRelease().obj; }
 
@@ -99,6 +104,12 @@ public static class BhlRt
 
   //NOTE: BHL's (string) cast, which C#'s Convert doesn't match for a bool - BHL says 1 and 0.
   //      Overloads rather than one object version, so the right one is picked at compile time
+  //NOTE: widening into an 'any'
+  public static Val ToVal(long v) { return Val.NewInt(v); }
+  public static Val ToVal(double v) { return Val.NewFlt(v); }
+  public static Val ToVal(bool v) { return Val.NewBool(v); }
+  public static Val ToVal(string v) { return Val.NewStr(v); }
+
   public static string ToStr(bool v) { return v ? "1" : "0"; }
   public static string ToStr(long v) { return v.ToString(System.Globalization.CultureInfo.InvariantCulture); }
   public static string ToStr(double v) { return v.ToString(System.Globalization.CultureInfo.InvariantCulture); }

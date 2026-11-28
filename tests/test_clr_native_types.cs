@@ -94,6 +94,86 @@ public class TestCLRNativeTypes : BHL_TestBase
 
   public enum Gear { Low = 1, High = 2 }
 
+  //NOTE: drm's shape - a native hands back an 'any' and another takes it, with the generated
+  //      code never having to say what is inside
+  static void BindAny(Types ts)
+  {
+    ts.ns.Define(new FuncSymbolNative(new Origin(), "box", ts.T("any"),
+      (VM.ExecState exec, FuncArgsInfo _) =>
+      {
+        long v = (long)exec.stack.PopRelease().num;
+        exec.stack.Push(Val.NewInt(v * 2));
+        return null;
+      },
+      new FuncArgSymbol("v", ts.T("int"))
+    ));
+
+    ts.ns.Define(new FuncSymbolNative(new Origin(), "unbox", ts.T("int"),
+      (VM.ExecState exec, FuncArgsInfo _) =>
+      {
+        var v = exec.stack.PopRelease();
+        exec.stack.Push(Val.NewInt((long)v.num + 1));
+        return null;
+      },
+      new FuncArgSymbol("v", ts.T("any"))
+    ));
+  }
+
+  [Fact]
+  public void TestAnyTravelsAsAVal()
+  {
+    string bhl = @"
+    func int test(int k) {
+      any boxed = box(k)
+      return unbox(boxed)
+    }
+    ";
+
+    var ts = new Types();
+    BindAny(ts);
+    var res = Parse(bhl, ts, throw_errors: true).result;
+    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+
+    //NOTE: held as the Val, not unpacked into anything the generated code has to name
+    Assert.Contains("bhl.Val v_boxed", src);
+
+    var vm = MakeVM(bhl, t => BindAny(t));
+    double vm_res = Execute(vm, "test", Val.NewInt(5)).Stack.Pop().num;
+    CommonChecks(vm);
+
+    var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
+    gen.GetMethod("__BindNatives").Invoke(null, new object[] { ts });
+    double cs_res = Convert.ToDouble(gen.GetMethod("test").Invoke(null, new object[] { 5L }));
+
+    Assert.Equal(11, vm_res);
+    Assert.Equal(vm_res, cs_res);
+  }
+
+  [Fact]
+  public void TestWideningIntoAnAny()
+  {
+    string bhl = @"
+    func int test(int k) {
+      any a = (any)k
+      return unbox(a)
+    }
+    ";
+
+    var ts = new Types();
+    BindAny(ts);
+    var res = Parse(bhl, ts, throw_errors: true).result;
+    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+
+    var vm = MakeVM(bhl, t => BindAny(t));
+    double vm_res = Execute(vm, "test", Val.NewInt(4)).Stack.Pop().num;
+    CommonChecks(vm);
+
+    var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
+    gen.GetMethod("__BindNatives").Invoke(null, new object[] { ts });
+    Assert.Equal(5, vm_res);
+    Assert.Equal(vm_res, Convert.ToDouble(gen.GetMethod("test").Invoke(null, new object[] { 4L })));
+  }
+
   //NOTE: drm's shape - a type handed to a binding, 'yield UIAwait(typeof(MainMenuWindow))'
   static void BindNameOfType(Types ts)
   {
