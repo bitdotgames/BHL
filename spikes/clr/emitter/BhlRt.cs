@@ -97,6 +97,14 @@ public static class BhlRt
     public static bool PopBool() { return exec.stack.PopRelease().bval; }
   }
 
+  //NOTE: BHL's (string) cast, which C#'s Convert doesn't match for a bool - BHL says 1 and 0.
+  //      Overloads rather than one object version, so the right one is picked at compile time
+  public static string ToStr(bool v) { return v ? "1" : "0"; }
+  public static string ToStr(long v) { return v.ToString(System.Globalization.CultureInfo.InvariantCulture); }
+  public static string ToStr(double v) { return v.ToString(System.Globalization.CultureInfo.InvariantCulture); }
+  public static string ToStr(string v) { return v; }
+  public static string ToStr(object v) { return System.Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture); }
+
   //NOTE: drives a top level coro to completion, the way the VM ticks a fiber
   public static double Run(IEnumerator<Tick> co, Ret ret)
   {

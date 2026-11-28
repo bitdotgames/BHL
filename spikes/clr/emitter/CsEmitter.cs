@@ -57,6 +57,8 @@ public class CsEmitter : AST_Visitor
   //      to reach through and the lambda may outlive the call
   Dictionary<Symbol, string> _held = new Dictionary<Symbol, string>();
   string _holder;
+  //NOTE: what the func being emitted returns, so a return knows how many values to take
+  IType _ret_type;
   string _held_cls;
 
   class CoroSM
@@ -247,6 +249,14 @@ public class CsEmitter : AST_Visitor
     //shortcut: enums are plain longs since the AST folds items to int literals, upgrade when
     //          a named C# enum is needed for interop
     if(t is EnumSymbolScript || t is EnumItemSymbol || t is EnumSymbolNative) return "long";
+    //NOTE: BHL's multiple return values are a C# tuple
+    if(t is TupleType tup)
+    {
+      var items = new List<string>();
+      for(int i = 0; i < tup.Count; ++i)
+        items.Add(TypeOf(tup[i].Get()));
+      return "(" + string.Join(", ", items) + ")";
+    }
     if(t is MapTypeSymbol map)
       return "Dictionary<" + TypeOf(map.key_type.Get()) + ", " + TypeOf(map.val_type.Get()) + ">";
     if(t is FuncSignature sig)
@@ -569,7 +579,9 @@ public class CsEmitter : AST_Visitor
   {
     var fs = ast.symbol;
     bool was_coro = _in_coro;
+    var was_ret = _ret_type;
     _in_coro = fs.attribs.HasFlag(FuncAttrib.Coro);
+    _ret_type = fs.GetReturnType();
 
     var args = new List<string>();
     for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
@@ -620,6 +632,7 @@ public class CsEmitter : AST_Visitor
     FlushPending();
 
     _in_coro = was_coro;
+    _ret_type = was_ret;
   }
 
   //NOTE: the same shape the C# compiler builds for an iterator, except it's ours so it can be
@@ -968,14 +981,23 @@ public class CsEmitter : AST_Visitor
       return;
     }
 
+    //NOTE: a continue lands at the end of the body and falls into the condition, which is
+    //      what C#'s own does in a do-while
+    string cont_lbl = "__cont" + (_tmp++);
+    bool dw_marked = HasContinueMarker(ast.children[0]);
+
     Line("do");
     Line("{");
     ++_indent;
+    _cont_labels.Push(cont_lbl);
     _break_labels.Push(null);
     _defer_floors.Push(_sm == null ? 0 : _sm.defers.Count);
     Visit(ast.children[0]);
     _defer_floors.Pop();
     _break_labels.Pop();
+    _cont_labels.Pop();
+    if(!dw_marked)
+      Line(cont_lbl + ": ;");
     --_indent;
     Line("}");
     Visit(ast.children[1]);
@@ -1011,6 +1033,19 @@ public class CsEmitter : AST_Visitor
   public override void DoVisit(AST_Return ast)
   {
     VisitChildren(ast);
+
+    //NOTE: the values were pushed in reverse, so popping gives them back in order
+    if(_ret_type is TupleType rt)
+    {
+      if(_sm != null)
+        throw new NotSupported("a coro func returning several values");
+
+      var vals = new List<string>();
+      for(int i = 0; i < rt.Count; ++i)
+        vals.Add(Pop());
+      Line("return (" + string.Join(", ", vals) + ");");
+      return;
+    }
 
     if(_sm != null)
     {
@@ -1323,9 +1358,12 @@ public class CsEmitter : AST_Visitor
     ++_indent;
 
     bool was_coro = _in_coro;
+    var was_ret = _ret_type;
     _in_coro = false;
+    _ret_type = fs.GetReturnType();
     Visit(ast.children[1]);
     _in_coro = was_coro;
+    _ret_type = was_ret;
 
     --_indent;
     Line("};");
@@ -1551,6 +1589,8 @@ public class CsEmitter : AST_Visitor
 
     if(fs.GetReturnType() == Types.Void)
       Line(call + ";");
+    else if(fs.GetReturnType() is TupleType mtup)
+      PushTuple(call, mtup);
     else
       _exprs.Push(call);
   }
@@ -1635,9 +1675,7 @@ public class CsEmitter : AST_Visitor
     var v = Pop();
     var t = TypeOf(ast.type);
     //NOTE: BHL's (string) converts, C#'s cast from a number doesn't compile
-    _exprs.Push(t == "string"
-      ? "System.Convert.ToString(" + v + ", System.Globalization.CultureInfo.InvariantCulture)"
-      : "((" + t + ")" + v + ")");
+    _exprs.Push(t == "string" ? RT + ".ToStr(" + v + ")" : "((" + t + ")" + v + ")");
   }
 
   public override void DoVisit(AST_CallFunc ast)
@@ -1692,6 +1730,8 @@ public class CsEmitter : AST_Visitor
     var call = fs.name + "(" + string.Join(", ", args) + ")";
     if(fs.GetReturnType() == Types.Void)
       Line(call + ";");
+    else if(fs.GetReturnType() is TupleType tup)
+      PushTuple(call, tup);
     else
       _exprs.Push(call);
   }
@@ -1735,25 +1775,52 @@ public class CsEmitter : AST_Visitor
     if(rt == Types.Void)
       return;
 
-    //NOTE: read out immediately - the next native call reuses the stack slot
+    //NOTE: several values come off the stack the way a script func leaves them - the first
+    //      one popped is the first one written
+    if(rt is TupleType tup)
+    {
+      var vals = new List<string>();
+      for(int i = 0; i < tup.Count; ++i)
+        vals.Add(ReadNativeValue(tup[i].Get()));
+      for(int i = tup.Count; i-- > 0;)
+        _exprs.Push(vals[i]);
+      return;
+    }
+
+    _exprs.Push(ReadNativeValue(rt));
+  }
+
+  //NOTE: read out immediately - the next native call reuses the stack slot
+  string ReadNativeValue(IType t)
+  {
     string v = "__nv" + (_tmp++);
     if(_sm != null)
-      v = SMField(TypeOf(rt), v, null, true);
-    else
-      Line("var " + v + "_tmp = 0;");
+      v = SMField(TypeOf(t), v, null, true);
 
-    string pop = PopOf(rt);
+    string pop = PopOf(t);
     string read = pop != null
       ? RT + ".Natives." + pop + "()"
-      : "((" + TypeOf(rt) + ")" + RT + ".Natives.PopObj())";
-    if(rt == Types.Int)
+      : "((" + TypeOf(t) + ")" + RT + ".Natives.PopObj())";
+    if(t == Types.Int)
       read = "(long)" + read;
 
     if(_sm != null)
       Line(v + " = " + read + ";");
     else
-      Line(TypeOf(rt) + " " + v + " = " + read + ";");
-    _exprs.Push(v);
+      Line(TypeOf(t) + " " + v + " = " + read + ";");
+    return v;
+  }
+
+  //NOTE: pushed so that popping gives Item1 first, which is the order the writes expect
+  void PushTuple(string call, TupleType tup)
+  {
+    string v = "__mr" + (_tmp++);
+    if(_sm != null)
+      v = SMField(TypeOf(tup), v, null, true);
+
+    Line((_sm != null ? "" : "var ") + v + " = " + call + ";");
+    for(int i = tup.Count; i-- > 0;)
+      _exprs.Push(v + ".Item" + (i + 1));
   }
 
   public override void DoVisit(AST_PopValue ast)

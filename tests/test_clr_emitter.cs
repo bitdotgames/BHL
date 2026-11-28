@@ -927,6 +927,80 @@ public class TestCLREmitter : BHL_TestBase
     ", "test");
   }
 
+  //NOTE: BHL returns several values by pushing them in reverse, so popping gives them back
+  //      in order - a C# tuple holds them on the way out
+  [Fact]
+  public void TestMultiReturn()
+  {
+    AssertSame(@"
+    func int,int split(int v) {
+      return v / 10, v % 10
+    }
+
+    func int test(int k) {
+      int hi, int lo = split(k)
+      return hi * 1000 + lo
+    }
+    ", "test", 47);
+  }
+
+  [Fact]
+  public void TestMultiReturnMixedTypes()
+  {
+    AssertSameTrace(@"
+    func int,string,bool describe(int v) {
+      return v * 2, ""n"" + (string)v, v > 0
+    }
+
+    coro func test() {
+      int n, string s, bool b = describe(3)
+      trace((string)n + "";"" + s + "";"" + (string)b + "";"")
+      yield()
+      int n2, string s2, bool b2 = describe(0)
+      trace((string)n2 + "";"" + s2 + "";"" + (string)b2 + "";"")
+    }
+    ", "test");
+  }
+
+  //NOTE: inside a frame the tuple lands in a field, since it may cross a suspension
+  [Fact]
+  public void TestMultiReturnInsideACoro()
+  {
+    AssertSameTrace(@"
+    func int,int split(int v) {
+      return v / 10, v % 10
+    }
+
+    coro func test() {
+      for(int i = 0; i < 2; i++) {
+        yield()
+        int hi, int lo = split(47 + i)
+        trace((string)hi + ""/"" + (string)lo + "";"")
+      }
+    }
+    ", "test");
+  }
+
+  //NOTE: a do-while never pushed a continue label, so a continue in one underflowed
+  [Fact]
+  public void TestContinueInADoWhile()
+  {
+    AssertSame(@"
+    func int test(int k) {
+      int s = 0
+      int i = 0
+      do {
+        i = i + 1
+        if(i == 2) {
+          continue
+        }
+        s = s + i
+      } while(i < k)
+      return s
+    }
+    ", "test", 5);
+  }
+
   void AssertSame(string bhl, string func_name, params double[] args)
   {
     var r = RunBoth(bhl, func_name, args);
