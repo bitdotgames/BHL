@@ -676,6 +676,12 @@ public class CsEmitter : AST_Visitor
         PlanCoroSMs(c, in_class || n is AST_ClassDecl);
   }
 
+  //NOTE: C# won't have a member named like the type it is in, which BHL allows
+  string MethodName(FuncSymbol fs)
+  {
+    return fs.name == (fs.scope as ClassSymbol)?.name ? Ident(fs.name) + "__m" : Ident(fs.name);
+  }
+
   string FnName(FuncSymbol fs)
   {
     //NOTE: a static method is named by its class, which is where it was emitted - unless the
@@ -953,7 +959,7 @@ public class CsEmitter : AST_Visitor
       return;
     }
 
-    Line(mods + TypeOf(fs.GetReturnType()) + " " + (_in_method ? Ident(fs.name) : FnName(fs)) +
+    Line(mods + TypeOf(fs.GetReturnType()) + " " + (_in_method ? MethodName(fs) : FnName(fs)) +
          "(" + string.Join(", ", args) + ")");
 
     Line("{");
@@ -2031,6 +2037,44 @@ public class CsEmitter : AST_Visitor
       return;
     }
 
+    //NOTE: a native is no C# method of this class at all - it runs through the stack, so
+    //      its address is a delegate that does the same
+    if(fs is FuncSymbolNative nfa)
+    {
+      var ps = new List<string>();
+      var names = new List<string>();
+      for(int i = 0; i < nfa.GetTotalArgsNum(); ++i)
+      {
+        var a = nfa.TryGetArg(i);
+        names.Add("__a" + i);
+        ps.Add(TypeOf(a.type.Get()) + " __a" + i);
+      }
+
+      string fp = "__fp" + (_tmp++);
+      Line(TypeOf(fs.signature) + " " + fp + " = (" + string.Join(", ", ps) + ") =>");
+      Line("{");
+      ++_indent;
+      for(int i = 0; i < nfa.GetTotalArgsNum(); ++i)
+      {
+        var at = nfa.TryGetArg(i).type.Get();
+        string push = PushOf(at);
+        Line(push != null
+          ? RT + ".Natives." + push + "(" + AsAny(at, names[i]) + ");"
+          : RT + ".Natives.PushObj(" + names[i] + ", " + TypeRef(at) + ");");
+      }
+      Line(RT + ".Natives.Call(" + NativeField(nfa) + ", " +
+        new FuncArgsInfo(nfa.GetTotalArgsNum()).bits + "u);");
+
+      var frt = nfa.GetReturnType();
+      if(frt != Types.Void)
+        Line("return " + ReadNativeValue(frt) + ";");
+      --_indent;
+      Line("};");
+
+      Push(fp, fs.signature);
+      return;
+    }
+
     //NOTE: a method group needs the target type spelled out to become a delegate here
     Push("((" + TypeOf(fs.signature) + ")" + FnName(fs) + ")");
   }
@@ -2236,7 +2280,7 @@ public class CsEmitter : AST_Visitor
       //NOTE: typed as the base, since which frame class comes back depends on the override
       string co = SMField(RT + ".Coro", "__co" + (_tmp++), null, true);
       _sm.children.Add(co);
-      Line(co + " = " + inst + "." + fs.name +
+      Line(co + " = " + inst + "." + MethodName(fs) +
         "(" + string.Join(", ", args.Concat(new string[] { "__ret: null" })) + ");");
 
       string st = SMSuspend();
@@ -2362,7 +2406,7 @@ public class CsEmitter : AST_Visitor
         throw new NotSupported("a coroutine native");
 
       default:
-        call = inst + "." + (e?.member ?? fs.name) + "(" + string.Join(", ", args) + ")";
+        call = inst + "." + (e?.member ?? MethodName(fs)) + "(" + string.Join(", ", args) + ")";
         break;
     }
 
