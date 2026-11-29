@@ -1678,6 +1678,43 @@ public class TestCLREmitter : BHL_TestBase
     ", "test");
   }
 
+  //NOTE: BHL widens a typed array to []any without copying it - the same list, with each
+  //      item written through it checked
+  [Fact]
+  public void TestAnyArrayIsAViewOfTheTypedOne()
+  {
+    AssertSame(@"
+    func int test() {
+      []int a = [1, 2]
+      []any b = a
+      b.Add(3)
+      a.Add(4)
+      return b.Count * 100 + a.Count
+    }
+    ", "test");
+  }
+
+  [Fact]
+  public void TestAnyArrayRefusesAnItemThatDoesNotFit()
+  {
+    var parse_ts = new Types();
+    var res = Parse(@"
+    func test() {
+      []int a = [1]
+      []any b = a
+      b.Add(""x"")
+    }
+    ", parse_ts).result;
+
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns);
+    var gen = CompileCs(src).GetType("BhlScript");
+    BindNatives(gen, parse_ts);
+
+    var e = Assert.Throws<System.Reflection.TargetInvocationException>(
+      () => gen.GetMethod("test").Invoke(null, null));
+    Assert.Contains("Invalid array item", e.InnerException.Message);
+  }
+
   //NOTE: BHL lowers a foreach over a map onto $Enumerator/Next/Current, which C# spells as
   //      GetEnumerator()/MoveNext()/Current and hands back a pair rather than a tuple
   [Fact]
