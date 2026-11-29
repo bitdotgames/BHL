@@ -129,9 +129,18 @@ public class TestCLRNativeTypes : BHL_TestBase
 
   public enum Gear { Low = 1, High = 2 }
 
+  //NOTE: drm's shape again - a generated wrapper that is an int only through its operators
+  public struct ChipId
+  {
+    public int id;
+    public static explicit operator ChipId(int v) { return new ChipId() { id = v }; }
+    public static explicit operator int(ChipId v) { return v.id; }
+  }
+
   public class Gearbox
   {
     public Gear gear = Gear.Low;
+    public ChipId chip;
     public Gear Shift(Gear to) { gear = to; return gear; }
   }
 
@@ -149,6 +158,13 @@ public class TestCLRNativeTypes : BHL_TestBase
       { v.SetNum((long)((Gearbox)ctx.obj).gear); },
       delegate(VM.ExecState exec, ref Val ctx, Val v, FieldSymbol _)
       { ((Gearbox)ctx.obj).gear = (Gear)v.num; }
+    ));
+
+    cl.Define(new FieldSymbol(new Origin(), "chip", ts.T("int"),
+      delegate(VM.ExecState exec, Val ctx, ref Val v, FieldSymbol _)
+      { v.SetNum((int)((Gearbox)ctx.obj).chip); },
+      delegate(VM.ExecState exec, ref Val ctx, Val v, FieldSymbol _)
+      { ((Gearbox)ctx.obj).chip = (ChipId)((int)v.num); }
     ));
 
     cl.Define(new FuncSymbolNative(new Origin(), "Shift", ts.T("int"),
@@ -172,7 +188,8 @@ public class TestCLRNativeTypes : BHL_TestBase
     func int test(int to) {
       Gearbox g = new Gearbox
       g.gear = to
-      return g.gear + g.Shift(1)
+      g.chip = 9
+      return g.gear + g.Shift(1) + g.chip
     }
     ";
 
@@ -196,7 +213,8 @@ public class TestCLRNativeTypes : BHL_TestBase
     TestCLREmitter.BindNatives(gen, ts);
     double cs_res = Convert.ToDouble(gen.GetMethod("test").Invoke(null, new object[] { 2L }));
 
-    Assert.Equal(3, vm_res);
+    Assert.Equal("TestCLRNativeTypes.ChipId", manifest.Find("Gearbox.chip").casts[0]);
+    Assert.Equal(12, vm_res);
     Assert.Equal(vm_res, cs_res);
   }
 

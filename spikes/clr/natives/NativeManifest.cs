@@ -119,6 +119,27 @@ public class NativeManifest
     return any ? casts : null;
   }
 
+  //NOTE: CastFor knows the types BHL shares with C#; this is for the rest - a class with a
+  //      conversion operator is what BHL calls an int just as much as an enum is, and it
+  //      converts both ways by its own name
+  static string ConvFor(IType bhl, Type cs)
+  {
+    if(cs == null)
+      return null;
+
+    string c = CastFor(cs);
+    if(c != null)
+      return c;
+
+    Type want = null;
+    if(bhl == Types.Int || bhl is EnumSymbolScript || bhl is EnumSymbolNative)
+      want = typeof(long);
+    else if(bhl == Types.Float)
+      want = typeof(double);
+
+    return want != null && cs != want ? cs.FullName?.Replace("+", ".") : null;
+  }
+
   const BindingFlags ANY = BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static |
     BindingFlags.FlattenHierarchy;
 
@@ -127,11 +148,11 @@ public class NativeManifest
   static string[] CastsOf(Type host, Symbol member, out string ret)
   {
     ret = null;
-    if(member is FieldSymbol)
+    if(member is FieldSymbol fld)
     {
       var t = host.GetField(member.name, ANY)?.FieldType ??
               host.GetProperty(member.name, ANY)?.PropertyType;
-      string c = t == null ? null : CastFor(t);
+      string c = ConvFor(fld.type.Get(), t);
       //NOTE: a field is read and written through the same C# type
       ret = c;
       return c == null ? null : new[] { c };
@@ -149,7 +170,7 @@ public class NativeManifest
     }
     if(found == null)
       return null;
-    ret = CastFor(found.ReturnType);
+    ret = ConvFor((member as FuncSymbol)?.GetReturnType(), found.ReturnType);
     return CastsFor(found.GetParameters());
   }
 

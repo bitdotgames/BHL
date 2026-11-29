@@ -204,8 +204,11 @@ public class TestCLRGame : BHL_TestBase
             ITypeSymbol brt = null;
             var bcasts = on == null ? null
               : CastsOfMember(on, b.member, args + skip, out brt, m, skip);
-            manifest.Add(path + "." + m.name, b.kind, b.type, b.member, bcasts,
-              NeedsConv(BhlTypeOf(m), brt) ? brt.ToDisplayString() : null);
+            string bret = NeedsConv(BhlTypeOf(m), brt) ? brt.ToDisplayString() : null;
+            //NOTE: a field is written through the same type it is read through
+            if(bret != null && m is FieldSymbol)
+              bcasts = new[] { bret };
+            manifest.Add(path + "." + m.name, b.kind, b.type, b.member, bcasts, bret);
             ++read;
             continue;
           }
@@ -213,8 +216,11 @@ public class TestCLRGame : BHL_TestBase
           if(HasMember(cs, m.name, args))
           {
             var pcasts = CastsOfMember(cs, m.name, args, out var prt, m);
+            string pret = NeedsConv(BhlTypeOf(m), prt) ? prt.ToDisplayString() : null;
+            if(pret != null && m is FieldSymbol)
+              pcasts = new[] { pret };
             manifest.Add(path + "." + m.name, NativeManifest.Kind.Member, null, m.name,
-              pcasts, NeedsConv(BhlTypeOf(m), prt) ? prt.ToDisplayString() : null);
+              pcasts, pret);
             ++plain;
             continue;
           }
