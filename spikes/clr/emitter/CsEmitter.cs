@@ -1946,6 +1946,20 @@ public class CsEmitter : AST_Visitor
   public override void DoVisit(AST_GetFuncAddr ast)
   {
     var fs = (FuncSymbol)ast.symbol;
+
+    //NOTE: a coro's method carries a Ret the delegate knows nothing about, and a method
+    //      group won't convert past an optional parameter - a lambda calls it instead
+    if(fs.signature.attribs.HasFlag(FuncSignatureAttrib.Coro))
+    {
+      var ps = new List<string>();
+      for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
+        ps.Add("__a" + i);
+
+      _exprs.Push("((" + TypeOf(fs.signature) + ")((" + string.Join(", ", ps) + ") => " +
+        FnName(fs) + "(" + string.Join(", ", ps) + ")))");
+      return;
+    }
+
     //NOTE: a method group needs the target type spelled out to become a delegate here
     _exprs.Push("((" + TypeOf(fs.signature) + ")" + FnName(fs) + ")");
   }

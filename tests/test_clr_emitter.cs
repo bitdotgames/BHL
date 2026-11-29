@@ -598,11 +598,20 @@ public class TestCLREmitter : BHL_TestBase
       return yield b.get()
     }
 
+    coro func string direct() {
+      yield()
+      return ""p""
+    }
+
     coro func test() {
       Base a = new Base
       Base d = new Derived
       trace((yield run(a)) + "";"")
       trace((yield run(d)) + "";"")
+
+      //NOTE: through a pointer, where the generated method's own Ret is not in the delegate
+      coro func string() fp = direct
+      trace((yield fp()) + "";"")
     }
     ", "test");
   }
