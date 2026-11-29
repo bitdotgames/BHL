@@ -255,9 +255,13 @@ public class TestCLRGame : BHL_TestBase
     if(dump != null)
     {
       var lines = src.Split('\n');
+      int ctx = int.TryParse(Environment.GetEnvironmentVariable("BHL_GAME_CTX"), out var c) ? c : 0;
       foreach(var d in errs.Where(d => (d.Id + ": " + d.GetMessage()).Contains(dump)).Take(30))
-        _o.WriteLine($"  @{d.Location.GetLineSpan().StartLinePosition.Line+1}: " +
-          lines[d.Location.GetLineSpan().StartLinePosition.Line].Trim());
+      {
+        int at = d.Location.GetLineSpan().StartLinePosition.Line;
+        for(int i = Math.Max(0, at - ctx); i <= Math.Min(lines.Length - 1, at + ctx); ++i)
+          _o.WriteLine($"  {(i == at ? ">" : " ")}@{i+1}: {lines[i].Trim()}");
+      }
     }
   }
 

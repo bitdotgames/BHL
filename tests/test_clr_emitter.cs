@@ -528,6 +528,28 @@ public class TestCLREmitter : BHL_TestBase
 
   //NOTE: a string doesn't fit in the Coro's double, and a caller holding only a Coro - a
   //      virtual method or a func pointer - still has to read it
+  //NOTE: a do-while that suspends is flattened, and its continue lands where the loop's own
+  //      marker already is
+  [Fact]
+  public void TestCoroDoWhileWithContinue()
+  {
+    AssertSameTrace(@"
+    coro func int test() {
+      int i = 0
+      int s = 0
+      do {
+        i = i + 1
+        if(i == 2) {
+          continue
+        }
+        yield()
+        s = s + i
+      } while(i < 4)
+      return s
+    }
+    ", "test");
+  }
+
   //NOTE: BHL's own string builtins are named for BHL, not for C# - Count is Length and At is
   //      the indexer, which hands back a char where BHL wants a string
   [Fact]

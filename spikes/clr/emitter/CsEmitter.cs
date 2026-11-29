@@ -1200,6 +1200,9 @@ public class CsEmitter : AST_Visitor
       string end = "__d" + (_tmp++) + "e";
       string cont = "__cont" + (_tmp++);
 
+      //NOTE: a do-while always ends in a marker, which lands the label itself
+      bool marked = HasContinueMarker(ast.children[0]);
+
       Line(top + ": ;");
       _cont_labels.Push(cont);
       _break_labels.Push(end);
@@ -1208,7 +1211,8 @@ public class CsEmitter : AST_Visitor
       _defer_floors.Pop();
       _break_labels.Pop();
       _cont_labels.Pop();
-      Line(cont + ": ;");
+      if(!marked)
+        Line(cont + ": ;");
       Visit(ast.children[1]);
       Line("if(" + Pop() + ") goto " + top + ";");
       Line(end + ": ;");
