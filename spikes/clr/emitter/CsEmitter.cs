@@ -2416,8 +2416,15 @@ public class CsEmitter : AST_Visitor
 
   public override void DoVisit(AST_PopValue ast)
   {
-    if(_exprs.Count > 0)
-      Pop();
+    if(_exprs.Count == 0)
+      return;
+
+    //NOTE: a call made for its side effect - BHL drops the value off its stack, C# has to be
+    //      told to make the call at all. Only a call is a statement, and anything else here
+    //      has emitted its own lines already and left a name behind
+    string v = Pop();
+    if(v.EndsWith(")") && !v.StartsWith("("))
+      Line(v + ";");
   }
 
   //////////////////////////////// everything else is out of scope for the slice

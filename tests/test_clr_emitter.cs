@@ -1636,6 +1636,37 @@ public class TestCLREmitter : BHL_TestBase
     ", "test", 42);
   }
 
+  //NOTE: a call made for its side effect, whose value BHL drops off its stack - a C#
+  //      expression that nobody consumes is emitted nowhere at all
+  [Fact]
+  public void TestCallWhoseResultIsDiscarded()
+  {
+    AssertSameTrace(@"
+    class Box {
+      int n
+
+      func int bump(int by) {
+        this.n = this.n + by
+        trace(""b"" + (string)by + "";"")
+        return this.n
+      }
+    }
+
+    func int side(Box b) {
+      b.bump(5)
+      return 0
+    }
+
+    coro func test() {
+      Box b = new Box
+      b.bump(1)
+      side(b)
+      b.bump(2)
+      trace(""n="" + (string)b.n + "";"")
+    }
+    ", "test");
+  }
+
   //NOTE: BHL lowers a foreach over a map onto $Enumerator/Next/Current, which C# spells as
   //      GetEnumerator()/MoveNext()/Current and hands back a pair rather than a tuple
   [Fact]
