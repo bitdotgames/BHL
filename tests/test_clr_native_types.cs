@@ -399,6 +399,67 @@ public class TestCLRNativeTypes : BHL_TestBase
     Assert.Equal(vm_res, ret.val);
   }
 
+  public class Counter
+  {
+    public long n;
+    public long Bump(long by) { n = n + by; return n; }
+  }
+
+  //NOTE: drm's shape - the BHL side declares a default the C# method hasn't got, so the
+  //      binding's own shim is where the value lives
+  static NativeManifest BindCounter(Types ts)
+  {
+    var cl = new ClassSymbolNative(new Origin(), "Counter", typeof(Counter),
+      delegate(VM.ExecState exec, ref Val v, IType type) { v.SetObj(new Counter(), type); }
+    );
+    ts.ns.Define(cl);
+
+    cl.Define(new FuncSymbolNative(new Origin(), "Bump", FuncAttrib.None, ts.T("int"), 1,
+      (VM.ExecState exec, FuncArgsInfo args_info) =>
+      {
+        long by = args_info.IsDefaultArgUsed(0) ? 3 : (long)exec.stack.PopRelease().num;
+        var self = (Counter)exec.stack.PopRelease().obj;
+        exec.stack.Push(Val.NewInt(self.Bump(by)));
+        return null;
+      },
+      new FuncArgSymbol("by", ts.T("int"))
+    ));
+    cl.Setup();
+
+    var m = NativeManifest.FromTypes(ts);
+    m.Find("Counter.Bump").defaults = new[] { "3" };
+    return m;
+  }
+
+  [Fact]
+  public void TestNativeDefaultArgument()
+  {
+    string script = @"
+    func int test() {
+      Counter c = new Counter
+      int a = c.Bump()
+      return a + c.Bump(10)
+    }
+    ";
+
+    var ts = new Types();
+    var manifest = BindCounter(ts);
+    var res = Parse(script, ts, throw_errors: true).result;
+    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns, manifest);
+
+    Assert.Contains("Bump(3)", src);
+
+    var vm = MakeVM(script, t => BindCounter(t));
+    double vm_res = Execute(vm, "test").Stack.Pop().num;
+    CommonChecks(vm);
+
+    var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
+    TestCLREmitter.BindNatives(gen, ts);
+
+    Assert.Equal(16, vm_res);
+    Assert.Equal(vm_res, Convert.ToDouble(gen.GetMethod("test").Invoke(null, null)));
+  }
+
   public struct Slot { public long n; }
 
   static void BindSlot(Types ts)

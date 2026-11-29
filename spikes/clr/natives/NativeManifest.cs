@@ -54,6 +54,9 @@ public class NativeManifest
     //NOTE: set when the C# result isn't the BHL type either, so reading it back needs a cast
     //      the other way - an int, a float or an enum where BHL says int
     public string ret;
+    //NOTE: one per default argument, in the order the binding declares them - a native's
+    //      default lives in its shim, where C# may have none of its own
+    public string[] defaults;
     //NOTE: of a Type entry: the C# type is a struct, which no null fits and which has no
     //      operator== to compare one with
     public bool val_type;
@@ -67,10 +70,10 @@ public class NativeManifest
   Dictionary<string, Entry> _by_path;
 
   public void Add(string bhl, string kind, string type, string member, string[] casts = null,
-    string ret = null, bool val_type = false)
+    string ret = null, bool val_type = false, string[] defaults = null)
   {
     entries.Add(new Entry() { bhl = bhl, kind = kind, type = type, member = member,
-      casts = casts, ret = ret, val_type = val_type });
+      casts = casts, ret = ret, val_type = val_type, defaults = defaults });
     _by_path = null;
   }
 

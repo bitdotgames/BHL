@@ -160,6 +160,16 @@ public class TestCLRGame : BHL_TestBase
     var bound = ReadGeneratedBindings(bind_srcs);
     _o.WriteLine($"bindings read: {bound.Count}");
 
+    Func<IType, INamedTypeSymbol> CsOf = t =>
+    {
+      if(!(t is ClassSymbolNative || t is InterfaceSymbolNative) || !(t is Symbol sm))
+        return null;
+      INamedTypeSymbol r;
+      if(declared.TryGetValue(sm.name, out r) || by_name.TryGetValue(sm.name, out r))
+        return r;
+      return null;
+    };
+
     var manifest = new NativeManifest();
     int plain = 0, self_arg = 0, unknown = 0, read = 0;
     void Walk(Namespace ns)
@@ -197,8 +207,7 @@ public class TestCLRGame : BHL_TestBase
             if(b.KindOrDefault == NativeManifest.Kind.Member && !HasMember(cs, b.member, args) &&
                statics.TryGetValue(b.member, out var ext))
             {
-              var xh = ext.FirstOrDefault(h => Arity(h, args + 1) &&
-                probe.ClassifyConversion(cs, h.Parameters[0].Type).IsImplicit);
+              var xh = ext.FirstOrDefault(h => HelperFits(probe, CsOf, h, m, cs, args));
               if(xh != null)
                 b = new NativeManifest.Entry() { kind = NativeManifest.Kind.SelfArg,
                   type = xh.ContainingType.ToDisplayString(), member = xh.Name };
@@ -215,7 +224,11 @@ public class TestCLRGame : BHL_TestBase
             //NOTE: a field is written through the same type it is read through
             if(bret != null && m is FieldSymbol)
               bcasts = new[] { bret };
-            manifest.Add(path + "." + m.name, b.kind, b.type, b.member, bcasts, bret);
+            //NOTE: a default is written the way the binding file could, with its usings -
+            //      here the type it names has to be spelled in full
+            var defs = b.defaults?.Select(d => d == null ? null : Qualify(d, by_name)).ToArray();
+            manifest.Add(path + "." + m.name, b.kind, b.type, b.member, bcasts, bret,
+              defaults: defs);
             ++read;
             continue;
           }
@@ -235,8 +248,7 @@ public class TestCLRGame : BHL_TestBase
           IMethodSymbol helper = null;
           int want = args + 1;
           if(statics.TryGetValue(m.name, out var cands))
-            helper = cands.FirstOrDefault(h => Arity(h, want) &&
-              probe.ClassifyConversion(cs, h.Parameters[0].Type).IsImplicit);
+            helper = cands.FirstOrDefault(h => HelperFits(probe, CsOf, h, m, cs, args));
 
           if(helper != null)
           {
@@ -296,6 +308,12 @@ public class TestCLRGame : BHL_TestBase
     if(dump != null)
     {
       var lines = src.Split('\n');
+      var grep = Environment.GetEnvironmentVariable("BHL_GAME_GREP");
+      if(grep != null)
+        for(int i = 0; i < lines.Length; ++i)
+          if(lines[i].Contains(grep))
+            _o.WriteLine($"  >@{i+1}: {lines[i].Trim()}");
+
       int ctx = int.TryParse(Environment.GetEnvironmentVariable("BHL_GAME_CTX"), out var c) ? c : 0;
       foreach(var d in errs.Where(d => (d.Id + ": " + d.GetMessage()).Contains(dump)).Take(30))
       {
@@ -344,6 +362,8 @@ public class TestCLRGame : BHL_TestBase
         if(e == null)
           continue;
 
+        e.defaults = DefaultsOf(shim.Body);
+
         //NOTE: a member's owner is the class the enclosing block builds
         string owner = OwnerOf(block);
         res[(owner == null ? "" : owner + ".") + (string)name.Token.Value] = e;
@@ -377,6 +397,44 @@ public class TestCLRGame : BHL_TestBase
     "CoroutinePool", "types", "cl", "fn", "global::UnityBHL.BindConv", "UnityBHL.BindConv",
     "System.Runtime.CompilerServices.Unsafe", "Unsafe" };
 
+  //NOTE: 'if(!args_info.IsDefaultArgUsed(0)) {..pop..} else __indx = 0;' - the else branch
+  //      is the default, which C# may not have one of its own
+  static string[] DefaultsOf(Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax body)
+  {
+    var found = new Dictionary<int, string>();
+    foreach(var iff in body.DescendantNodes()
+      .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax>())
+    {
+      var m = System.Text.RegularExpressions.Regex.Match(iff.Condition.ToString(),
+        @"IsDefaultArgUsed\((\d+)\)");
+      if(!m.Success || iff.Else == null)
+        continue;
+
+      var asg = iff.Else.Statement.DescendantNodesAndSelf()
+        .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax>()
+        .FirstOrDefault();
+      if(asg != null)
+        found[int.Parse(m.Groups[1].Value)] = asg.Right.ToString();
+    }
+
+    if(found.Count == 0)
+      return null;
+
+    var res = new string[found.Keys.Max() + 1];
+    foreach(var kv in found)
+      res[kv.Key] = kv.Value;
+    return res;
+  }
+
+  static string Qualify(string expr, Dictionary<string, INamedTypeSymbol> by_name)
+  {
+    var m = System.Text.RegularExpressions.Regex.Match(expr, @"^([A-Za-z_]\w*)\.");
+    INamedTypeSymbol t;
+    if(m.Success && by_name.TryGetValue(m.Groups[1].Value, out t))
+      return t.ToDisplayString() + expr.Substring(m.Groups[1].Value.Length);
+    return expr;
+  }
+
   //NOTE: the locals a shim keeps the Val in
   static bool IsVal(string name)
   {
@@ -404,6 +462,14 @@ public class TestCLRGame : BHL_TestBase
         continue;
 
       string member = ma.Name.Identifier.Text;
+      //NOTE: the call may be one link of an expression binding, 'GetType().Name'
+      SyntaxNode top = inv;
+      while(top.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax up &&
+            up.Expression == top)
+        top = up;
+      if(top != inv)
+        member = top.ToString().Substring(recv.Length + 1);
+
       var args = inv.ArgumentList.Arguments;
 
       if(recv == "__self")
@@ -437,8 +503,24 @@ public class TestCLRGame : BHL_TestBase
     {
       if(ma.Expression.ToString() != self)
         continue;
+
+      //NOTE: '[BhlNative("GetType().Name")]' binds an expression, not a member - the chain
+      //      above the instance is the whole of it, bar anything that takes arguments
+      SyntaxNode top = ma;
+      while(true)
+      {
+        if(top.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax up &&
+           up.Expression == top)
+          top = up;
+        else if(top.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax inv &&
+                inv.Expression == top && inv.ArgumentList.Arguments.Count == 0)
+          top = inv;
+        else
+          break;
+      }
+
       return new NativeManifest.Entry() { kind = NativeManifest.Kind.Member,
-        member = ma.Name.Identifier.Text };
+        member = top.ToString().Substring(self.Length + 1) };
     }
     return null;
   }
@@ -569,6 +651,24 @@ public class TestCLRGame : BHL_TestBase
 
   //NOTE: the name alone isn't the member - an overload of a different arity is a different
   //      binding, and taking it hides the self-arg helper the declaration really meant
+  //NOTE: an overload set is picked apart by the arguments, the instance alone is not enough
+  static bool HelperFits(CSharpCompilation probe, Func<IType, INamedTypeSymbol> cs_of,
+    IMethodSymbol h, Symbol owner, INamedTypeSymbol self_ty, int args)
+  {
+    if(!Arity(h, args + 1) ||
+       !probe.ClassifyConversion(self_ty, h.Parameters[0].Type).IsImplicit)
+      return false;
+
+    var fn = owner as FuncSymbol;
+    for(int i = 0; i < args; ++i)
+    {
+      var ct = cs_of(fn?.TryGetArg(i)?.type.Get());
+      if(ct != null && !probe.ClassifyConversion(ct, h.Parameters[i + 1].Type).IsImplicit)
+        return false;
+    }
+    return true;
+  }
+
   static bool Arity(IMethodSymbol m, int args)
   {
     return m.Parameters.Length >= args && m.Parameters.Skip(args).All(p => p.IsOptional);

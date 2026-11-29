@@ -167,6 +167,8 @@ public static class BhlRt
   //NOTE: an 'any' is kept as the Val itself, so widening one is a no-op
   public static Val ToVal(Val v) { return v; }
   public static Val ToVal(IType v) { return Val.NewObj(v, Types.Type); }
+  //NOTE: anything else needs the BHL type to tag the Val with, the way the stack does
+  public static Val ToVal(object o, IType t) { return Val.NewObj(o, t); }
   //NOTE: an int literal would be ambiguous between the long and the Val, which converts
   //      from one implicitly
   public static Val ToVal(int v) { return Val.NewInt(v); }

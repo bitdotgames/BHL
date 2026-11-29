@@ -419,6 +419,18 @@ public class CsEmitter : AST_Visitor
       given[i] = true;
     }
 
+    //NOTE: a native's default is in its binding, not in a declaration this can read - the
+    //      manifest carries what the shim assigns, in default order
+    var ne = fs is FuncSymbolNative ? EntryOf(fs) : null;
+    for(int i = required; i < n && ne?.defaults != null; ++i)
+    {
+      int d = i - required;
+      if(given[i] || d >= ne.defaults.Length || ne.defaults[d] == null)
+        continue;
+      vals[i] = ne.defaults[d];
+      given[i] = true;
+    }
+
     var res = new List<string>();
     bool skipped = false;
     for(int i = 0; i < n; ++i)
@@ -2047,19 +2059,38 @@ public class CsEmitter : AST_Visitor
   public override void DoVisit(AST_JsonArr ast)
   {
     var items = new List<string>();
+    var nodes = new List<IAST>();
+    IAST last = null;
     for(int i = 0; i < ast.children.Count; ++i)
     {
       //NOTE: an add marker consumes the value the preceding child pushed
       if(ast.children[i] is AST_JsonArrAddItem)
+      {
         items.Add(Pop());
+        nodes.Add(last);
+      }
       else
+      {
         Visit(ast.children[i]);
+        last = ast.children[i];
+      }
     }
     if(ast.children.Count > 0)
+    {
       items.Add(Pop());
+      nodes.Add(last);
+    }
 
     if((ast.type as ArrayTypeSymbol)?.item_type.Get() == Types.Any)
-      items = items.ConvertAll(x => RT + ".ToVal(" + x + ")");
+      for(int i = 0; i < items.Count; ++i)
+      {
+        //NOTE: an object needs the BHL type to tag its Val with, which only the item's own
+        //      type can say - the numbers and strings carry it themselves
+        var st = StaticTypeOf(nodes[i]);
+        items[i] = st != null && st != Types.Any && PushOf(st) == null
+          ? RT + ".ToVal(" + items[i] + ", " + TypeRef(st) + ")"
+          : RT + ".ToVal(" + items[i] + ")";
+      }
 
     _exprs.Push("new " + TypeOf(ast.type) + "() { " + string.Join(", ", items) + " }");
   }
