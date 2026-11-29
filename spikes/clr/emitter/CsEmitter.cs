@@ -2781,7 +2781,16 @@ public class CsEmitter : AST_Visitor
   public override void DoVisit(AST_TypeAs ast)
   {
     VisitChildren(ast);
-    _exprs.Push("(" + Pop() + " as " + TypeOf(ast.type) + ")");
+    string v = Pop();
+
+    //NOTE: an 'any' is a Val, and C# can't ask one whether it is a Foo
+    if(ast.children.Count == 1 && StaticTypeOf(ast.children[0]) == Types.Any)
+    {
+      _exprs.Push(RT + ".As<" + TypeOf(ast.type) + ">(" + v + ")");
+      return;
+    }
+
+    _exprs.Push("(" + v + " as " + TypeOf(ast.type) + ")");
   }
   public override void DoVisit(AST_TypeIs ast)
   {
