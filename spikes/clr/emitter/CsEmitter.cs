@@ -871,8 +871,12 @@ public class CsEmitter : AST_Visitor
       var a = fs.TryGetArg(i);
       string def, setup;
       bool has = DefaultOf(ast, a, out def, out setup);
+      //NOTE: a variadic arg is the last one and is always passed, but C# won't have a
+      //      required parameter after an optional one - so it takes a default it never uses
+      bool variadic = fs.signature.attribs.HasFlag(FuncSignatureAttrib.VariadicArgs) &&
+        i == fs.GetTotalArgsNum() - 1;
       args.Add((a.is_ref ? "ref " : "") + TypeOf(a.type.Get()) + " " + Name(a) +
-        (has && setup.Length == 0 ? " = " + def : ""));
+        (has && setup.Length == 0 ? " = " + def : variadic ? " = null" : ""));
     }
 
     string mods = "public static ";

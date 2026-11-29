@@ -174,11 +174,15 @@ public static class BhlRt
 
   //NOTE: 'as' out of an 'any' - the value when it fits, null when it doesn't, which C# can't
   //      ask of a Val
-  public static T As<T>(Val v) where T : class
+  public static T As<T>(Val v)
   {
-    if(v.type == Types.String)
-      return v.str as T;
-    return v.obj as T;
+    //NOTE: BHL's 'as' reaches for numbers and bools too, where C#'s wants a reference type
+    if(v.type == Types.String && v.str is T s) return s;
+    if(v.type == Types.Bool && v.bval is T b) return b;
+    if(v.type == Types.Int && (long)v.num is T i) return i;
+    if(v.type == Types.Float && v.num is T f) return f;
+    if(v.obj is T o) return o;
+    return default(T);
   }
 
   //NOTE: what an 'any' holds is a question only the Val can answer, and the VM answers it
