@@ -319,6 +319,12 @@ public class CsEmitter : AST_Visitor
     return TypeOf(_retyped.TryGetValue(vs, out var t) ? t : vs.type.Get());
   }
 
+  //NOTE: a retyped variable is no longer the 'any' its symbol says it is
+  IType AnyOfVar(VariableSymbol vs)
+  {
+    return _retyped.ContainsKey(vs) ? null : vs.type.Get();
+  }
+
   //NOTE: a map's enumerator is a native class of its own, not defined in any scope - its
   //      Current is what says which map it belongs to
   static TupleType MapKV(IType t)
@@ -457,7 +463,8 @@ public class CsEmitter : AST_Visitor
         skipped = true;
         continue;
       }
-      string v = (a != null && a.is_ref ? "ref " : "") + vals[i];
+      string v = (a != null && a.is_ref ? "ref " : "") +
+        (a != null ? AsAny(a.type.Get(), vals[i]) : vals[i]);
       res.Add(skipped && a != null ? Name(a) + ": " + v : v);
     }
     return res.ToArray();
@@ -1372,7 +1379,8 @@ public class CsEmitter : AST_Visitor
       if(_exprs.Count == 0 && _ret_type != null && _ret_type != Types.Void)
         throw new NotSupported("a return without the value its func declares");
       if(_exprs.Count > 0)
-        Line(root + (TypedReturn(_ret_type) != null ? "__valt = " : "__val = ") + Pop() + ";");
+        Line(root + (TypedReturn(_ret_type) != null ? "__valt = " : "__val = ") +
+          AsAny(_ret_type, Pop()) + ";");
       if(ReturnsThroughParal())
         Line(root + "__req = true;");
       Line("goto __done;");
@@ -1381,7 +1389,7 @@ public class CsEmitter : AST_Visitor
     {
       if(_exprs.Count == 0 && _ret_type != null && _ret_type != Types.Void)
         throw new NotSupported("a return without the value its func declares");
-      Line(_exprs.Count > 0 ? "return " + Pop() + ";" : "return;");
+      Line(_exprs.Count > 0 ? "return " + AsAny(_ret_type, Pop()) + ";" : "return;");
     }
   }
 
@@ -1459,6 +1467,14 @@ public class CsEmitter : AST_Visitor
     return needed ? "((" + TypeOf(bhl_type) + ")" + expr + ")" : expr;
   }
 
+  //NOTE: an 'any' is a Val, and C# would reach for its implicit operators to make one - a
+  //      long goes through the double one and comes out a float, which 'is int' then denies.
+  //      ToVal has an overload per BHL type and an identity one for a Val already
+  string AsAny(IType target, string expr)
+  {
+    return target == Types.Any ? RT + ".ToVal(" + expr + ")" : expr;
+  }
+
   //NOTE: a native field's C# type may be narrower than the BHL one it was bound as
   string FieldVal(FieldSymbol f, string val)
   {
@@ -1474,7 +1490,8 @@ public class CsEmitter : AST_Visitor
       //NOTE: value pushed first, then the instance
       var inst = Pop();
       var val = Pop();
-      Line(inst + "." + MemberName(fld) + " = " + FieldVal(fld, val) + ";");
+      Line(inst + "." + MemberName(fld) + " = " +
+        AsAny(fld.type.Get(), FieldVal(fld, val)) + ";");
       return;
     }
 
@@ -1494,7 +1511,7 @@ public class CsEmitter : AST_Visitor
     {
       string f = ast.is_decl || !Known(vs)
         ? SMField(TypeOfVar(vs), "v_" + Ident(vs.name), vs, true) : Name(vs);
-      Line(f + " = " + Pop(vs.name) + ";");
+      Line(f + " = " + AsAny(AnyOfVar(vs), Pop(vs.name)) + ";");
       return;
     }
 
@@ -1505,7 +1522,7 @@ public class CsEmitter : AST_Visitor
     bool first = !aliased && !(vs is GlobalVariableSymbol) && !_locals.ContainsKey(vs);
     string nm = aliased || vs is GlobalVariableSymbol ? Name(vs) : DeclareLocal(vs);
     Line((ast.is_decl || first ? Mods(vs) + TypeOfVar(vs) + " " : "") + nm + " = " +
-      Pop(vs.name) + ";");
+      AsAny(AnyOfVar(vs), Pop(vs.name)) + ";");
   }
 
   public override void DoVisit(AST_Inc ast) { Line(Name(ast.symbol) + "++;"); }
@@ -1755,6 +1772,18 @@ public class CsEmitter : AST_Visitor
       ps.Add(TypeOf(a.type.Get()) + " " + Name(a));
     }
 
+    //NOTE: an explicit capture list is a copy taken where the lambda is made - a C# closure
+    //      would share the variable instead, and a later write would be seen inside
+    var copied = new Dictionary<Symbol, string>();
+    foreach(var uv in ast.upvals)
+    {
+      if(uv.mode != UpvalMode.COPY)
+        continue;
+      string cp = "__cp" + (_tmp++);
+      Line(TypeOf(uv.local.type.Get()) + " " + cp + " = " + Name(uv.upval) + ";");
+      copied[uv.local] = cp;
+    }
+
     Line(TypeOf(fs.signature) + " " + name + " = (" + string.Join(", ", ps) + ") =>");
     Line("{");
     ++_indent;
@@ -1765,7 +1794,7 @@ public class CsEmitter : AST_Visitor
     //NOTE: resolved out here, where the enclosing names still mean something
     var alias = new Dictionary<Symbol, string>(_aliases);
     foreach(var uv in ast.upvals)
-      alias[uv.local] = Name(uv.upval);
+      alias[uv.local] = copied.TryGetValue(uv.local, out var cp2) ? cp2 : Name(uv.upval);
 
     bool was_coro = _in_coro;
     var was_ret = _ret_type;

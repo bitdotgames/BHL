@@ -107,7 +107,13 @@ public static class ClrDiff
     if(_gen == null || !run)
       return;
 
-    var m = _gen.GetMethod(fn_name);
+    //NOTE: only the first run of a program is a fair comparison - a second one starts from
+    //      whatever the first left in the module's variables, and the test may have reached
+    //      into the VM in between
+    var gen = _gen;
+    _gen = null;
+
+    var m = gen.GetMethod(fn_name);
     if(m == null)
     {
       Note("no_entry", fn_name);
