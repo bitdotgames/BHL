@@ -42,11 +42,19 @@ public class TestCLREmitterPerf : BHL_TestBase
     return GC.GetAllocatedBytesForCurrentThread() - before;
   }
 
+  //NOTE: by wall clock, not by a count. The JIT waits out a quiet period of about 100ms
+  //      before it even starts counting calls towards tier1, so a warm up of a few dozen
+  //      passes finishes while everything is still tier0 - and then the numbers are of
+  //      unoptimised code, which is what they were until this was noticed
+  const int WARMUP_MS = 300;
+
   static double Time(Action a, int iters)
   {
-    //NOTE: tiered JIT needs more than one pass before it settles
-    for(int i = 0; i < iters; ++i)
-      a();
+    var warm = Stopwatch.StartNew();
+    while(warm.ElapsedMilliseconds < WARMUP_MS)
+      for(int i = 0; i < iters; ++i)
+        a();
+
     var sw = Stopwatch.StartNew();
     for(int i = 0; i < iters; ++i)
       a();
