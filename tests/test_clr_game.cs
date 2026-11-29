@@ -369,6 +369,13 @@ public class TestCLRGame : BHL_TestBase
     "CoroutinePool", "types", "cl", "fn", "global::UnityBHL.BindConv", "UnityBHL.BindConv",
     "System.Runtime.CompilerServices.Unsafe", "Unsafe" };
 
+  //NOTE: the locals a shim keeps the Val in
+  static bool IsVal(string name)
+  {
+    return name == "v" || name == "ctx" || name == "dv" ||
+      (name.StartsWith("dv") && name.Length > 2 && char.IsDigit(name[2]));
+  }
+
   static NativeManifest.Entry PayloadOf(Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax body)
   {
     foreach(var inv in body.DescendantNodes()
@@ -380,6 +387,12 @@ public class TestCLRGame : BHL_TestBase
 
       string recv = ma.Expression.ToString();
       if(PLUMBING.Any(p => recv == p || recv.StartsWith(p + ".")))
+        continue;
+
+      //NOTE: a call filling a Val by reference is marshalling the result, not making it -
+      //      'BHL_M3_ScriptBindings.t_List_M3Pos.SetList(ref dv, return_val)'
+      if(inv.ArgumentList.Arguments.Any(a =>
+        a.RefKindKeyword.ValueText == "ref" && IsVal(a.Expression.ToString())))
         continue;
 
       string member = ma.Name.Identifier.Text;
