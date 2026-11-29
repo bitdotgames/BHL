@@ -48,7 +48,10 @@ public class TestCLREmitter : BHL_TestBase
       "clr_spike_" + Guid.NewGuid().ToString("N"),
       new[] { tree },
       refs,
-      new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+      //NOTE: Release, because the default is Debug - every measurement of generated code
+      //      was of code the JIT had been told not to optimise
+      new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
+        optimizationLevel: OptimizationLevel.Release));
 
     using(var ms = new MemoryStream())
     {

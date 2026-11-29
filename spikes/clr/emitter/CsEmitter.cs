@@ -126,6 +126,9 @@ public class CsEmitter : AST_Visitor
   class CoroSM
   {
     public string cls;
+    //NOTE: what the func returns, so the exit value is only cleared when a path could reach
+    //      the exit without setting it
+    public IType ret_type;
     public List<string> fields = new List<string>();
     public List<string> resets = new List<string>();
     public List<string> children = new List<string>();
@@ -1055,6 +1058,7 @@ public class CsEmitter : AST_Visitor
     sm.cls = cls;
     sm.has_this = _in_method;
     sm.ret_typed = TypedReturn(fs.GetReturnType());
+    sm.ret_type = fs.GetReturnType();
     var prev_sm = _sm;
     _sm = sm;
 
@@ -1257,7 +1261,10 @@ public class CsEmitter : AST_Visitor
     Line("var __sm = " + sm.cls + ".__Get();");
     Line("__sm.__state = 0;");
     Line("__sm.__pooled = false;");
-    Line("__sm.__val = 0;");
+    //NOTE: only a func that may reach the exit without a value needs it cleared - one that
+    //      returns something assigns it on every path, which BHL insists on
+    if(sm.ret_typed == null && (sm.ret_type == null || sm.ret_type == Types.Void))
+      Line("__sm.__val = 0;");
     if(sm.needs_req)
     {
       Line("__sm.__req = false;");
@@ -2064,6 +2071,7 @@ public class CsEmitter : AST_Visitor
     lam.cls = (_sm != null ? _sm.cls : "__L") + "_l" + (_tmp++);
     lam.own_return = true;
     lam.ret_typed = TypedReturn(fs.GetReturnType());
+    lam.ret_type = fs.GetReturnType();
     lam.has_parent_ref = refs.Count > 0 && !via_holder;
     if(via_holder)
       lam.holder_cls = _held_cls;
@@ -2370,7 +2378,7 @@ public class CsEmitter : AST_Visitor
     if(_sm == null)
       throw new NotSupported("calling a coro native from a plain func");
 
-    string co = SMField(RT + ".Coro", "__co" + (_tmp++), null, true);
+    string co = SMField(RT + ".Coro", "__co" + (_tmp++), null, false);
     _sm.children.Add(co);
     Line(co + " = " + RT + ".Natives.MakeCoro(" + NativeField(nfs) + ", " + cargs_bits + "u);");
 
@@ -2386,7 +2394,7 @@ public class CsEmitter : AST_Visitor
     if(_sm == null)
       throw new NotSupported("calling a coro from a plain func");
 
-    string co = SMField(RT + ".Coro", "__co" + (_tmp++), null, true);
+    string co = SMField(RT + ".Coro", "__co" + (_tmp++), null, false);
     _sm.children.Add(co);
     Line(co + " = " + make + ";");
 
@@ -2397,7 +2405,7 @@ public class CsEmitter : AST_Visitor
     string v = null;
     if(ret != Types.Void)
     {
-      v = SMField(TypeOf(ret), "__v" + (_tmp++), null, true);
+      v = SMField(TypeOf(ret), "__v" + (_tmp++), null, false);
       Line(v + " = " + CoroResult(ret, co, false) + ";");
     }
     Line(co + ".Dispose(); " + co + " = null;");
@@ -2501,7 +2509,7 @@ public class CsEmitter : AST_Visitor
         throw new NotSupported("calling a coro method from a plain func");
 
       //NOTE: typed as the base, since which frame class comes back depends on the override
-      string co = SMField(RT + ".Coro", "__co" + (_tmp++), null, true);
+      string co = SMField(RT + ".Coro", "__co" + (_tmp++), null, false);
       _sm.children.Add(co);
       Line(co + " = " + inst + "." + MethodName(fs) +
         "(" + string.Join(", ", args.Concat(new string[] { "__ret: null" })) + ");");
@@ -2514,7 +2522,7 @@ public class CsEmitter : AST_Visitor
       if(fs.GetReturnType() != Types.Void)
       {
         var rt = fs.GetReturnType();
-        v = SMField(TypeOf(rt), "__v" + (_tmp++), null, true);
+        v = SMField(TypeOf(rt), "__v" + (_tmp++), null, false);
         Line(v + " = " + CoroResult(rt, co, false) + ";");
       }
       Line(co + ".Dispose(); " + co + " = null;");
@@ -2567,7 +2575,7 @@ public class CsEmitter : AST_Visitor
       string pt = "KeyValuePair<" + TypeOf(ckv[0].Get()) + ", " + TypeOf(ckv[1].Get()) + ">";
       string pv = "__kv" + (_tmp++);
       if(_sm != null)
-        pv = SMField(pt, pv, null, true);
+        pv = SMField(pt, pv, null, false);
       Line((_sm != null ? "" : pt + " ") + pv + " = " + inst + ".Current;");
       Push(pv + ".Value");
       Push(pv + ".Key");
@@ -2907,7 +2915,7 @@ public class CsEmitter : AST_Visitor
 
       //NOTE: the callee's frame class is known, so this steps it without going through
       //      IEnumerator and reads its result off the frame - no Ret in sight
-      string co = SMField(_sm_cls[fs], "__co" + (_tmp++), null, true);
+      string co = SMField(_sm_cls[fs], "__co" + (_tmp++), null, false);
       //NOTE: a cancelled parent has to dispose whatever it was waiting on
       _sm.children.Add(co);
 
@@ -2924,7 +2932,7 @@ public class CsEmitter : AST_Visitor
       string v = null;
       if(crt != Types.Void)
       {
-        v = SMField(TypeOf(crt), "__v" + (_tmp++), null, true);
+        v = SMField(TypeOf(crt), "__v" + (_tmp++), null, false);
         Line(v + " = " + CoroResult(crt, co, true) + ";");
       }
       Line(co + ".Dispose(); " + co + " = null;");
@@ -3027,7 +3035,7 @@ public class CsEmitter : AST_Visitor
   {
     string v = "__nv" + (_tmp++);
     if(_sm != null)
-      v = SMField(TypeOf(t), v, null, true);
+      v = SMField(TypeOf(t), v, null, false);
 
     string pop = PopOf(t);
     string read = pop != null
@@ -3051,7 +3059,7 @@ public class CsEmitter : AST_Visitor
   {
     string v = "__mr" + (_tmp++);
     if(_sm != null)
-      v = SMField(TypeOf(tup), v, null, true);
+      v = SMField(TypeOf(tup), v, null, false);
 
     Line((_sm != null ? "" : "var ") + v + " = " + call + ";");
     for(int i = tup.Count; i-- > 0;)
@@ -3116,7 +3124,7 @@ public class CsEmitter : AST_Visitor
         new List<string>() { "__sm.__p = __p;" },
         mk, _sm, "public static ", br.cls, top: false);
 
-      string f = SMField(br.cls, "__br" + (_tmp++), null, true);
+      string f = SMField(br.cls, "__br" + (_tmp++), null, false);
       _sm.children.Add(f);
       brs.Add(f);
       Line(f + " = " + mk + "(this);");
