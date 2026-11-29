@@ -63,11 +63,14 @@ public class TestCLRCSharp
     await Guarded(log);
   }
 
+  //NOTE: the top of a tree has no parent to hand it back, so the driver does - without this
+  //      every run allocates a fresh coro and the pool never sees one
   static int Drive(Node n)
   {
     int frames = 0;
     while(n.Tick())
       ++frames;
+    n.Release();
     return frames;
   }
 
@@ -319,6 +322,18 @@ class Probe
     Assert.Equal(new[] { "show hint", "timed out", "hide hint", "step done" }, timed_out);
   }
 
+  static async Coro CapturingDefer(List<string> log, string tag)
+  {
+    Coro.Defer(() => log.Add(tag));
+    await Coro.Yield();
+  }
+
+  static async Coro StatefulDefer(List<string> log)
+  {
+    Coro.Defer(log, static l => l.Add("x"));
+    await Coro.Yield();
+  }
+
   //NOTE: run with -v detailed to see the numbers, the asserts only guard correctness
   [Fact]
   public void Perf()
@@ -348,7 +363,16 @@ class Probe
     double fibers_ms = Time(run, 2000);
     long fibers_bytes = Bytes(run);
 
+    //NOTE: what a defer costs. The capturing one has to be a real method capturing its own
+    //      arguments - a lambda inside a lambda closes over a display class that already
+    //      exists, and the compiler caches it there, which measures nothing
+    var log = new List<string>();
+    long closure_bytes = Bytes(() => { log.Clear(); Drive(CapturingDefer(log, "x")); });
+    long stateful_bytes = Bytes(() => { log.Clear(); Drive(StatefulDefer(log)); });
+
     _o.WriteLine($"C# async, driven by hand");
+    _o.WriteLine($"  defer, capturing  {closure_bytes,8} bytes/run");
+    _o.WriteLine($"  defer, by state   {stateful_bytes,8} bytes/run");
     _o.WriteLine($"  fib({N}) coro      {fib_ms * 1000,8:F1} us   {fib_bytes,8} bytes/run");
     _o.WriteLine($"  {FIBERS} fibers x {FRAMES}  {fibers_ms * 1000,8:F1} us   {fibers_bytes,8} bytes/run" +
       $"   {fibers_ms * 1000 / FRAMES,6:F1} us/frame");

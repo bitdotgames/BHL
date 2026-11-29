@@ -119,7 +119,24 @@ public sealed class Coro : Node
 
   //NOTE: what Coro.Defer registered, run in reverse when this one ends - however it ends.
   //      The list is kept across pool trips so a steady state allocates nothing for it
-  List<Action> _defers;
+  List<DeferEntry> _defers;
+
+  //NOTE: state and action apart, so the action can be a lambda that captures nothing - one
+  //      the compiler caches in a static field. A capturing lambda is an allocation per
+  //      defer, which BHL's own defer (a struct in a pre-sized array) never pays
+  internal struct DeferEntry
+  {
+    public object state;
+    public object act;
+    public Action<object, object> invoke;
+  }
+
+  //NOTE: one per state type, built once - what lets a typed action be stored untyped
+  static class Call<T>
+  {
+    public static readonly Action<object, object> Invoke =
+      (s, a) => ((Action<T>)a)((T)s);
+  }
 
   //NOTE: which coro is being stepped, so Defer knows where to register. One driver, one
   //      thread - a plain static read is a couple of nanoseconds on a path that resumes
@@ -180,12 +197,24 @@ public sealed class Coro : Node
   //      several in one body are fine where two 'using var _' would not even compile
   public static void Defer(Action a)
   {
+    Add(new DeferEntry() { act = a });
+  }
+
+  //NOTE: the allocation-free form - 'Coro.Defer(ui, static x => x.Hide())' captures nothing,
+  //      so the lambda is a static the compiler made once
+  public static void Defer<T>(T state, Action<T> act) where T : class
+  {
+    Add(new DeferEntry() { state = state, act = act, invoke = Call<T>.Invoke });
+  }
+
+  static void Add(DeferEntry e)
+  {
     var c = current;
     if(c == null)
       throw new InvalidOperationException("Coro.Defer outside a coro");
     if(c._defers == null)
-      c._defers = new List<Action>();
-    c._defers.Add(a);
+      c._defers = new List<DeferEntry>();
+    c._defers.Add(e);
   }
 
   void Throw()
@@ -202,7 +231,13 @@ public sealed class Coro : Node
     if(_defers == null || _defers.Count == 0)
       return;
     for(int i = _defers.Count; i-- > 0;)
-      _defers[i]();
+    {
+      var e = _defers[i];
+      if(e.invoke != null)
+        e.invoke(e.state, e.act);
+      else
+        ((Action)e.act)();
+    }
     _defers.Clear();
   }
 
