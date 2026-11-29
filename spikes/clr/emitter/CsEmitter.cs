@@ -1980,7 +1980,9 @@ public class CsEmitter : AST_Visitor
       //NOTE: a BHL string may hold newlines and backslashes, which can't go into the source
       //      as they are
       case ConstType.STR:  _exprs.Push(Quote(ast.sval)); break;
-      case ConstType.NIL:  _exprs.Push("null"); break;
+      //NOTE: a native class may be a C# struct, which no null fits - 'default' is the one
+      //      spelling that works for both and takes its type from where it lands
+      case ConstType.NIL:  _exprs.Push("default"); break;
       default: throw new NotSupported("literal " + ast.type);
     }
   }

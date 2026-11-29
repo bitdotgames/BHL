@@ -280,6 +280,52 @@ public class TestCLRNativeTypes : BHL_TestBase
     Assert.Equal(vm_res, Convert.ToDouble(gen.GetMethod("test").Invoke(null, new object[] { 4L })));
   }
 
+  public struct Slot { public long n; }
+
+  static void BindSlot(Types ts)
+  {
+    var cl = new ClassSymbolNative(new Origin(), "Slot", typeof(Slot),
+      delegate(VM.ExecState exec, ref Val v, IType type) { v.SetObj(new Slot(), type); }
+    );
+    ts.ns.Define(cl);
+    cl.Setup();
+
+    ts.ns.Define(new FuncSymbolNative(new Origin(), "slot_n", ts.T("int"),
+      (VM.ExecState exec, FuncArgsInfo _) =>
+      {
+        var s = (Slot)exec.stack.PopRelease().obj;
+        exec.stack.Push(Val.NewInt(s.n));
+        return null;
+      },
+      new FuncArgSymbol("s", ts.T("Slot"))
+    ));
+  }
+
+  //NOTE: drm's shape - a native class that is a C# struct, which BHL still lets you null.
+  //      'default' is the one spelling that fits a struct and a class alike
+  [Fact]
+  public void TestNullIntoANativeStruct()
+  {
+    string script = @"
+    func int test() {
+      Slot s = null
+      return slot_n(s)
+    }
+    ";
+
+    var ts = new Types();
+    BindSlot(ts);
+    var res = Parse(script, ts, throw_errors: true).result;
+    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns, NativeManifest.FromTypes(ts));
+
+    Assert.Contains("= default;", src);
+
+    //NOTE: it has to compile, which a 'null' into a struct does not
+    var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
+    TestCLREmitter.BindNatives(gen, ts);
+    Assert.Equal(0L, Convert.ToInt64(gen.GetMethod("test").Invoke(null, null)));
+  }
+
   //NOTE: drm's shape - the name of a type in a log line, and a type dropped into an []any
   [Fact]
   public void TestTypeValueReadLikeTheVMReadsIt()
