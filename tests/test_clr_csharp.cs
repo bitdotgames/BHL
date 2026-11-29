@@ -335,6 +335,57 @@ class Probe
     Assert.Equal(new[] { "start", "end" }, log);
   }
 
+  static async Coro Branch(List<string> log, string tag)
+  {
+    Coro.Defer(log, tag, static (l, t) => l.Add(t));
+    while(true)
+      await Coro.Yield();
+  }
+
+  //NOTE: a block around a paral - cancelling the coro has to unwind the branches first and
+  //      the block after, the way an inner scope closes before the one holding it
+  static async Coro BlockAroundParal(List<string> log)
+  {
+    using(Defer.On(log, static l => l.Add("outer")))
+    {
+      await Paral.Any(Branch(log, "a"), Branch(log, "b"));
+    }
+  }
+
+  [Fact]
+  public void CancellingUnwindsTheBranchesThenTheBlockAroundThem()
+  {
+    var log = new List<string>();
+    var fast = new int[1];
+    Drive(Paral.Any(Counts(1, fast), BlockAroundParal(log)));
+    Assert.Equal(new[] { "a", "b", "outer" }, log);
+  }
+
+  [Fact]
+  public void ANestedParalUnwindsItsOwnBranches()
+  {
+    var log = new List<string>();
+    var fast = new int[1];
+    Drive(Paral.Any(
+      Counts(1, fast),
+      Paral.Any(Branch(log, "x"), Branch(log, "y"))));
+    Assert.Equal(new[] { "x", "y" }, log);
+  }
+
+  //NOTE: the winner's own defers run too - it finished rather than being cancelled
+  [Fact]
+  public void TheBranchThatWinsAlsoDefers()
+  {
+    var log = new List<string>();
+    Func<Coro> winner = async () =>
+    {
+      Coro.Defer(log, static l => l.Add("winner"));
+      await Coro.Yield();
+    };
+    Drive(Paral.Any(winner(), Branch(log, "loser")));
+    Assert.Equal(new[] { "winner", "loser" }, log);
+  }
+
   [Fact]
   public void DeferRunsOnTheWayOut()
   {

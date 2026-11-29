@@ -127,15 +127,24 @@ public sealed class Coro : Node
   internal struct DeferEntry
   {
     public object state;
+    public object state2;
     public object act;
-    public Action<object, object> invoke;
+    public Action<object, object, object> invoke;
   }
 
   //NOTE: one per state type, built once - what lets a typed action be stored untyped
   static class Call<T>
   {
-    public static readonly Action<object, object> Invoke =
-      (s, a) => ((Action<T>)a)((T)s);
+    public static readonly Action<object, object, object> Invoke =
+      (s, _, a) => ((Action<T>)a)((T)s);
+  }
+
+  //NOTE: two, because 'the object and the thing it needs' is the common pair and a tuple
+  //      would be a value type - which boxes, which is the allocation being avoided
+  static class Call<T1, T2>
+  {
+    public static readonly Action<object, object, object> Invoke =
+      (s, s2, a) => ((Action<T1, T2>)a)((T1)s, (T2)s2);
   }
 
   //NOTE: which coro is being stepped, so Defer knows where to register. One driver, one
@@ -207,6 +216,12 @@ public sealed class Coro : Node
     Add(new DeferEntry() { state = state, act = act, invoke = Call<T>.Invoke });
   }
 
+  public static void Defer<T1, T2>(T1 a, T2 b, Action<T1, T2> act)
+    where T1 : class where T2 : class
+  {
+    Add(new DeferEntry() { state = a, state2 = b, act = act, invoke = Call<T1, T2>.Invoke });
+  }
+
   static void Add(DeferEntry e)
   {
     var c = current;
@@ -234,7 +249,7 @@ public sealed class Coro : Node
     {
       var e = _defers[i];
       if(e.invoke != null)
-        e.invoke(e.state, e.act);
+        e.invoke(e.state, e.state2, e.act);
       else
         ((Action)e.act)();
     }
