@@ -449,7 +449,9 @@ public class TestCLRNativeTypes : BHL_TestBase
 
     Assert.Contains("Bump(3)", src);
 
-    var vm = MakeVM(script, t => BindCounter(t));
+    //NOTE: built from an already compiled module, because the manifest here is hand made -
+    //      the differential harness rebuilds one from the Types and cannot know the default
+    var vm = MakeVM(Compile(script, t => BindCounter(t)), t => BindCounter(t));
     double vm_res = Execute(vm, "test").Stack.Pop().num;
     CommonChecks(vm);
 

@@ -1688,6 +1688,15 @@ public class CsEmitter : AST_Visitor
   //NOTE: an 'any' is a Val, and C# would reach for its implicit operators to make one - a
   //      long goes through the double one and comes out a float, which 'is int' then denies.
   //      ToVal has an overload per BHL type and an identity one for a Val already
+  static bool IsAnyContainer(IType t)
+  {
+    if(t is ArrayTypeSymbol a)
+      return a.item_type.Get() == Types.Any;
+    if(t is MapTypeSymbol m)
+      return m.val_type.Get() == Types.Any;
+    return false;
+  }
+
   string AsAny(IType target, string expr)
   {
     //NOTE: BHL takes a plain func where a coro one is wanted - the caller still steps a
@@ -1707,6 +1716,14 @@ public class CsEmitter : AST_Visitor
 
       return "((" + TypeOf(target) + ")((" + string.Join(", ", ps) + ") => " + body + "))";
     }
+
+    //NOTE: BHL widens a typed array or map to an 'any' one without copying - the same list,
+    //      with each item written through it checked. Typed C# containers can't be two types
+    //      at once, and generics will retire the feature, so it is refused outright rather
+    //      than viewed through an adapter nobody will want
+    if(IsAnyContainer(target) && _popped_type != null && !IsAnyContainer(_popped_type) &&
+       (_popped_type is ArrayTypeSymbol || _popped_type is MapTypeSymbol))
+      throw new NotSupported("widening a typed container to an 'any' one");
 
     if(target != Types.Any)
       return expr;
@@ -2437,15 +2454,18 @@ public class CsEmitter : AST_Visitor
     //NOTE: pushed by preceding siblings: the value too, when it's a write
     var idx = Pop();
     var cont = Pop();
+    //NOTE: what an element is, which a cast out of an 'any' one needs to know
+    var elem = (_popped_type as ArrayTypeSymbol)?.item_type.Get() ??
+      (_popped_type as MapTypeSymbol)?.val_type.Get();
 
     //NOTE: a BHL int is a long, and C#'s List indexer wants an int - a map key is whatever
     //      its key type is and must be left alone
     string at = cont + "[" + (ast.is_map ? idx : "(int)" + idx) + "]";
 
     if(ast.is_write)
-      Line(at + " = " + Pop() + ";");
+      Line(at + " = " + AsAny(elem, Pop()) + ";");
     else
-      Push(at);
+      Push(at, elem);
   }
 
   public override void DoVisit(AST_CallMethod ast)
@@ -2820,8 +2840,16 @@ public class CsEmitter : AST_Visitor
     //      all, so there is nothing there to say it with yet
     if(ast.force_type && ast.type is ClassSymbol && v == ThisRef())
       throw new NotSupported("a base call");
-    //NOTE: casting out of an 'any' is unpacking the Val, not a C# cast
-    var from = ast.children.Count == 1 ? StaticTypeOf(ast.children[0]) : null;
+    //NOTE: casting out of an 'any' is unpacking the Val, not a C# cast. The operand's type
+    //      is read off the AST when it is a child, and off the value otherwise - a cast in a
+    //      chain takes what a preceding sibling pushed
+    var from = (ast.children.Count == 1 ? StaticTypeOf(ast.children[0]) : null) ?? _popped_type;
+
+    //NOTE: an explicit widening of a typed container is the same thing the implicit one is,
+    //      and just as impossible here - see AsAny
+    if(IsAnyContainer(ast.type) && from != null && !IsAnyContainer(from) &&
+       (from is ArrayTypeSymbol || from is MapTypeSymbol))
+      throw new NotSupported("widening a typed container to an 'any' one");
     if(from == Types.Any && ast.type != Types.Any)
     {
       Push(
@@ -3136,7 +3164,8 @@ public class CsEmitter : AST_Visitor
     string v = Pop();
 
     //NOTE: an 'any' is a Val, and C# can't ask one whether it is a Foo
-    if(ast.children.Count == 1 && StaticTypeOf(ast.children[0]) == Types.Any)
+    var as_from = (ast.children.Count == 1 ? StaticTypeOf(ast.children[0]) : null) ?? _popped_type;
+    if(as_from == Types.Any)
     {
       Push(RT + ".As<" + TypeOf(ast.type) + ">(" + v + ")");
       return;
