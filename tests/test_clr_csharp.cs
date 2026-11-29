@@ -303,6 +303,38 @@ class Probe
   }"));
   }
 
+  //NOTE: block scope, which Coro.Defer has none of - BHL's defer inside a loop body runs
+  //      once per iteration, and this is the shape that says whether C# can do the same
+  static async Coro PerIteration(List<string> log, int n)
+  {
+    for(int i = 0; i < n; ++i)
+    {
+      using(new Defer(() => log.Add("end")))
+      {
+        log.Add("start");
+        await Coro.Yield();
+      }
+    }
+  }
+
+  [Fact]
+  public void AUsingBlockInACoroRunsOncePerIteration()
+  {
+    var log = new List<string>();
+    Drive(PerIteration(log, 3));
+    Assert.Equal(new[] { "start", "end", "start", "end", "start", "end" }, log);
+  }
+
+  [Fact]
+  public void AUsingBlockInACoroRunsWhenCancelledMidBlock()
+  {
+    var log = new List<string>();
+    var fast = new int[1];
+    //NOTE: the branch is inside its block, parked on the yield, when paral drops it
+    Drive(Paral.Any(Counts(1, fast), PerIteration(log, 99)));
+    Assert.Equal(new[] { "start", "end" }, log);
+  }
+
   [Fact]
   public void DeferRunsOnTheWayOut()
   {
