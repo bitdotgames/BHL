@@ -139,7 +139,14 @@ public static class ClrDiff
       return;
     }
 
-    string vm_res = fb.Stack.sp > 0 ? Str(fb.Stack.Peek()) : "";
+    //NOTE: the VM is the reference - with no value left there is nothing to compare against
+    if(fb.Stack.sp == 0)
+    {
+      Note("no_value", fn_name);
+      return;
+    }
+
+    string vm_res = Str(fb.Stack.Peek());
 
     try
     {
@@ -149,11 +156,18 @@ public static class ClrDiff
       {
         var ret = (BhlRt.Ret)boxed[ps.Length - 1];
         BhlRt.Run((System.Collections.Generic.IEnumerator<BhlRt.Tick>)got, ret);
-        cs_res = m.ReturnType == typeof(System.Collections.Generic.IEnumerator<BhlRt.Tick>) &&
-          fb.Stack.sp == 0 ? "" : Num(ret.val);
+        cs_res = Num(ret.val);
       }
       else
         cs_res = got == null ? "" : Str(got);
+
+      //NOTE: an object on either side is out of reach here - a Val and a class instance
+      //      have no spelling this can line up
+      if(cs_res.StartsWith("?:") || vm_res.StartsWith("?:"))
+      {
+        Note("object_result", fn_name);
+        return;
+      }
 
       Note(vm_res == cs_res ? "same" : "differs",
         fn_name + " vm=" + vm_res + " cs=" + cs_res + "\t" + _what);

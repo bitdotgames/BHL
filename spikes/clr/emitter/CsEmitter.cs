@@ -1498,8 +1498,12 @@ public class CsEmitter : AST_Visitor
       return;
     }
 
-    bool first = !(vs is GlobalVariableSymbol) && !_locals.ContainsKey(vs);
-    string nm = vs is GlobalVariableSymbol ? Name(vs) : DeclareLocal(vs);
+    //NOTE: a lambda knows a captured variable by a symbol of its own, aliased to the name
+    //      the enclosing scope gave it - writing one is an assignment, not a declaration,
+    //      and declaring it instead loses every mutation the lambda makes
+    bool aliased = _aliases.ContainsKey(vs);
+    bool first = !aliased && !(vs is GlobalVariableSymbol) && !_locals.ContainsKey(vs);
+    string nm = aliased || vs is GlobalVariableSymbol ? Name(vs) : DeclareLocal(vs);
     Line((ast.is_decl || first ? Mods(vs) + TypeOfVar(vs) + " " : "") + nm + " = " +
       Pop(vs.name) + ";");
   }
