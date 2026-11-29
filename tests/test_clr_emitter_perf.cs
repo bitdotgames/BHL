@@ -235,8 +235,8 @@ public class TestCLREmitterPerf : BHL_TestBase
     var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns);
 
     var m = TestCLREmitter.CompileCs(src).GetType("BhlScript").GetMethod("worker");
-    var gen = (Func<long, BhlRt.Ret, BhlRt.Coro>)
-      m.CreateDelegate(typeof(Func<long, BhlRt.Ret, BhlRt.Coro>));
+    var gen = (Func<long, BhlRuntime.Ret, BhlRuntime.Coro>)
+      m.CreateDelegate(typeof(Func<long, BhlRuntime.Ret, BhlRuntime.Coro>));
 
     var vm = MakeVM(FIBERS);
     vm.TryFindFuncAddr("worker", out var addr);
@@ -258,7 +258,7 @@ public class TestCLREmitterPerf : BHL_TestBase
     };
 
     //NOTE: the scheduler the generated side doesn't have - step each, swap out the finished
-    var live = new BhlRt.Coro[N];
+    var live = new BhlRuntime.Coro[N];
     int gen_frames = 0;
     Action run_gen = () => {
       for(int i = 0; i < N; ++i)
@@ -358,15 +358,15 @@ public class TestCLREmitterPerf : BHL_TestBase
     _o.WriteLine(src);
 
     var m = TestCLREmitter.CompileCs(src).GetType("BhlScript").GetMethod("test");
-    var gen = (Func<long, BhlRt.Ret, System.Collections.Generic.IEnumerator<BhlRt.Tick>>)
-      m.CreateDelegate(typeof(Func<long, BhlRt.Ret, System.Collections.Generic.IEnumerator<BhlRt.Tick>>));
+    var gen = (Func<long, BhlRuntime.Ret, System.Collections.Generic.IEnumerator<BhlRuntime.Tick>>)
+      m.CreateDelegate(typeof(Func<long, BhlRuntime.Ret, System.Collections.Generic.IEnumerator<BhlRuntime.Tick>>));
 
     var vm = MakeVM(PARAL);
     vm.TryFindFuncAddr("test", out var addr);
     var fs = addr.fs;
 
-    var ret = new BhlRt.Ret();
-    Action run_gen = () => BhlRt.Run(gen(N, ret), ret);
+    var ret = new BhlRuntime.Ret();
+    Action run_gen = () => BhlRuntime.Run(gen(N, ret), ret);
 
     //NOTE: this one really suspends, so the fiber has to be ticked rather than run in one go
     Func<double> tick_vm = () => {
@@ -406,19 +406,19 @@ public class TestCLREmitterPerf : BHL_TestBase
     ";
 
   //NOTE: what the emitter would produce without the Drive() wrapper - the try/finally inline
-  static System.Collections.Generic.IEnumerator<BhlRt.Tick> HandCoro(long x, BhlRt.Ret ret)
+  static System.Collections.Generic.IEnumerator<BhlRuntime.Tick> HandCoro(long x, BhlRuntime.Ret ret)
   {
     if(x == 0) { ret.val = 0; yield break; }
     if(x == 1) { ret.val = 1; yield break; }
 
-    var r1 = new BhlRt.Ret();
+    var r1 = new BhlRuntime.Ret();
     var co1 = HandCoro(x - 1, r1);
-    try { while(co1.MoveNext()) yield return default(BhlRt.Tick); }
+    try { while(co1.MoveNext()) yield return default(BhlRuntime.Tick); }
     finally { co1.Dispose(); }
 
-    var r2 = new BhlRt.Ret();
+    var r2 = new BhlRuntime.Ret();
     var co2 = HandCoro(x - 2, r2);
-    try { while(co2.MoveNext()) yield return default(BhlRt.Tick); }
+    try { while(co2.MoveNext()) yield return default(BhlRuntime.Tick); }
     finally { co2.Dispose(); }
 
     ret.val = r1.val + r2.val;
@@ -505,26 +505,26 @@ public class TestCLREmitterPerf : BHL_TestBase
     var fs = addr.fs;
 
     {
-      var r0 = new BhlRt.Ret();
-      var c0 = (System.Collections.Generic.IEnumerator<BhlRt.Tick>)m.Invoke(null, new object[] { (long)N, r0 });
-      BhlRt.Run(c0, r0);
+      var r0 = new BhlRuntime.Ret();
+      var c0 = (System.Collections.Generic.IEnumerator<BhlRuntime.Tick>)m.Invoke(null, new object[] { (long)N, r0 });
+      BhlRuntime.Run(c0, r0);
       Assert.Equal(6765, r0.val);
       Assert.Equal(6765, vm.Execute(fs, N).Pop().num);
     }
 
     double t_vm = Time(() => vm.Execute(fs, N), ITERS);
     double t_gen = Time(() => {
-      var ret = new BhlRt.Ret();
-      var co = (System.Collections.Generic.IEnumerator<BhlRt.Tick>)m.Invoke(null, new object[] { (long)N, ret });
-      BhlRt.Run(co, ret);
+      var ret = new BhlRuntime.Ret();
+      var co = (System.Collections.Generic.IEnumerator<BhlRuntime.Tick>)m.Invoke(null, new object[] { (long)N, ret });
+      BhlRuntime.Run(co, ret);
     }, ITERS);
 
     _o.WriteLine($"coro fib({N}) x{ITERS}");
     _o.WriteLine($"  VM           {t_vm,8:F3} ms   1.00x");
     double t_hand = Time(() => {
-      var ret = new BhlRt.Ret();
+      var ret = new BhlRuntime.Ret();
       var co = HandCoro(N, ret);
-      BhlRt.Run(co, ret);
+      BhlRuntime.Run(co, ret);
     }, ITERS);
 
     _o.WriteLine($"  generated C# {t_gen,8:F3} ms   {t_vm / t_gen,6:F1}x");
@@ -538,20 +538,20 @@ public class TestCLREmitterPerf : BHL_TestBase
     long a_vm = Alloc(() => vm.Execute(fs, N));
     const int CALLS = 21891;
 
-    var gen_co = (Func<long, BhlRt.Ret, System.Collections.Generic.IEnumerator<BhlRt.Tick>>)
-      m.CreateDelegate(typeof(Func<long, BhlRt.Ret, System.Collections.Generic.IEnumerator<BhlRt.Tick>>));
+    var gen_co = (Func<long, BhlRuntime.Ret, System.Collections.Generic.IEnumerator<BhlRuntime.Tick>>)
+      m.CreateDelegate(typeof(Func<long, BhlRuntime.Ret, System.Collections.Generic.IEnumerator<BhlRuntime.Tick>>));
 
     long a_gen = Alloc(() => {
-      var ret = new BhlRt.Ret();
-      BhlRt.Run(gen_co(N, ret), ret);
+      var ret = new BhlRuntime.Ret();
+      BhlRuntime.Run(gen_co(N, ret), ret);
     });
     long a_hand = Alloc(() => {
-      var ret = new BhlRt.Ret();
-      BhlRt.Run(HandCoro(N, ret), ret);
+      var ret = new BhlRuntime.Ret();
+      BhlRuntime.Run(HandCoro(N, ret), ret);
     });
     _o.WriteLine($"  bytes/run    VM {a_vm}   generated {a_gen} ({a_gen / (double)CALLS:F0}/call)   hand {a_hand} ({a_hand / (double)CALLS:F0}/call)");
 
-    long a_ret = Alloc(() => { var r = new BhlRt.Ret(); GC.KeepAlive(r); });
+    long a_ret = Alloc(() => { var r = new BhlRuntime.Ret(); GC.KeepAlive(r); });
     long a_iter = Alloc(() => { var c = HandCoro(0, null); GC.KeepAlive(c); });
     long a_sm = Alloc(() => RunFibCoro(N));
     _o.WriteLine($"  bytes/run    pooled SM {a_sm}");

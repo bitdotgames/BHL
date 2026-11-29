@@ -338,10 +338,10 @@ public class TestCLREmitter : BHL_TestBase
     var m = gen_type.GetMethod("test");
 
     //NOTE: a delegate and one Ret up front, so nothing the harness does lands in the count
-    var make = (Func<BhlRt.Ret, System.Collections.Generic.IEnumerator<BhlRt.Tick>>)
-      m.CreateDelegate(typeof(Func<BhlRt.Ret, System.Collections.Generic.IEnumerator<BhlRt.Tick>>));
-    var ret = new BhlRt.Ret();
-    Action run = () => BhlRt.Run(make(ret), ret);
+    var make = (Func<BhlRuntime.Ret, System.Collections.Generic.IEnumerator<BhlRuntime.Tick>>)
+      m.CreateDelegate(typeof(Func<BhlRuntime.Ret, System.Collections.Generic.IEnumerator<BhlRuntime.Tick>>));
+    var ret = new BhlRuntime.Ret();
+    Action run = () => BhlRuntime.Run(make(ret), ret);
 
     //NOTE: the VM result is the contract, the allocation count is the point
     var vm = MakeVM(bhl);
@@ -677,7 +677,7 @@ public class TestCLREmitter : BHL_TestBase
     var gen = CompileCs(src).GetType("BhlScript");
     BindNatives(gen, parse_ts);
 
-    var co = (BhlRt.Coro)gen.GetMethod("test").Invoke(null, new object[] { null });
+    var co = (BhlRuntime.Coro)gen.GetMethod("test").Invoke(null, new object[] { null });
     var cs_ticks = new List<string>();
     while(co.MoveNext())
       cs_ticks.Add(cs_log.ToString());
@@ -1814,9 +1814,9 @@ public class TestCLREmitter : BHL_TestBase
     var gen = asm.GetType("BhlScript");
     BindNatives(gen, parse_ts);
 
-    var ret = new BhlRt.Ret();
-    var co = (IEnumerator<BhlRt.Tick>)gen.GetMethod(func_name).Invoke(null, new object[] { ret });
-    BhlRt.Run(co, ret);
+    var ret = new BhlRuntime.Ret();
+    var co = (IEnumerator<BhlRuntime.Tick>)gen.GetMethod(func_name).Invoke(null, new object[] { ret });
+    BhlRuntime.Run(co, ret);
 
     Assert.True(vm_log.ToString() == cs_log.ToString(),
       $"VM traced '{vm_log}', generated C# traced '{cs_log}'\n--- generated ---\n{src}");

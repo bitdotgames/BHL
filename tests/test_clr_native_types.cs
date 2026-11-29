@@ -388,12 +388,12 @@ public class TestCLRNativeTypes : BHL_TestBase
     //NOTE: the bindings reach for the VM to pool their coroutines, the way a host's do
     var gen = TestCLREmitter.CompileCs(src).GetType("BhlScript");
     TestCLREmitter.BindNatives(gen, ts);
-    BhlRt.Natives.vm = vm;
+    BhlRuntime.Natives.vm = vm;
 
-    var ret = new BhlRt.Ret();
-    var co = (System.Collections.Generic.IEnumerator<BhlRt.Tick>)
+    var ret = new BhlRuntime.Ret();
+    var co = (System.Collections.Generic.IEnumerator<BhlRuntime.Tick>)
       gen.GetMethod("test").Invoke(null, new object[] { ret });
-    BhlRt.Run(co, ret);
+    BhlRuntime.Run(co, ret);
 
     Assert.Equal(17, vm_res);
     Assert.Equal(vm_res, ret.val);

@@ -104,7 +104,7 @@ public static class ClrDiff
       _gen = TestCLREmitter.CompileCs(src).GetType("BhlScript");
       //NOTE: the generated code looks its natives up once, the way a host would
       TestCLREmitter.BindNatives(_gen, _ts, _ns);
-      BhlRt.Natives.exec = new VM.ExecState();
+      BhlRuntime.Natives.exec = new VM.ExecState();
       Note("compiled");
     }
     catch(Exception e)
@@ -139,7 +139,7 @@ public static class ClrDiff
       var vm = host.MakeVM(_src, _ts_fn, defines: _defines);
       fb = host.Execute(vm, fn_name, args);
       //NOTE: a binding that pools a coroutine reaches for the VM, the way a host gives it one
-      BhlRt.Natives.vm = vm;
+      BhlRuntime.Natives.vm = vm;
     }
     catch(Exception e)
     {
@@ -160,7 +160,7 @@ public static class ClrDiff
 
     var ps = m.GetParameters();
     //NOTE: a coro takes a Ret, and only its own arguments can be filled from here
-    bool coro = ps.Length > 0 && ps[ps.Length - 1].ParameterType == typeof(BhlRt.Ret);
+    bool coro = ps.Length > 0 && ps[ps.Length - 1].ParameterType == typeof(BhlRuntime.Ret);
     int want = ps.Length - (coro ? 1 : 0);
     if(want != (args?.Length ?? 0))
     {
@@ -175,7 +175,7 @@ public static class ClrDiff
       for(int i = 0; i < want; ++i)
         boxed[i] = Convert.ChangeType(ValOf(args[i]), ps[i].ParameterType);
       if(coro)
-        boxed[ps.Length - 1] = new BhlRt.Ret();
+        boxed[ps.Length - 1] = new BhlRuntime.Ret();
     }
     catch(Exception)
     {
@@ -211,8 +211,8 @@ public static class ClrDiff
       string cs_res;
       if(coro)
       {
-        var ret = (BhlRt.Ret)boxed[ps.Length - 1];
-        BhlRt.Run((System.Collections.Generic.IEnumerator<BhlRt.Tick>)got, ret);
+        var ret = (BhlRuntime.Ret)boxed[ps.Length - 1];
+        BhlRuntime.Run((System.Collections.Generic.IEnumerator<BhlRuntime.Tick>)got, ret);
         cs_res = Num(ret.val);
       }
       else

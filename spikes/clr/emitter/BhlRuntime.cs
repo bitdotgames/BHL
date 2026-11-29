@@ -6,7 +6,7 @@ namespace bhl.spike.clr
 
 // What generated coroutine code runs against. The lowerings here are the ones the probes in
 // tests/test_clr_spike.cs established against the VM.
-public static class BhlRt
+public static class BhlRuntime
 {
   public struct Tick {}
 

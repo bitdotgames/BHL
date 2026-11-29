@@ -27,19 +27,19 @@ public class BenchFibonacciAssorted : BHL_TestBase
   //      the hand written iterator below is what it used to look like
   Func<long, long> gen_fib;
   string coro_src;
-  Func<long, bhl.spike.clr.BhlRt.Ret, bhl.spike.clr.BhlRt.Coro> gen_fib_coro;
-  bhl.spike.clr.BhlRt.Ret gen_ret = new bhl.spike.clr.BhlRt.Ret();
+  Func<long, bhl.spike.clr.BhlRuntime.Ret, bhl.spike.clr.BhlRuntime.Coro> gen_fib_coro;
+  bhl.spike.clr.BhlRuntime.Ret gen_ret = new bhl.spike.clr.BhlRuntime.Ret();
 
-  Func<long, bhl.spike.clr.BhlRt.Ret, bhl.spike.clr.BhlRt.Coro> gen_fib_coro_noswitch;
-  Func<long, bhl.spike.clr.BhlRt.Ret, bhl.spike.clr.BhlRt.Coro> gen_fib_coro_noret;
-  Func<long, bhl.spike.clr.BhlRt.Ret, bhl.spike.clr.BhlRt.Coro> gen_fib_coro_nopool;
-  Func<long, bhl.spike.clr.BhlRt.Ret, bhl.spike.clr.BhlRt.Coro> gen_fib_coro_longval;
+  Func<long, bhl.spike.clr.BhlRuntime.Ret, bhl.spike.clr.BhlRuntime.Coro> gen_fib_coro_noswitch;
+  Func<long, bhl.spike.clr.BhlRuntime.Ret, bhl.spike.clr.BhlRuntime.Coro> gen_fib_coro_noret;
+  Func<long, bhl.spike.clr.BhlRuntime.Ret, bhl.spike.clr.BhlRuntime.Coro> gen_fib_coro_nopool;
+  Func<long, bhl.spike.clr.BhlRuntime.Ret, bhl.spike.clr.BhlRuntime.Coro> gen_fib_coro_longval;
 
-  static Func<long, bhl.spike.clr.BhlRt.Ret, bhl.spike.clr.BhlRt.Coro> MakeCoro(string src)
+  static Func<long, bhl.spike.clr.BhlRuntime.Ret, bhl.spike.clr.BhlRuntime.Coro> MakeCoro(string src)
   {
     var m = TestCLREmitter.CompileCs(src).GetType("BhlScript").GetMethod("fib");
-    return (Func<long, bhl.spike.clr.BhlRt.Ret, bhl.spike.clr.BhlRt.Coro>)
-      m.CreateDelegate(typeof(Func<long, bhl.spike.clr.BhlRt.Ret, bhl.spike.clr.BhlRt.Coro>));
+    return (Func<long, bhl.spike.clr.BhlRuntime.Ret, bhl.spike.clr.BhlRuntime.Coro>)
+      m.CreateDelegate(typeof(Func<long, bhl.spike.clr.BhlRuntime.Ret, bhl.spike.clr.BhlRuntime.Coro>));
   }
 
   //FuncSymbolScript fs_imported;
@@ -306,8 +306,8 @@ public class BenchFibonacciAssorted : BHL_TestBase
     if(gen_fib(15) != 610)
       throw new Exception("generated fib: " + gen_fib(15));
     {
-      var r = new bhl.spike.clr.BhlRt.Ret();
-      bhl.spike.clr.BhlRt.Run(gen_fib_coro(15, r), r);
+      var r = new bhl.spike.clr.BhlRuntime.Ret();
+      bhl.spike.clr.BhlRuntime.Run(gen_fib_coro(15, r), r);
       if(r.val != 610)
         throw new Exception("generated coro fib: " + r.val);
     }
@@ -382,12 +382,12 @@ public class BenchFibonacciAssorted : BHL_TestBase
   [Benchmark]
   public void FibonacciGeneratedCoroCs()
   {
-    bhl.spike.clr.BhlRt.Run(gen_fib_coro(15, gen_ret), gen_ret);
+    bhl.spike.clr.BhlRuntime.Run(gen_fib_coro(15, gen_ret), gen_ret);
   }
 
   //NOTE: the shape the emitter emits, written by hand - so the generated row above is
   //      measured against the same thing rather than against the iterator below
-  public sealed class FibSM : bhl.spike.clr.BhlRt.Coro
+  public sealed class FibSM : bhl.spike.clr.BhlRuntime.Coro
   {
     public long x;
     public long ret;
@@ -397,12 +397,12 @@ public class BenchFibonacciAssorted : BHL_TestBase
 
     public static FibSM Get(long x)
     {
-      var c = bhl.spike.clr.BhlRt.CoroPool<FibSM>.head;
+      var c = bhl.spike.clr.BhlRuntime.CoroPool<FibSM>.head;
       if(c == null)
         c = new FibSM();
       else
       {
-        bhl.spike.clr.BhlRt.CoroPool<FibSM>.head = c.__next;
+        bhl.spike.clr.BhlRuntime.CoroPool<FibSM>.head = c.__next;
         c.__next = null;
       }
       c.x = x;
@@ -433,59 +433,59 @@ public class BenchFibonacciAssorted : BHL_TestBase
 
     public override void Dispose()
     {
-      __next = bhl.spike.clr.BhlRt.CoroPool<FibSM>.head;
-      bhl.spike.clr.BhlRt.CoroPool<FibSM>.head = this;
+      __next = bhl.spike.clr.BhlRuntime.CoroPool<FibSM>.head;
+      bhl.spike.clr.BhlRuntime.CoroPool<FibSM>.head = this;
     }
   }
 
   [Benchmark]
   public void FibonacciGenCoroNoSwitch()
   {
-    bhl.spike.clr.BhlRt.Run(gen_fib_coro_noswitch(15, gen_ret), gen_ret);
+    bhl.spike.clr.BhlRuntime.Run(gen_fib_coro_noswitch(15, gen_ret), gen_ret);
   }
 
   [Benchmark]
   public void FibonacciGenCoroNoRet()
   {
-    bhl.spike.clr.BhlRt.Run(gen_fib_coro_noret(15, gen_ret), gen_ret);
+    bhl.spike.clr.BhlRuntime.Run(gen_fib_coro_noret(15, gen_ret), gen_ret);
   }
 
   [Benchmark]
   public void FibonacciGenCoroNoPoolGuard()
   {
-    bhl.spike.clr.BhlRt.Run(gen_fib_coro_nopool(15, gen_ret), gen_ret);
+    bhl.spike.clr.BhlRuntime.Run(gen_fib_coro_nopool(15, gen_ret), gen_ret);
   }
 
   [Benchmark]
   public void FibonacciGenCoroLongVal()
   {
-    bhl.spike.clr.BhlRt.Run(gen_fib_coro_longval(15, gen_ret), gen_ret);
+    bhl.spike.clr.BhlRuntime.Run(gen_fib_coro_longval(15, gen_ret), gen_ret);
   }
 
   //NOTE: the same frame again, but shaped exactly as the emitter shapes one - the factory
   //      is a method of its own, the temps are fields, the exit value is the base's double
-  public sealed class FibSMFull : bhl.spike.clr.BhlRt.Coro
+  public sealed class FibSMFull : bhl.spike.clr.BhlRuntime.Coro
   {
     public long v_x;
     public FibSMFull __co4;
     public long __v5;
     public FibSMFull __co6;
     public long __v7;
-    public bhl.spike.clr.BhlRt.Ret __ret;
+    public bhl.spike.clr.BhlRuntime.Ret __ret;
     public int __state;
     public bool __pooled;
     public FibSMFull __next;
 
     public static FibSMFull __Get()
     {
-      var c = bhl.spike.clr.BhlRt.CoroPool<FibSMFull>.head;
+      var c = bhl.spike.clr.BhlRuntime.CoroPool<FibSMFull>.head;
       if(c == null) return new FibSMFull();
-      bhl.spike.clr.BhlRt.CoroPool<FibSMFull>.head = c.__next;
+      bhl.spike.clr.BhlRuntime.CoroPool<FibSMFull>.head = c.__next;
       c.__next = null;
       return c;
     }
 
-    public static FibSMFull fib(long v_x, bhl.spike.clr.BhlRt.Ret __ret = null)
+    public static FibSMFull fib(long v_x, bhl.spike.clr.BhlRuntime.Ret __ret = null)
     {
       var __sm = __Get();
       __sm.__state = 0;
@@ -534,15 +534,15 @@ public class BenchFibonacciAssorted : BHL_TestBase
       __pooled = true;
       if(__co4 != null) { __co4.Dispose(); __co4 = null; }
       if(__co6 != null) { __co6.Dispose(); __co6 = null; }
-      __next = bhl.spike.clr.BhlRt.CoroPool<FibSMFull>.head;
-      bhl.spike.clr.BhlRt.CoroPool<FibSMFull>.head = this;
+      __next = bhl.spike.clr.BhlRuntime.CoroPool<FibSMFull>.head;
+      bhl.spike.clr.BhlRuntime.CoroPool<FibSMFull>.head = this;
     }
   }
 
   [Benchmark]
   public void FibonacciHandPooledSMFull()
   {
-    var r = new bhl.spike.clr.BhlRt.Ret();
+    var r = new bhl.spike.clr.BhlRuntime.Ret();
     var c = FibSMFull.fib(15, r);
     while(c.MoveNext())
     {}

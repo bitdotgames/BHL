@@ -161,7 +161,7 @@ public class CsEmitter : AST_Visitor
   //      they belong to
   List<string> _pending = new List<string>();
 
-  const string RT = "bhl.spike.clr.BhlRt";
+  const string RT = "bhl.spike.clr.BhlRuntime";
 
   public static string Emit(AST_Module ast, string class_name = "BhlScript", Namespace ns = null,
     NativeManifest manifest = null)
@@ -239,7 +239,7 @@ public class CsEmitter : AST_Visitor
   void EmitNativeBindings()
   {
     //NOTE: with nothing to resolve the generated code needs nothing from bhl at all - no
-    //      method taking a Types, so the output stands on BhlRt alone
+    //      method taking a Types, so the output stands on BhlRuntime alone
     if(_natives.Count == 0 && _typerefs.Count == 0)
       return;
 
