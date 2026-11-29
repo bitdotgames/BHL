@@ -239,6 +239,13 @@ public static class BhlRt
     return (ok, v);
   }
 
+  //NOTE: an 'any' holds nothing when its Val was never given one
+  public static bool IsNull(Val v)
+  {
+    return v.type == null || (v.obj == null && v.type != Types.String &&
+      v.type != Types.Int && v.type != Types.Float && v.type != Types.Bool);
+  }
+
   //NOTE: 'as' out of an 'any' - the value when it fits, null when it doesn't, which C# can't
   //      ask of a Val
   public static T As<T>(Val v)

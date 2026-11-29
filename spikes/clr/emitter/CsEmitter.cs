@@ -1625,7 +1625,30 @@ public class CsEmitter : AST_Visitor
   //      ToVal has an overload per BHL type and an identity one for a Val already
   string AsAny(IType target, string expr)
   {
+    //NOTE: BHL takes a plain func where a coro one is wanted - the caller still steps a
+    //      Coro, so it gets one that is finished already and carrying the value
+    if(target is FuncSignature want && want.attribs.HasFlag(FuncSignatureAttrib.Coro) &&
+       _popped_type is FuncSignature have &&
+       !have.attribs.HasFlag(FuncSignatureAttrib.Coro))
+    {
+      var ps = new List<string>();
+      for(int i = 0; i < want.arg_types.Count; ++i)
+        ps.Add("__c" + i);
+
+      string call = expr + "(" + string.Join(", ", ps) + ")";
+      var rt = have.return_type.Get();
+      string body = rt == Types.Void ? "{ " + call + "; return " + RT + ".Done(); }"
+        : TypedReturn(rt) != null ? RT + ".DoneT(" + call + ")" : RT + ".Done(" + call + ")";
+
+      return "((" + TypeOf(target) + ")((" + string.Join(", ", ps) + ") => " + body + "))";
+    }
+
     if(target != Types.Any)
+      return expr;
+
+    //NOTE: a nil needs no conversion - C# takes 'default' as whatever it is assigned to,
+    //      and asking ToVal would not know which overload was meant
+    if(expr == "default")
       return expr;
 
     //NOTE: an object's Val needs the BHL type to tag it with, which only the value's own
@@ -1992,7 +2015,7 @@ public class CsEmitter : AST_Visitor
       call_args.Add("v_" + Ident(fs.TryGetArg(i).name));
 
     Push("(" + string.Join(", ", ps) + ") => " +
-      mk + "(" + string.Join(", ", call_args) + ")");
+      mk + "(" + string.Join(", ", call_args) + ")", fs.signature);
   }
 
   public override void DoVisit(AST_LambdaDecl ast)
@@ -2069,7 +2092,7 @@ public class CsEmitter : AST_Visitor
     --_indent;
     Line("};");
 
-    Push(name);
+    Push(name, fs.signature);
   }
 
   public override void DoVisit(AST_GetFuncAddr ast)
@@ -2629,6 +2652,14 @@ public class CsEmitter : AST_Visitor
     {
       bool nil_lhs = IsNil(ast.children[0]);
       var other = StaticTypeOf(ast.children[nil_lhs ? 1 : 0]);
+
+      //NOTE: an 'any' is a Val, and whether it holds anything is a question for the Val
+      if((nil_lhs || IsNil(ast.children[1])) && other == Types.Any)
+      {
+        Push("(" + RT + ".IsNull(" + (nil_lhs ? rhs : lhs) + "))");
+        return;
+      }
+
       if((nil_lhs || IsNil(ast.children[1])) && other != null && IsStruct(other))
       {
         Push("(" + (nil_lhs ? rhs : lhs) + ".Equals(default(" + TypeOf(other) + ")))");
