@@ -526,6 +526,40 @@ public class TestCLREmitter : BHL_TestBase
     ", "test");
   }
 
+  //NOTE: a string doesn't fit in the Coro's double, and a caller holding only a Coro - a
+  //      virtual method or a func pointer - still has to read it
+  [Fact]
+  public void TestCoroReturningWhatTheValCannotCarry()
+  {
+    AssertSameTrace(@"
+    class Base {
+      coro virtual func string get() {
+        yield()
+        return ""b""
+      }
+    }
+
+    class Derived : Base {
+      coro override func string get() {
+        yield()
+        yield()
+        return ""d""
+      }
+    }
+
+    coro func string run(Base b) {
+      return yield b.get()
+    }
+
+    coro func test() {
+      Base a = new Base
+      Base d = new Derived
+      trace((yield run(a)) + "";"")
+      trace((yield run(d)) + "";"")
+    }
+    ", "test");
+  }
+
   [Fact]
   public void TestCoroMethodThroughInterface()
   {

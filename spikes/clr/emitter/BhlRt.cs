@@ -36,6 +36,13 @@ public static class BhlRt
   //NOTE: the free list head for one generated state machine class. It lives here rather than
   //      as a static of the generated class because a [ThreadStatic] in the dynamically loaded
   //      assembly measured ~2.5x slower to reach
+  //NOTE: what the double can't carry rides here, still reachable through a base reference -
+  //      a virtual coro method or a func pointer hands back a frame class the caller can't name
+  public abstract class Coro<T> : Coro
+  {
+    public T __valt;
+  }
+
   public static class CoroPool<T> where T : Coro
   {
     [ThreadStatic]

@@ -643,6 +643,15 @@ public class CsEmitter : AST_Visitor
            t is EnumSymbolScript || t is EnumSymbolNative;
   }
 
+  //NOTE: through a base reference the frame class has no name, but Coro<T> does
+  string CoroResult(IType ret, string co, bool concrete)
+  {
+    string t = TypedReturn(ret);
+    if(t == null)
+      return FromNum(ret, co + ".__val");
+    return concrete ? co + ".__valt" : "((" + RT + ".Coro<" + t + ">)" + co + ").__valt";
+  }
+
   string TypedReturn(IType t)
   {
     return t == null || t == Types.Void || CarriedByVal(t) ? null : TypeOf(t);
@@ -898,7 +907,8 @@ public class CsEmitter : AST_Visitor
     _indent = _cls_indent;
 
     //NOTE: sealed so the JIT can devirtualize MoveNext at a call site that knows the class
-    Line("public sealed class " + sm.cls + " : " + RT + ".Coro");
+    Line("public sealed class " + sm.cls + " : " + RT + ".Coro" +
+      (sm.ret_typed != null ? "<" + sm.ret_typed + ">" : ""));
     Line("{");
     ++_indent;
     foreach(var f in sm.fields)
@@ -907,8 +917,6 @@ public class CsEmitter : AST_Visitor
       Line("public " + parent.cls + " __p;");
     if(sm.holder_cls != null)
       Line("public " + sm.holder_cls + " __h;");
-    if(sm.ret_typed != null)
-      Line("public " + sm.ret_typed + " __valt;");
     //NOTE: a branch never gets one, but it shares the exit path that writes through it
     Line("public " + RT + ".Ret __ret;");
     Line("public int __state;");
@@ -1771,7 +1779,7 @@ public class CsEmitter : AST_Visitor
     if(ret != Types.Void)
     {
       v = SMField(TypeOf(ret), "__v" + (_tmp++), null, true);
-      Line(v + " = " + FromNum(ret, co + ".__val") + ";");
+      Line(v + " = " + CoroResult(ret, co, false) + ";");
     }
     Line(co + ".Dispose(); " + co + " = null;");
 
@@ -1869,7 +1877,7 @@ public class CsEmitter : AST_Visitor
       {
         var rt = fs.GetReturnType();
         v = SMField(TypeOf(rt), "__v" + (_tmp++), null, true);
-        Line(v + " = " + FromNum(rt, co + ".__val") + ";");
+        Line(v + " = " + CoroResult(rt, co, false) + ";");
       }
       Line(co + ".Dispose(); " + co + " = null;");
 
@@ -2071,15 +2079,10 @@ public class CsEmitter : AST_Visitor
       //NOTE: the value has to be copied out before Dispose, the next call reuses the frame
       var crt = fs.GetReturnType();
       string v = null;
-      if(TypedReturn(crt) != null)
+      if(crt != Types.Void)
       {
         v = SMField(TypeOf(crt), "__v" + (_tmp++), null, true);
-        Line(v + " = " + co + ".__valt;");
-      }
-      else if(crt != Types.Void)
-      {
-        v = SMField(TypeOf(crt), "__v" + (_tmp++), null, true);
-        Line(v + " = " + FromNum(crt, co + ".__val") + ";");
+        Line(v + " = " + CoroResult(crt, co, true) + ";");
       }
       Line(co + ".Dispose(); " + co + " = null;");
 

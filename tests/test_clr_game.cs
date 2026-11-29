@@ -156,18 +156,19 @@ public class TestCLRGame : BHL_TestBase
           if(!(m is FuncSymbolNative || m is FieldSymbol))
             continue;
 
-          if(cs.GetMembers(m.name).Length > 0 ||
-             (cs.BaseType != null && HasInherited(cs, m.name)))
+          int args = (m as FuncSymbol)?.GetTotalArgsNum() ?? 0;
+          if(HasMember(cs, m.name, args))
           {
             manifest.Add(path + "." + m.name, NativeManifest.Kind.Member, null, m.name,
-              CastsOfMember(cs, m.name));
+              CastsOfMember(cs, m.name, args));
             ++plain;
             continue;
           }
 
           IMethodSymbol helper = null;
+          int want = args + 1;
           if(statics.TryGetValue(m.name, out var cands))
-            helper = cands.FirstOrDefault(h =>
+            helper = cands.FirstOrDefault(h => h.Parameters.Length == want &&
               probe.ClassifyConversion(cs, h.Parameters[0].Type).IsImplicit);
 
           if(helper != null)
@@ -213,6 +214,15 @@ public class TestCLRGame : BHL_TestBase
     _o.WriteLine($"lines: {src.Split('\n').Length}, errors: {errs.Count} (+{all.Count - errs.Count} from unresolved types)");
     foreach(var g in errs.GroupBy(d => d.Id).OrderByDescending(g => g.Count()).Take(8))
       _o.WriteLine($"  {g.Count(),5}  {g.Key}: {g.First().GetMessage()}");
+
+    var dump = Environment.GetEnvironmentVariable("BHL_GAME_DUMP");
+    if(dump != null)
+    {
+      var lines = src.Split('\n');
+      foreach(var d in errs.Where(d => d.Id == dump).Take(30))
+        _o.WriteLine($"  @{d.Location.GetLineSpan().StartLinePosition.Line+1}: " +
+          lines[d.Location.GetLineSpan().StartLinePosition.Line].Trim());
+    }
   }
 
   static string CastOf(ITypeSymbol t)
@@ -238,7 +248,9 @@ public class TestCLRGame : BHL_TestBase
     return l.Any(c => c != null) ? l : null;
   }
 
-  static string[] CastsOfMember(INamedTypeSymbol cs, string name)
+  //NOTE: the BHL symbol's own arity is the only way to tell which overload was bound - a
+  //      SetLocalPosition(Vector3) bound as one arg is not the SetLocalPosition(x, y, z)
+  static string[] CastsOfMember(INamedTypeSymbol cs, string name, int args)
   {
     ISymbol found = null;
     for(var t = cs; t != null; t = t.BaseType)
@@ -256,17 +268,26 @@ public class TestCLRGame : BHL_TestBase
     if(found is IPropertySymbol pr)
       return CastOf(pr.Type) == null ? null : new[] { CastOf(pr.Type) };
     if(found is IMethodSymbol me)
-      return CastsOf(me.Parameters);
+      return me.Parameters.Length == args ? CastsOf(me.Parameters) : null;
     return null;
   }
 
-  static bool HasInherited(INamedTypeSymbol t, string name)
+  //NOTE: the name alone isn't the member - an overload of a different arity is a different
+  //      binding, and taking it hides the self-arg helper the declaration really meant
+  static bool Fits(ISymbol s, int args)
   {
-    for(var b = t.BaseType; b != null; b = b.BaseType)
-      if(b.GetMembers(name).Length > 0)
+    if(s is IMethodSymbol m)
+      return m.Parameters.Length == args;
+    return args == 0 && (s is IFieldSymbol || s is IPropertySymbol);
+  }
+
+  static bool HasMember(INamedTypeSymbol t, string name, int args)
+  {
+    for(var b = t; b != null; b = b.BaseType)
+      if(b.GetMembers(name).Any(s => Fits(s, args)))
         return true;
     foreach(var i in t.AllInterfaces)
-      if(i.GetMembers(name).Length > 0)
+      if(i.GetMembers(name).Any(s => Fits(s, args)))
         return true;
     return false;
   }
