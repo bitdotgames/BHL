@@ -143,6 +143,73 @@ public class TestCLRCSharp
     Assert.Equal(new[] { "in", "out" }, log);
   }
 
+  // What a gameplay script looks like written this way - a tutorial step that shows a hint
+  // until the player taps or the step times out, cleaning up whichever way it ends.
+  static async Coro ShowHint(List<string> log)
+  {
+    using var _ = new Defer(() => log.Add("hide hint"));
+    log.Add("show hint");
+    //NOTE: never finishes on its own - whoever wins the paral ends it
+    while(true)
+      await Coro.Yield();
+  }
+
+  static async Coro WaitTap(List<string> log, int after)
+  {
+    for(int i = 0; i < after; ++i)
+      await Coro.Yield();
+    log.Add("tapped");
+  }
+
+  static async Coro Timeout(List<string> log, int frames)
+  {
+    for(int i = 0; i < frames; ++i)
+      await Coro.Yield();
+    log.Add("timed out");
+  }
+
+  static async Coro TutorialStep(List<string> log, int tap_at)
+  {
+    using var _ = new Defer(() => log.Add("step done"));
+
+    await Paral.Any(
+      ShowHint(log),
+      WaitTap(log, tap_at),
+      Timeout(log, 5));
+  }
+
+  //NOTE: whether a branch can be written where it stands, instead of being lifted into a
+  //      method of its own - which is what BHL's paral block gives for free
+  [Fact]
+  public void AParalBranchCanBeWrittenInline()
+  {
+    var log = new List<string>();
+    var fast = new int[1];
+
+    Func<Coro> inline = async () =>
+    {
+      using var _ = new Defer(() => log.Add("inline cleanup"));
+      log.Add("inline start");
+      while(true)
+        await Coro.Yield();
+    };
+
+    Drive(new Paral(false, Counts(2, fast), inline()));
+    Assert.Equal(new[] { "inline start", "inline cleanup" }, log);
+  }
+
+  [Fact]
+  public void TutorialStepEndsOnWhicheverComesFirst()
+  {
+    var tapped = new List<string>();
+    Drive(TutorialStep(tapped, 2));
+    Assert.Equal(new[] { "show hint", "tapped", "hide hint", "step done" }, tapped);
+
+    var timed_out = new List<string>();
+    Drive(TutorialStep(timed_out, 99));
+    Assert.Equal(new[] { "show hint", "timed out", "hide hint", "step done" }, timed_out);
+  }
+
   //NOTE: run with -v detailed to see the numbers, the asserts only guard correctness
   [Fact]
   public void Perf()

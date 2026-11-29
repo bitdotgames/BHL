@@ -276,6 +276,11 @@ public sealed class Paral : Node
 
   public Paral(bool all, params Node[] kids) { _all = all; _kids = kids; }
 
+  //NOTE: the branches are already running when they get here - calling a coro starts it, the
+  //      way BHL's paral does. A branch that needs statements of its own is an async lambda
+  public static Paral Any(params Node[] kids) { return new Paral(false, kids); }
+  public static Paral All(params Node[] kids) { return new Paral(true, kids); }
+
   public override bool Done { get { return _done; } }
 
   //NOTE: so a caller can keep the node and its branch array across runs
