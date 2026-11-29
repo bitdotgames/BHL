@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 
 namespace bhl.spike.csharp
@@ -115,6 +116,14 @@ public sealed class Runner<TSM> : IRunner where TSM : IAsyncStateMachine
 public sealed class Coro : Node
 {
   internal IRunner runner;
+
+  //NOTE: what Coro.Defer registered, run in reverse when this one ends - however it ends.
+  //      The list is kept across pool trips so a steady state allocates nothing for it
+  List<Action> _defers;
+
+  //NOTE: which coro is being stepped, so Defer knows where to register. One driver, one
+  //      thread - a plain static read is a couple of nanoseconds on a path that resumes
+  internal static Coro current;
   internal Node awaiting;
   internal bool suspend;
   internal bool done;
@@ -167,13 +176,48 @@ public sealed class Coro : Node
 
   public override bool Done { get { return done; } }
 
+  //NOTE: 'defer' without a block or a name - it belongs to the coro, not to a C# scope, so
+  //      several in one body are fine where two 'using var _' would not even compile
+  public static void Defer(Action a)
+  {
+    var c = current;
+    if(c == null)
+      throw new InvalidOperationException("Coro.Defer outside a coro");
+    if(c._defers == null)
+      c._defers = new List<Action>();
+    c._defers.Add(a);
+  }
+
+  void Throw()
+  {
+    if(error == null)
+      return;
+    var e = error;
+    error = null;
+    throw e;
+  }
+
+  internal void RunDefers()
+  {
+    if(_defers == null || _defers.Count == 0)
+      return;
+    for(int i = _defers.Count; i-- > 0;)
+      _defers[i]();
+    _defers.Clear();
+  }
+
   internal void AwaitNode(Node n) { awaiting = n; }
   internal void Suspend() { suspend = true; }
 
   public override bool Tick()
   {
+    //NOTE: a coro that threw before it ever suspended is done on arrival - reporting that
+    //      only on a step it never gets would lose the exception entirely
     if(done)
+    {
+      Throw();
       return false;
+    }
 
     //NOTE: a bare yield costs the frame it was reached in, so the resume is the next tick
     if(suspend)
@@ -186,11 +230,22 @@ public sealed class Coro : Node
       awaiting = null;
       fin.Release();
     }
-    runner.MoveNext();
+    Step();
 
-    if(done && error != null)
-      throw error;
+    if(done)
+      Throw();
     return !done;
+  }
+
+  //shortcut: no try/finally around the marker - an exception out of MoveNext leaves it stale,
+  //          and the next Step overwrites it. The builder catches inside the body, so the only
+  //          way out is a throw the driver is unwinding from anyway
+  internal void Step()
+  {
+    var prev = current;
+    current = this;
+    runner.MoveNext();
+    current = prev;
   }
 
   //NOTE: a branch paral dropped. The child goes first so its defers run innermost first,
@@ -212,9 +267,10 @@ public sealed class Coro : Node
     {
       bool prev = _cancelling;
       _cancelling = true;
-      try { runner.MoveNext(); }
+      try { Step(); }
       finally { _cancelling = prev; }
     }
+    RunDefers();
     done = true;
   }
 
@@ -234,18 +290,20 @@ public struct CoroBuilder
   public void Start<TSM>(ref TSM sm) where TSM : IAsyncStateMachine
   {
     //NOTE: the runner holds the state machine, so stepping it steps the stored one - driving
-    //      the local would leave the stored copy at state zero and run the first step twice
+    //      the local would leave the stored copy at state zero and run the first step twice.
+    //      Through Step like every other resume, so Coro.Defer works before the first yield
     _coro.runner = Runner<TSM>.Rent(ref sm);
-    _coro.runner.MoveNext();
+    _coro.Step();
   }
 
   public void SetStateMachine(IAsyncStateMachine sm) {}
-  public void SetResult() { _coro.done = true; }
+  public void SetResult() { _coro.RunDefers(); _coro.done = true; }
   //NOTE: a cancellation is how the coro was told to stop, not a failure to report
   public void SetException(Exception e)
   {
     if(!(e is Cancelled))
       _coro.error = e;
+    _coro.RunDefers();
     _coro.done = true;
   }
 

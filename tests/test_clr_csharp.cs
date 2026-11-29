@@ -132,6 +132,20 @@ public class TestCLRCSharp
       log.Where(x => x != "tick").ToArray());
   }
 
+  //NOTE: two in one scope - 'using var _' twice would be a duplicate name, so whatever the
+  //      form is it has to allow more than one
+  [Fact]
+  public void TwoDefersInOneScopeRunInReverse()
+  {
+    var log = new List<string>();
+    {
+      using var a = new Defer(() => log.Add("first"));
+      using var b = new Defer(() => log.Add("second"));
+      log.Add("body");
+    }
+    Assert.Equal(new[] { "body", "second", "first" }, log);
+  }
+
   [Fact]
   public void DeferRunsOnTheWayOut()
   {
@@ -147,7 +161,7 @@ public class TestCLRCSharp
   // until the player taps or the step times out, cleaning up whichever way it ends.
   static async Coro ShowHint(List<string> log)
   {
-    using var _ = new Defer(() => log.Add("hide hint"));
+    Coro.Defer(() => log.Add("hide hint"));
     log.Add("show hint");
     //NOTE: never finishes on its own - whoever wins the paral ends it
     while(true)
@@ -170,7 +184,7 @@ public class TestCLRCSharp
 
   static async Coro TutorialStep(List<string> log, int tap_at)
   {
-    using var _ = new Defer(() => log.Add("step done"));
+    Coro.Defer(() => log.Add("step done"));
 
     await Paral.Any(
       ShowHint(log),
@@ -196,6 +210,27 @@ public class TestCLRCSharp
 
     Drive(new Paral(false, Counts(2, fast), inline()));
     Assert.Equal(new[] { "inline start", "inline cleanup" }, log);
+  }
+
+  //NOTE: several in one body, which is the thing 'using var _' cannot do at all
+  [Fact]
+  public void SeveralDefersInOneCoroRunInReverse()
+  {
+    var log = new List<string>();
+    var fast = new int[1];
+
+    Func<Coro> body = async () =>
+    {
+      Coro.Defer(() => log.Add("first"));
+      Coro.Defer(() => log.Add("second"));
+      Coro.Defer(() => log.Add("third"));
+      log.Add("body");
+      while(true)
+        await Coro.Yield();
+    };
+
+    Drive(Paral.Any(Counts(1, fast), body()));
+    Assert.Equal(new[] { "body", "third", "second", "first" }, log);
   }
 
   [Fact]
