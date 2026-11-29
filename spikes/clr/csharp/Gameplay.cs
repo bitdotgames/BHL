@@ -402,7 +402,10 @@ public readonly struct Defer : IDisposable
 // Coro.Defer is the one to reach for inside a coro: no scope at all, and it survives being
 // cancelled. Calling it from a plain helper would attach to whatever coro is running up the
 // stack and fire when *that* ends, which is why these are named apart.
-public struct Defers : IDisposable
+//
+//NOTE: a ref struct, so it cannot be copied into a field, a lambda or another frame - two
+//      copies would run the cleanups twice and hand the same list back to the pool twice
+public ref struct Defers
 {
   [ThreadStatic] static Stack<List<Action>> _pool;
   List<Action> _list;
