@@ -84,21 +84,31 @@ public class TestCLRGame : BHL_TestBase
     var declared = new Dictionary<string, INamedTypeSymbol>();
     //NOTE: a Bind folder sits next to the generated bindings of whichever project wrote them,
     //      so they are found through those rather than named outright
+    //NOTE: a declaration is wherever someone wrote one - they are not gathered in a folder,
+    //      so the file saying '[Bhl..]' at all is the only way to find them
     var decl_files = new List<string>();
-    foreach(var d in bind_srcs.Select(f => Path.GetDirectoryName(f)).Distinct())
+    foreach(var root in new[] { Path.Combine(game, "unity/Assets"),
+      Path.Combine(game, "composer/vendor") })
     {
-      for(string up = d; up != null; up = Path.GetDirectoryName(up))
+      if(!Directory.Exists(root))
+        continue;
+      foreach(var f in Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories))
       {
-        var cand = Path.GetFileName(up) == "Bind" ? up : Path.Combine(up, "Bind");
-        if(Directory.Exists(cand))
-          decl_files.AddRange(Directory.GetFiles(cand, "*.cs", SearchOption.AllDirectories)
-            //NOTE: what the generator wrote, which is the thing being replaced here
-            .Where(f => !f.Contains(Path.DirectorySeparatorChar + "Auto")));
-        if(Path.GetFileName(up) == "bhl" || Path.GetFileName(up) == "Runtime")
-          break;
+        //NOTE: what the generator wrote, which is the thing being replaced here
+        //NOTE: '/dotnet/' is another host's bindings - the ATF runner binds its own names,
+        //      which the game declares in BHL instead
+        if(f.Contains(Path.DirectorySeparatorChar + "Auto") || f.Contains("autobind") ||
+           f.Contains("/Library/") || f.Contains("/Temp/") || f.Contains("/obj/") ||
+           f.Contains("/dotnet/") || f.Contains("/template/"))
+          continue;
+        var text = File.ReadAllText(f);
+        if(text.Contains("[BhlBind") || text.Contains("[BhlClass") ||
+           text.Contains("[BhlInterface"))
+          decl_files.Add(f);
       }
     }
     decl_files = decl_files.Distinct().ToList();
+    _o.WriteLine($"declaration files: {decl_files.Count}");
     //NOTE: what each BHL symbol is in C#, straight from the declaration the generator reads
     var bound = new Dictionary<string, NativeManifest.Entry>();
     {
@@ -152,6 +162,93 @@ public class TestCLRGame : BHL_TestBase
 
     var ts = new Types();
     proj.LoadBindings()?.Register(ts);
+
+    //NOTE: the same symbol table built from the declarations alone - what the front end would
+    //      have with no bindings DLL at all. Measured against the registered one rather than
+    //      used, until it says the same things
+    {
+      var dts = DeclBindings.Build(decl_files, game_refs, out var db,
+        Environment.GetEnvironmentVariable("BHL_GAME_CONF_NS") ?? "BitGames.Autogen");
+      int want = 0, got = 0, same_sig = 0;
+      var missing = new List<string>();
+      void Cmp(Namespace a, Namespace b)
+      {
+        foreach(var sym in a)
+        {
+          if(sym is Namespace c) { Cmp(c, b); continue; }
+          if(!(sym is FuncSymbolNative || sym is ClassSymbolNative ||
+               sym is EnumSymbolNative || sym is InterfaceSymbolNative))
+            continue;
+          ++want;
+          var mine = b.Resolve(sym.name);
+          if(mine == null)
+          {
+            missing.Add(sym.GetType().Name + " " + sym.name);
+            continue;
+          }
+          ++got;
+          if(sym is FuncSymbolNative fa && mine is FuncSymbolNative fb &&
+             fa.GetTotalArgsNum() == fb.GetTotalArgsNum() &&
+             fa.GetReturnType()?.GetName() == fb.GetReturnType()?.GetName())
+            ++same_sig;
+          else if(!(sym is FuncSymbolNative))
+            ++same_sig;
+        }
+      }
+      Cmp(ts.ns, dts.ns);
+      _o.WriteLine($"decl-built Types: {got}/{want} symbols, {same_sig} with a matching shape;" +
+        $" {db.unresolved.Count} C# types unresolved, {db.warnings.Count} warnings");
+      foreach(var w in db.warnings)
+        _o.WriteLine($"  warning {w}");
+      foreach(var g in missing.GroupBy(x => x.Split(' ')[0])
+        .OrderByDescending(g => g.Count()))
+        _o.WriteLine($"  missing {g.Count(),5} {g.Key}: " +
+          string.Join(", ", g.Select(x => x.Split(' ')[1]).Take(8)));
+
+      //NOTE: the only measurement that counts - whether the game's own code type checks
+      //      against a symbol table nothing registered
+      var dhub = CompileErrorsHub.MakeEmpty();
+      var dprocs = new Dictionary<string, ANTLR_Processor>();
+      foreach(var f in files)
+      {
+        FileImports imps;
+        using(var st = File.OpenRead(f))
+          imps = CompilationExecutor.ParseWorker.ParseMaybeImports(proj.inc_path, f, st);
+        var mdl = new bhl.ModuleDeclared(proj.inc_path.FilePath2ModuleName(f, true), f);
+        using(var st = File.OpenRead(f))
+          dprocs[f] = ANTLR_Processor.ParseAndMakeProcessor(mdl, imps, st, dts, dhub, null, out _);
+      }
+      var dbundle = new ProjectCompilationStateBundle(dts);
+      dbundle.file2proc = dprocs;
+      dbundle.file2cached = null;
+      ANTLR_Processor.ProcessAll(dbundle);
+
+      //NOTE: the hub is shared, so a module carries every module's errors - the ones that
+      //      name it are its own
+      int dclean = 0;
+      var dkinds = new List<string>();
+      foreach(var f in files)
+      {
+        var own = dprocs[f].result.errors.Where(e => e.text.StartsWith(f)).ToList();
+        if(own.Count == 0)
+          ++dclean;
+        foreach(var e in own)
+          dkinds.Add(e.text);
+      }
+      //NOTE: an error naming no module would not be counted above, so it is counted here
+      var all_errs = files.SelectMany(f => dprocs[f].result.errors.Select(e => e.text))
+        .Distinct().ToList();
+      var dd = dkinds.Distinct().ToList();
+      _o.WriteLine($"decl-built front end: {all_errs.Count} distinct errors in all");
+      foreach(var e in all_errs.Except(dkinds).Take(10))
+        _o.WriteLine($"    unattributed: {e}");
+      _o.WriteLine($"decl-built front end: {dclean}/{files.Count} modules naming no error");
+      foreach(var g in all_errs.GroupBy(x => System.Text.RegularExpressions.Regex
+        .Replace(x, "'[^']*'", "'..'")).OrderByDescending(g => g.Count()).Take(6))
+        _o.WriteLine($"  {g.Count(),5}  {g.Key}");
+      foreach(var e in dd.Where(x => !x.Contains("not resolved")).Take(20))
+        _o.WriteLine($"    {e}");
+    }
 
     var hub = CompileErrorsHub.MakeEmpty();
     var procs = new Dictionary<string, ANTLR_Processor>();
