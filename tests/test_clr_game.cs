@@ -329,8 +329,11 @@ public class TestCLRGame : BHL_TestBase
     return null;
   }
 
+  //NOTE: a struct field is read through Unsafe.Unbox, which is marshalling and not the
+  //      binding's payload
   static readonly string[] PLUMBING = { "exec", "dv", "dv_self", "args_info", "v", "ctx",
-    "CoroutinePool", "types", "cl", "fn", "global::UnityBHL.BindConv", "UnityBHL.BindConv" };
+    "CoroutinePool", "types", "cl", "fn", "global::UnityBHL.BindConv", "UnityBHL.BindConv",
+    "System.Runtime.CompilerServices.Unsafe", "Unsafe" };
 
   static NativeManifest.Entry PayloadOf(Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax body)
   {
@@ -361,15 +364,14 @@ public class TestCLRGame : BHL_TestBase
   }
 
   //NOTE: 'var f = (VFX)ctx.obj; f.dead = v.bval;' - the member is whatever is read off the
-  //      instance the shim cast out of the Val
+  //      instance the shim took out of the Val, by a cast or by unboxing a struct in place
   static NativeManifest.Entry FieldPayloadOf(Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax body)
   {
     string self = null;
     foreach(var v in body.DescendantNodes()
       .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax>())
     {
-      var cast = v.Initializer?.Value as Microsoft.CodeAnalysis.CSharp.Syntax.CastExpressionSyntax;
-      if(cast != null && cast.Expression.ToString().EndsWith("ctx.obj"))
+      if(v.Initializer != null && v.Initializer.Value.ToString().Contains("ctx.obj"))
         self = v.Identifier.Text;
     }
     if(self == null)
