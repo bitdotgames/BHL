@@ -312,23 +312,7 @@ public class CsEmitter : AST_Visitor
     _out.Append(new string(' ', _indent * 2)).Append(s).Append('\n');
   }
 
-  //NOTE: an expression is a string, and what it is a string of matters at a few places - a
-  //      widening into an 'any' can't be spelled without it. The type rides alongside, null
-  //      wherever nobody has needed it yet
-  Stack<IType> _expr_types = new Stack<IType>();
-  IType _popped_type;
-
-  void Push(string e, IType t = null)
-  {
-    _exprs.Push(e);
-    _expr_types.Push(t);
-  }
-
-  string Pop()
-  {
-    _popped_type = _expr_types.Pop();
-    return _exprs.Pop();
-  }
+  string Pop() { return _exprs.Pop(); }
 
   //NOTE: a value still on the stack when a body ends is one nobody consumed, and the emitter
   //      would drop it without a word - which is how a call made for its side effect went
@@ -347,7 +331,7 @@ public class CsEmitter : AST_Visitor
     if(_exprs.Count == 0)
       throw new NotSupported("'" + what + "' without a value to assign - " +
         "a preceding node pushed nothing");
-    return Pop();
+    return _exprs.Pop();
   }
 
   //NOTE: the foreach lowering keeps a map's enumerator in a var typed 'any', the way the VM
@@ -376,13 +360,6 @@ public class CsEmitter : AST_Visitor
     return kv != null && kv.Count == 2 ? kv : null;
   }
 
-  //NOTE: what to construct, where TypeOf says what to declare
-  string NewOf(IType t)
-  {
-    return t is ArrayTypeSymbol a && a.item_type.Get() == Types.Any
-      ? "List<bhl.Val>" : TypeOf(t);
-  }
-
   string TypeOf(IType t)
   {
     if(t == null || t == Types.Void) return "void";
@@ -394,11 +371,7 @@ public class CsEmitter : AST_Visitor
     if(t == Types.Type) return "bhl.IType";
     //NOTE: an 'any' is whatever a Val holds, kept as the Val rather than unpacked
     if(t == Types.Any) return "bhl.Val";
-    //NOTE: a []any may be a view of a typed array - the same list BHL would have widened,
-    //      not a copy of it - so it is named by the interface both shapes satisfy
-    if(t is ArrayTypeSymbol arr)
-      return arr.item_type.Get() == Types.Any
-        ? "IList<bhl.Val>" : "List<" + TypeOf(arr.item_type.Get()) + ">";
+    if(t is ArrayTypeSymbol arr) return "List<" + TypeOf(arr.item_type.Get()) + ">";
     if(MapKV(t) is TupleType ekv)
       return "Dictionary<" + TypeOf(ekv[0].Get()) + ", " + TypeOf(ekv[1].Get()) +
         ">.Enumerator";
@@ -1003,7 +976,6 @@ public class CsEmitter : AST_Visitor
     var saved_conts = _cont_labels;
     var saved_floors = _defer_floors;
     var saved_exprs = _exprs;
-    var saved_expr_types = _expr_types;
     //NOTE: a frame reaches the holder through its own __h field, not through the enclosing
     //      func's local, so neither that map nor the enclosing declarations carry inside
     bool saved_plain = _in_plain_lambda;
@@ -1020,7 +992,6 @@ public class CsEmitter : AST_Visitor
     _cont_labels = new Stack<string>();
     _defer_floors = new Stack<int>();
     _exprs = new Stack<string>();
-    _expr_types = new Stack<IType>();
 
 
     //NOTE: the body is emitted first because only then is the field list known
@@ -1188,7 +1159,6 @@ public class CsEmitter : AST_Visitor
     _held = saved_held;
     _aliases = saved_aliases;
     _exprs = saved_exprs;
-    _expr_types = saved_expr_types;
     _defer_floors = saved_floors;
     _cont_labels = saved_conts;
     _break_labels = saved_breaks;
@@ -1231,7 +1201,7 @@ public class CsEmitter : AST_Visitor
         var no = Pop();
         var yes = Pop();
         var cond_v = Pop();
-        Push("(" + cond_v + " ? " + yes + " : " + no + ")");
+        _exprs.Push("(" + cond_v + " ? " + yes + " : " + no + ")");
         return;
       }
       throw new NotSupported("a ternary whose branches need statements");
@@ -1534,7 +1504,7 @@ public class CsEmitter : AST_Visitor
       string sf = StaticFieldOf(fld);
       if(sf != null)
       {
-        Push(sf);
+        _exprs.Push(sf);
         return;
       }
 
@@ -1542,13 +1512,10 @@ public class CsEmitter : AST_Visitor
       var fe = EntryOf(fld);
       if(fld.scope is MapTypeSymbol && fld.name == "$Enumerator")
         _enum_read = fld.type.Get();
-      Push(AsBhl(fld.type.Get(), Pop() + "." + MemberName(fld), fe?.ret != null),
-        fld.type.Get());
+      _exprs.Push(AsBhl(fld.type.Get(), Pop() + "." + MemberName(fld), fe?.ret != null));
       return;
     }
-    Push(ast.symbol.name == "this" ? ThisRef() : Name(ast.symbol),
-      ast.symbol is VariableSymbol rvs
-        ? (_retyped.TryGetValue(rvs, out var rt2) ? rt2 : rvs.type.Get()) : null);
+    _exprs.Push(ast.symbol.name == "this" ? ThisRef() : Name(ast.symbol));
   }
 
   //NOTE: a module level var becomes a field of the static class, a local stays a local
@@ -1588,15 +1555,7 @@ public class CsEmitter : AST_Visitor
   //      ToVal has an overload per BHL type and an identity one for a Val already
   string AsAny(IType target, string expr)
   {
-    if(target == Types.Any)
-      return RT + ".ToVal(" + expr + ")";
-
-    //NOTE: a typed array widened to a []any stays the same list, seen through a view
-    if(target is ArrayTypeSymbol ta && ta.item_type.Get() == Types.Any &&
-       _popped_type is ArrayTypeSymbol fa && fa.item_type.Get() != Types.Any)
-      return RT + ".AsAnyList(" + expr + ")";
-
-    return expr;
+    return target == Types.Any ? RT + ".ToVal(" + expr + ")" : expr;
   }
 
   //NOTE: a native field's C# type may be narrower than the BHL one it was bound as
@@ -1880,7 +1839,7 @@ public class CsEmitter : AST_Visitor
     for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
       call_args.Add("v_" + Ident(fs.TryGetArg(i).name));
 
-    Push("(" + string.Join(", ", ps) + ") => " +
+    _exprs.Push("(" + string.Join(", ", ps) + ") => " +
       mk + "(" + string.Join(", ", call_args) + ")");
   }
 
@@ -1931,13 +1890,11 @@ public class CsEmitter : AST_Visitor
     //NOTE: its own stack - the body is emitted inline, and whatever the caller already pushed
     //      for the surrounding call must not be reachable from inside it
     var saved_exprs = _exprs;
-    var saved_expr_types = _expr_types;
     var saved_alias = _aliases;
     var saved_breaks = _break_labels;
     var saved_conts = _cont_labels;
     bool was_plain = _in_plain_lambda;
     _exprs = new Stack<string>();
-    _expr_types = new Stack<IType>();
     _aliases = alias;
     _break_labels = new Stack<string>();
     _cont_labels = new Stack<string>();
@@ -1951,21 +1908,20 @@ public class CsEmitter : AST_Visitor
     _break_labels = saved_breaks;
     _aliases = saved_alias;
     _exprs = saved_exprs;
-    _expr_types = saved_expr_types;
     _in_coro = was_coro;
     _ret_type = was_ret;
 
     --_indent;
     Line("};");
 
-    Push(name);
+    _exprs.Push(name);
   }
 
   public override void DoVisit(AST_GetFuncAddr ast)
   {
     var fs = (FuncSymbol)ast.symbol;
     //NOTE: a method group needs the target type spelled out to become a delegate here
-    Push("((" + TypeOf(fs.signature) + ")" + FnName(fs) + ")");
+    _exprs.Push("((" + TypeOf(fs.signature) + ")" + FnName(fs) + ")");
   }
 
   public override void DoVisit(AST_CallFuncPtrVar ast)
@@ -1991,7 +1947,7 @@ public class CsEmitter : AST_Visitor
     if(sig.return_type.Get() == Types.Void)
       Line(call + ";");
     else
-      Push(call);
+      _exprs.Push(call);
   }
 
   void EmitPtrCall(AST_Tree ast, string target, FuncSignature sig)
@@ -2017,7 +1973,7 @@ public class CsEmitter : AST_Visitor
     if(sig.return_type.Get() == Types.Void)
       Line(call + ";");
     else
-      Push(call);
+      _exprs.Push(call);
   }
 
   //NOTE: a native takes its instance off the stack like an argument, pushed first
@@ -2074,7 +2030,7 @@ public class CsEmitter : AST_Visitor
     Line(co + ".Dispose(); " + co + " = null;");
 
     if(v != null)
-      Push(v);
+      _exprs.Push(v);
   }
 
   //////////////////////////////// classes and arrays
@@ -2122,7 +2078,7 @@ public class CsEmitter : AST_Visitor
 
   public override void DoVisit(AST_New ast)
   {
-    Push("new " + NewOf(ast.type) + "()", ast.type);
+    _exprs.Push("new " + TypeOf(ast.type) + "()");
   }
 
   public override void DoVisit(AST_Index ast)
@@ -2138,7 +2094,7 @@ public class CsEmitter : AST_Visitor
     if(ast.is_write)
       Line(at + " = " + Pop() + ";");
     else
-      Push(at);
+      _exprs.Push(at);
   }
 
   public override void DoVisit(AST_CallMethod ast)
@@ -2157,7 +2113,7 @@ public class CsEmitter : AST_Visitor
       EmitNativeCoro(nco, ast.cargs_bits);
 
       if(nco.GetReturnType() != Types.Void)
-        Push(ReadNativeValue(nco.GetReturnType()));
+        _exprs.Push(ReadNativeValue(nco.GetReturnType()));
       return;
     }
 
@@ -2186,7 +2142,7 @@ public class CsEmitter : AST_Visitor
       Line(co + ".Dispose(); " + co + " = null;");
 
       if(v != null)
-        Push(v);
+        _exprs.Push(v);
       return;
     }
 
@@ -2220,10 +2176,10 @@ public class CsEmitter : AST_Visitor
         for(int i = 0; i < ntup.Count; ++i)
           vals.Add(ReadNativeValue(ntup[i].Get()));
         for(int i = ntup.Count; i-- > 0;)
-          Push(vals[i]);
+          _exprs.Push(vals[i]);
         return;
       }
-      Push(ReadNativeValue(nrt));
+      _exprs.Push(ReadNativeValue(nrt));
       return;
     }
 
@@ -2235,8 +2191,8 @@ public class CsEmitter : AST_Visitor
       if(_sm != null)
         pv = SMField(pt, pv, null, true);
       Line((_sm != null ? "" : pt + " ") + pv + " = " + inst + ".Current;");
-      Push(pv + ".Value");
-      Push(pv + ".Key");
+      _exprs.Push(pv + ".Value");
+      _exprs.Push(pv + ".Key");
       return;
     }
 
@@ -2244,7 +2200,7 @@ public class CsEmitter : AST_Visitor
     //      way, the rest carry the same name
     if(fs.scope is MapTypeSymbol && args.Length == 1 && fs.name == "Contains")
     {
-      Push("(" + inst + ".ContainsKey(" + args[0] + "))");
+      _exprs.Push("(" + inst + ".ContainsKey(" + args[0] + "))");
       return;
     }
     if(fs.scope is MapTypeSymbol && args.Length == 1 && fs.name == "TryGet")
@@ -2261,14 +2217,14 @@ public class CsEmitter : AST_Visitor
     }
     if(fs.scope is ArrayTypeSymbol && args.Length == 1 && fs.name == "At")
     {
-      Push(inst + "[(int)(" + args[0] + ")]");
+      _exprs.Push(inst + "[(int)(" + args[0] + ")]");
       return;
     }
 
     //NOTE: a string's At is C#'s indexer and BHL hands back a string, not a char
     if(fs.scope is StringSymbol && fs.name == "At")
     {
-      Push(inst + "[(int)(" + args[0] + ")].ToString()");
+      _exprs.Push(inst + "[(int)(" + args[0] + ")].ToString()");
       return;
     }
 
@@ -2304,7 +2260,7 @@ public class CsEmitter : AST_Visitor
     else if(fs.GetReturnType() is TupleType mtup)
       PushTuple(call, mtup);
     else
-      Push(AsBhl(fs.GetReturnType(), call, e?.ret != null));
+      _exprs.Push(AsBhl(fs.GetReturnType(), call, e?.ret != null));
   }
 
   public override void DoVisit(AST_JsonArr ast)
@@ -2343,7 +2299,7 @@ public class CsEmitter : AST_Visitor
           : RT + ".ToVal(" + items[i] + ")";
       }
 
-    Push("new " + NewOf(ast.type) + "() { " + string.Join(", ", items) + " }", ast.type);
+    _exprs.Push("new " + TypeOf(ast.type) + "() { " + string.Join(", ", items) + " }");
   }
 
   public override void DoVisit(AST_JsonArrAddItem ast) {}
@@ -2354,15 +2310,15 @@ public class CsEmitter : AST_Visitor
   {
     switch(ast.type)
     {
-      case ConstType.INT:  Push(((long)ast.nval).ToString()); break;
-      case ConstType.FLT:  Push(ast.nval.ToString(System.Globalization.CultureInfo.InvariantCulture) + "d"); break;
-      case ConstType.BOOL: Push(ast.nval == 1 ? "true" : "false"); break;
+      case ConstType.INT:  _exprs.Push(((long)ast.nval).ToString()); break;
+      case ConstType.FLT:  _exprs.Push(ast.nval.ToString(System.Globalization.CultureInfo.InvariantCulture) + "d"); break;
+      case ConstType.BOOL: _exprs.Push(ast.nval == 1 ? "true" : "false"); break;
       //NOTE: a BHL string may hold newlines and backslashes, which can't go into the source
       //      as they are
-      case ConstType.STR:  Push(Quote(ast.sval)); break;
+      case ConstType.STR:  _exprs.Push(Quote(ast.sval)); break;
       //NOTE: a native class may be a C# struct, which no null fits - 'default' is the one
       //      spelling that works for both and takes its type from where it lands
-      case ConstType.NIL:  Push("default"); break;
+      case ConstType.NIL:  _exprs.Push("default"); break;
       default: throw new NotSupported("literal " + ast.type);
     }
   }
@@ -2466,19 +2422,19 @@ public class CsEmitter : AST_Visitor
       var other = StaticTypeOf(ast.children[nil_lhs ? 1 : 0]);
       if((nil_lhs || IsNil(ast.children[1])) && other != null && IsStruct(other))
       {
-        Push("(" + (nil_lhs ? rhs : lhs) + ".Equals(default(" + TypeOf(other) + ")))");
+        _exprs.Push("(" + (nil_lhs ? rhs : lhs) + ".Equals(default(" + TypeOf(other) + ")))");
         return;
       }
     }
 
-    Push("(" + lhs + " " + OpOf(ast.type) + " " + rhs + ")");
+    _exprs.Push("(" + lhs + " " + OpOf(ast.type) + " " + rhs + ")");
   }
 
   public override void DoVisit(AST_UnaryOpExp ast)
   {
     VisitChildren(ast);
     var v = Pop();
-    Push(ast.type == EnumUnaryOp.NOT ? "(!" + v + ")" : "(-" + v + ")");
+    _exprs.Push(ast.type == EnumUnaryOp.NOT ? "(!" + v + ")" : "(-" + v + ")");
   }
 
   public override void DoVisit(AST_TypeCast ast)
@@ -2496,7 +2452,7 @@ public class CsEmitter : AST_Visitor
     var from = ast.children.Count == 1 ? StaticTypeOf(ast.children[0]) : null;
     if(from == Types.Any && ast.type != Types.Any)
     {
-      Push(
+      _exprs.Push(
         //NOTE: '(string)' of an any is a conversion of whatever it holds, not a read of its
         //      string
         ast.type == Types.String ? RT + ".ToStr(" + v + ")" :
@@ -2510,13 +2466,13 @@ public class CsEmitter : AST_Visitor
     //NOTE: BHL's (bool) of a number is whether it is zero, which C# won't cast
     if(ast.type == Types.Bool && from != null && (from == Types.Int || from == Types.Float))
     {
-      Push("((" + v + ") != 0)");
+      _exprs.Push("((" + v + ") != 0)");
       return;
     }
 
     //NOTE: BHL's (string) converts, C#'s cast from a number doesn't compile
     //NOTE: widening into an 'any' is a conversion, not a cast
-    Push(
+    _exprs.Push(
       t == "string" ? RT + ".ToStr(" + v + ")" :
       t == "bhl.Val" ? RT + ".ToVal(" + v + ")" :
       "((" + t + ")" + v + ")");
@@ -2569,12 +2525,12 @@ public class CsEmitter : AST_Visitor
       if(crt is TupleType ctup2)
       {
         for(int i = ctup2.Count; i-- > 0;)
-          Push(v + ".Item" + (i + 1));
+          _exprs.Push(v + ".Item" + (i + 1));
         return;
       }
 
       if(v != null)
-        Push(v);
+        _exprs.Push(v);
       return;
     }
 
@@ -2584,7 +2540,7 @@ public class CsEmitter : AST_Visitor
     else if(fs.GetReturnType() is TupleType tup)
       PushTuple(call, tup);
     else
-      Push(call);
+      _exprs.Push(call);
   }
 
   //NOTE: args go onto the borrowed stack in declaration order, which is the order the binding
@@ -2622,7 +2578,7 @@ public class CsEmitter : AST_Visitor
       if(nfs.GetReturnType() == Types.Void)
         Line(call + ";");
       else
-        Push(AsBhl(nfs.GetReturnType(), call, mi.ret != null));
+        _exprs.Push(AsBhl(nfs.GetReturnType(), call, mi.ret != null));
       return;
     }
 
@@ -2652,11 +2608,11 @@ public class CsEmitter : AST_Visitor
       for(int i = 0; i < tup.Count; ++i)
         vals.Add(ReadNativeValue(tup[i].Get()));
       for(int i = tup.Count; i-- > 0;)
-        Push(vals[i]);
+        _exprs.Push(vals[i]);
       return;
     }
 
-    Push(ReadNativeValue(rt));
+    _exprs.Push(ReadNativeValue(rt));
   }
 
   //NOTE: read out immediately - the next native call reuses the stack slot
@@ -2690,7 +2646,7 @@ public class CsEmitter : AST_Visitor
 
     Line((_sm != null ? "" : "var ") + v + " = " + call + ";");
     for(int i = tup.Count; i-- > 0;)
-      Push(v + ".Item" + (i + 1));
+      _exprs.Push(v + ".Item" + (i + 1));
   }
 
   public override void DoVisit(AST_PopValue ast)
@@ -2803,7 +2759,7 @@ public class CsEmitter : AST_Visitor
   public override void DoVisit(AST_TypeAs ast)
   {
     VisitChildren(ast);
-    Push("(" + Pop() + " as " + TypeOf(ast.type) + ")");
+    _exprs.Push("(" + Pop() + " as " + TypeOf(ast.type) + ")");
   }
   public override void DoVisit(AST_TypeIs ast)
   {
@@ -2812,9 +2768,9 @@ public class CsEmitter : AST_Visitor
     //NOTE: an 'any' is a Val, and C#'s 'is' would ask what the Val is rather than what it
     //      holds - which is always no
     if(ast.children.Count == 1 && StaticTypeOf(ast.children[0]) == Types.Any)
-      Push(RT + ".Is(" + v + ", " + TypeRef(ast.type) + ")");
+      _exprs.Push(RT + ".Is(" + v + ", " + TypeRef(ast.type) + ")");
     else
-      Push("(" + v + " is " + TypeOf(ast.type) + ")");
+      _exprs.Push("(" + v + " is " + TypeOf(ast.type) + ")");
   }
   //NOTE: the VM pushes the type symbol itself, so this does too - the field is filled by
   //      __BindNatives, since generated code has no symbols of its own
@@ -2828,7 +2784,7 @@ public class CsEmitter : AST_Visitor
       f = "__t" + _typerefs.Count;
       _typerefs[path] = f;
     }
-    Push(f);
+    _exprs.Push(f);
   }
 
 
@@ -2849,7 +2805,7 @@ public class CsEmitter : AST_Visitor
       string val = Pop();
       inits.Add(member + " = " + (fld != null ? FieldVal(fld, val) : val));
     }
-    Push("new " + NewOf(ast.type) + "() { " + string.Join(", ", inits) + " }", ast.type);
+    _exprs.Push("new " + TypeOf(ast.type) + "() { " + string.Join(", ", inits) + " }");
   }
 
 
@@ -2881,7 +2837,7 @@ public class CsEmitter : AST_Visitor
     while(_exprs.Count >= before + 2)
       Take();
 
-    Push("new " + NewOf(ast.type) + "() { " + string.Join(", ", pairs) + " }", ast.type);
+    _exprs.Push("new " + TypeOf(ast.type) + "() { " + string.Join(", ", pairs) + " }");
   }
   public override void DoVisit(AST_JsonMapAddItem ast) {}
   public override void DoVisit(AST_JsonPair ast) { VisitChildren(ast); }
