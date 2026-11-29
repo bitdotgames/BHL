@@ -163,11 +163,16 @@ public class TestCLREmitterPerf : BHL_TestBase
     Assert.Equal(HandNatives(N), gen(N));
     Assert.Equal(HandNatives(N), vm.Execute(fs, N).Pop().num);
 
-    //NOTE: the same script again, but through a reflected C# method rather than a binding
+    //NOTE: the same script again, with a manifest saying what the native is in C# - which is
+    //      what makes the generated code call it outright instead of through the stack
     var un_ts = new Types();
     BhlNatives.Register(un_ts, typeof(Unbound));
     var un_res = Parse(NATIVES, un_ts).result;
-    var un_src = CsEmitter.Emit(un_res.ast, "BhlScript", un_res.module.ns);
+    var un_manifest = new NativeManifest();
+    un_manifest.Add("nat_add", NativeManifest.Kind.Func,
+      typeof(Unbound).FullName.Replace("+", "."), "nat_add");
+    var un_src = CsEmitter.Emit(un_res.ast, "BhlScript", un_res.module.ns, un_manifest);
+    Assert.Contains("Unbound.nat_add(", un_src);
     var un_t = TestCLREmitter.CompileCs(un_src).GetType("BhlScript");
     TestCLREmitter.BindNatives(un_t, un_ts);
     var un_gen = (Func<long, double>)un_t.GetMethod("test").CreateDelegate(typeof(Func<long, double>));
