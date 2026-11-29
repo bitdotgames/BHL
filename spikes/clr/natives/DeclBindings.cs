@@ -20,6 +20,10 @@ public class DeclBindings
   //NOTE: every C# type a signature named and nothing could be made of - the measure of what
   //      the declarations do not yet say
   public readonly HashSet<string> unresolved = new HashSet<string>();
+  //NOTE: which C# type each BHL name was built from - two assemblies can hold a namesake,
+  //      and only the thing that bound it knows which one it meant
+  public readonly Dictionary<string, INamedTypeSymbol> types =
+    new Dictionary<string, INamedTypeSymbol>();
 
   Types _ts;
   CSharpCompilation _comp;
@@ -146,6 +150,7 @@ public class DeclBindings
         }
         _ts.ns.Define(en);
         _bhl[t] = en;
+        types[t.Name] = t;
       }
       foreach(var c in ns.GetNamespaceMembers())
         Walk(c);
@@ -206,6 +211,7 @@ public class DeclBindings
         NEW);
       _ts.ns.Define(cl);
       _bhl[t] = cl;
+      types[t.Name] = t;
       made.Add((t, cl));
       _made.Add((t, cl));
     }
@@ -342,6 +348,7 @@ public class DeclBindings
     d.implements = implements;
     _ts.ns.Define(d.sym);
     _bhl[d.cs] = d.sym;
+    types[d.name] = d.cs;
   }
 
   //NOTE: BHL wants every interface method on the class itself; the declaration leaves it to

@@ -266,6 +266,7 @@ public class TestCLRGame : BHL_TestBase
 
     var manifest = new NativeManifest();
     int plain = 0, self_arg = 0, unknown = 0, read = 0, globals = 0;
+    var guessed = new List<string>();
     void Walk(Namespace ns)
     {
       foreach(var sym in ns)
@@ -301,8 +302,10 @@ public class TestCLRGame : BHL_TestBase
           continue;
 
         string path = ScopeExtensions.GetFullTypePath((Symbol)sym).ToString();
+        //NOTE: what built the symbol knows which C# type it meant; the rest is a guess by
+        //      name, which two assemblies can both answer
         INamedTypeSymbol cs;
-        if(!declared.TryGetValue(sym.name, out cs))
+        if(!db.types.TryGetValue(sym.name, out cs) && !declared.TryGetValue(sym.name, out cs))
           by_name.TryGetValue(sym.name, out cs);
         manifest.Add(path, NativeManifest.Kind.Type,
           cs != null ? cs.ToDisplayString() : "Missing." + sym.name, null,
@@ -318,7 +321,14 @@ public class TestCLRGame : BHL_TestBase
 
           int args = (m as FuncSymbol)?.GetTotalArgsNum() ?? 0;
 
-          if(bound.TryGetValue(sym.name + "." + m.name, out var b))
+          //NOTE: a member declared on a base belongs to the base's declaration - BHL
+          //      inherits it, and what it is in C# is inherited with it
+          NativeManifest.Entry b = null;
+          foreach(var anc in Ancestry(sym))
+            if(bound.TryGetValue(anc + "." + m.name, out b))
+              break;
+
+          if(b != null)
           {
             //NOTE: a shim calls an extension method as if it were the instance's own, which
             //      it is not once the usings are gone - this spells out the static
@@ -381,11 +391,17 @@ public class TestCLRGame : BHL_TestBase
           {
             manifest.Add(path + "." + m.name, NativeManifest.Kind.Member, null, m.name);
             ++unknown;
+            guessed.Add(path + "." + m.name + "\t" + (m is FieldSymbol ? "field" : "func") +
+              "\t" + cs.ToDisplayString());
           }
         }
       }
     }
     Walk(ts.ns);
+    foreach(var g in guessed.GroupBy(x => x.Split('\t')[2])
+      .OrderByDescending(g => g.Count()).Take(10))
+      _o.WriteLine($"  guessed {g.Count(),4} on {g.Key}: " +
+        string.Join(", ", g.Select(x => x.Split('\t')[0].Split('.').Last()).Take(6)));
     _o.WriteLine($"globals: {globals}; members: {read} read, {plain} plain, {self_arg} self-arg, {unknown} guessed");
     _o.WriteLine($"with a result cast: {manifest.entries.Count(e => e.ret != null)}, " +
       $"with arg casts: {manifest.entries.Count(e => e.casts != null)}");
@@ -422,7 +438,7 @@ public class TestCLRGame : BHL_TestBase
     int outside = errs.Count(d => d.Id == "CS0122" || d.Id == "CS0012");
     _o.WriteLine($"lines: {src.Split('\n').Length}, errors: {errs.Count - outside}" +
       $" (+{outside} from the withheld bhl assembly," +
-      $" +{all.Count - errs.Count} from unresolved types)");
+      $" +{all.Count - errs.Count} from bhl's own Enumerator and FiberRef)");
     foreach(var g in errs.Where(d => d.Id != "CS0122" && d.Id != "CS0012")
       .GroupBy(d => d.Id + ": " + d.GetMessage())
       .OrderByDescending(g => g.Count()).Take(10))
@@ -445,6 +461,32 @@ public class TestCLRGame : BHL_TestBase
         for(int i = Math.Max(0, at - ctx); i <= Math.Min(lines.Length - 1, at + ctx); ++i)
           _o.WriteLine($"  {(i == at ? ">" : " ")}@{i+1}: {lines[i].Trim()}");
       }
+    }
+  }
+
+  //NOTE: the type itself first, then what it extends - a name is answered by the nearest
+  //      declaration that has it
+  static IEnumerable<string> Ancestry(Symbol s)
+  {
+    var seen = new HashSet<string>();
+    var queue = new Queue<Symbol>();
+    queue.Enqueue(s);
+    while(queue.Count > 0)
+    {
+      var at = queue.Dequeue();
+      if(at == null || !seen.Add(at.name))
+        continue;
+      yield return at.name;
+
+      if(at is ClassSymbol cl)
+      {
+        queue.Enqueue(cl.super_class);
+        for(int i = 0; i < cl.implements.Count; ++i)
+          queue.Enqueue(cl.implements[i]);
+      }
+      else if(at is InterfaceSymbol ifs)
+        for(int i = 0; i < ifs.inherits.Count; ++i)
+          queue.Enqueue(ifs.inherits[i]);
     }
   }
 
