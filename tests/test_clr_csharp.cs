@@ -146,6 +146,43 @@ public class TestCLRCSharp
     Assert.Equal(new[] { "body", "second", "first" }, log);
   }
 
+  //NOTE: a plain func, which is where BHL's defer also works - one 'using' and as many
+  //      cleanups as it likes
+  static void PlainWithDefers(List<string> log)
+  {
+    using var d = Defers.New();
+    d.Add(() => log.Add("first"));
+    d.Add(() => log.Add("second"));
+    log.Add("body");
+  }
+
+  [Fact]
+  public void APlainFuncDefersToo()
+  {
+    var log = new List<string>();
+    PlainWithDefers(log);
+    Assert.Equal(new[] { "body", "second", "first" }, log);
+
+    //NOTE: the scope's list comes back from a pool, so a second call must not see the first's
+    var again = new List<string>();
+    PlainWithDefers(again);
+    Assert.Equal(new[] { "body", "second", "first" }, again);
+  }
+
+  [Fact]
+  public void APlainFuncDefersEvenWhenItThrows()
+  {
+    var log = new List<string>();
+    Action boom = () =>
+    {
+      using var d = Defers.New();
+      d.Add(() => log.Add("cleanup"));
+      throw new InvalidOperationException("boom");
+    };
+    Assert.Throws<InvalidOperationException>(boom);
+    Assert.Equal(new[] { "cleanup" }, log);
+  }
+
   [Fact]
   public void DeferRunsOnTheWayOut()
   {

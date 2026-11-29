@@ -384,12 +384,45 @@ public sealed class Paral : Node
   }
 }
 
-//NOTE: BHL's defer is C#'s finally, which 'using' already spells
+//NOTE: one cleanup, for when that is all there is
 public readonly struct Defer : IDisposable
 {
   readonly Action _act;
   public Defer(Action act) { _act = act; }
   public void Dispose() { _act(); }
+}
+
+// A plain func defers too, and it has no coro to hang them on - so it makes a scope. One
+// 'using' however many cleanups, where 'using var _' twice is CS0128.
+//
+//   using var d = Defers.New();
+//   d.Add(() => a());
+//   d.Add(() => b());
+//
+// Coro.Defer is the one to reach for inside a coro: no scope at all, and it survives being
+// cancelled. Calling it from a plain helper would attach to whatever coro is running up the
+// stack and fire when *that* ends, which is why these are named apart.
+public struct Defers : IDisposable
+{
+  [ThreadStatic] static Stack<List<Action>> _pool;
+  List<Action> _list;
+
+  public static Defers New()
+  {
+    if(_pool == null)
+      _pool = new Stack<List<Action>>();
+    return new Defers() { _list = _pool.Count > 0 ? _pool.Pop() : new List<Action>() };
+  }
+
+  public void Add(Action a) { _list.Add(a); }
+
+  public void Dispose()
+  {
+    for(int i = _list.Count; i-- > 0;)
+      _list[i]();
+    _list.Clear();
+    _pool.Push(_list);
+  }
 }
 
 }
