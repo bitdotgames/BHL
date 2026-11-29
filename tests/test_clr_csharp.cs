@@ -183,6 +183,43 @@ public class TestCLRCSharp
     Assert.Equal(new[] { "cleanup" }, log);
   }
 
+  // A coro has Coro.Defer, which is better than a scope in every way - it survives being
+  // cancelled and needs no 'using'. Reaching for the plain func form inside one should not
+  // compile at all, and being a ref struct is what says so.
+  [Fact]
+  public void TheScopeFormCannotBeUsedInsideACoro()
+  {
+    const string src = @"
+using System;
+using System.Collections.Generic;
+using bhl.spike.csharp;
+class Probe
+{
+  static async Coro Bad(List<string> log)
+  {
+    using var d = Defers.New();
+    d.Add(() => log.Add(""x""));
+    await Coro.Yield();
+  }
+}";
+    var tree = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(src);
+    var refs = AppDomain.CurrentDomain.GetAssemblies()
+      .Where(a => !a.IsDynamic && !string.IsNullOrEmpty(a.Location))
+      .Select(a => Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(a.Location))
+      .Cast<Microsoft.CodeAnalysis.MetadataReference>();
+    var comp = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create("probe",
+      new[] { tree }, refs,
+      new Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(
+        Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary));
+
+    var ids = comp.GetDiagnostics()
+      .Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error)
+      .Select(d => d.Id).ToList();
+    //NOTE: 'cannot be declared in async methods' - the language enforces the split, so
+    //      nothing here has to
+    Assert.Contains("CS4012", ids);
+  }
+
   [Fact]
   public void DeferRunsOnTheWayOut()
   {
