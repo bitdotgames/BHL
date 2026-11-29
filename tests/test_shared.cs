@@ -710,7 +710,10 @@ public class BHL_TestBase
     //NOTE: every test that builds a VM from source carries a program with a known meaning -
     //      with BHL_CLR_DIFF set it goes through the emitter as well, see ClrDiff
     if(ClrDiff.on)
-      ClrDiff.Emitted(bhl, ts_fn);
+    {
+      ClrDiff.Emitted(bhl, ts_fn, defines);
+      ClrDiff.expect = true;
+    }
 
     return MakeVM(
       Compile(
@@ -726,6 +729,10 @@ public class BHL_TestBase
 
   public static VM MakeVM(bhl.ModuleDeclared orig_cm, Action<Types> ts_fn = null)
   {
+    if(ClrDiff.on && !ClrDiff.expect)
+      ClrDiff.Clear();
+    ClrDiff.expect = false;
+
     Types ts = new Types();
     ts_fn?.Invoke(ts);
 

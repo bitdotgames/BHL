@@ -2558,7 +2558,13 @@ public class CsEmitter : AST_Visitor
   public override void DoVisit(AST_TypeIs ast)
   {
     VisitChildren(ast);
-    _exprs.Push("(" + Pop() + " is " + TypeOf(ast.type) + ")");
+    string v = Pop();
+    //NOTE: an 'any' is a Val, and C#'s 'is' would ask what the Val is rather than what it
+    //      holds - which is always no
+    if(ast.children.Count == 1 && StaticTypeOf(ast.children[0]) == Types.Any)
+      _exprs.Push(RT + ".Is(" + v + ", " + TypeRef(ast.type) + ")");
+    else
+      _exprs.Push("(" + v + " is " + TypeOf(ast.type) + ")");
   }
   //NOTE: the VM pushes the type symbol itself, so this does too - the field is filled by
   //      __BindNatives, since generated code has no symbols of its own

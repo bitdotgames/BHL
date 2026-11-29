@@ -24,6 +24,16 @@ public static class ClrDiff
   public static bool run =
     Environment.GetEnvironmentVariable("BHL_CLR_DIFF_RUN") != null;
 
+  //NOTE: a VM built from an already compiled module is not the program that was emitted -
+  //      without this, an Execute on one is compared against whatever was emitted last
+  public static bool expect;
+
+  public static void Clear()
+  {
+    _gen = null;
+    _what = null;
+  }
+
   //NOTE: what the last MakeVM produced, for the Execute that follows it
   static Type _gen;
   static Types _ts;
@@ -38,12 +48,15 @@ public static class ClrDiff
 
   //NOTE: never throws into the test - a program the emitter can't do yet is an outcome, not
   //      a failure of the test that happened to carry it
-  public static void Emitted(string bhl, Action<Types> ts_fn)
+  public static void Emitted(string bhl, Action<Types> ts_fn, HashSet<string> defines)
   {
     _gen = null;
     _why = null;
-    _what = Short(string.Join(" ", bhl.Split('\n')
-      .Select(l => l.Trim()).Where(l => l.Length > 0).Take(3)));
+    //NOTE: enough to tell two tests apart, which three lines of a preamble do not
+    _what = string.Join(" | ", bhl.Split('\n')
+      .Select(l => l.Trim()).Where(l => l.Length > 0));
+    if(_what.Length > 400)
+      _what = _what.Substring(0, 400);
 
     string src = null;
     try
@@ -52,7 +65,7 @@ public static class ClrDiff
       ts_fn?.Invoke(ts);
       _ts = ts;
 
-      var res = new BHL_TestBase().Parse(bhl, ts).result;
+      var res = new BHL_TestBase().Parse(bhl, ts, defines: defines).result;
       if(res.errors.Count > 0)
       {
         Note("parse_errors");
@@ -170,7 +183,8 @@ public static class ClrDiff
       }
 
       Note(vm_res == cs_res ? "same" : "differs",
-        fn_name + " vm=" + vm_res + " cs=" + cs_res + "\t" + _what);
+        fn_name + "(" + string.Join(",", (args ?? new Val[0]).Select(a => Str(a))) + ")" +
+        " vm=" + vm_res + " cs=" + cs_res + "\t" + _what);
     }
     catch(Exception e)
     {

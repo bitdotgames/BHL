@@ -164,6 +164,10 @@ public static class BhlRt
   //NOTE: BHL's (string) cast, which C#'s Convert doesn't match for a bool - BHL says 1 and 0.
   //      Overloads rather than one object version, so the right one is picked at compile time
   //NOTE: widening into an 'any'
+  //NOTE: what an 'any' holds is a question only the Val can answer, and the VM answers it
+  //      the same way for its own 'is'
+  public static bool Is(Val v, IType t) { return Types.Is(v, t); }
+
   //NOTE: an 'any' is kept as the Val itself, so widening one is a no-op
   public static Val ToVal(Val v) { return v; }
   public static Val ToVal(IType v) { return Val.NewObj(v, Types.Type); }
