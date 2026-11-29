@@ -293,6 +293,26 @@ public class CsEmitter : AST_Visitor
     return _exprs.Pop();
   }
 
+  //NOTE: the foreach lowering keeps a map's enumerator in a var typed 'any', the way the VM
+  //      holds it in a Val - on this side it has a type of its own
+  Dictionary<Symbol, IType> _retyped = new Dictionary<Symbol, IType>();
+  IType _enum_read;
+
+  string TypeOfVar(VariableSymbol vs)
+  {
+    return TypeOf(_retyped.TryGetValue(vs, out var t) ? t : vs.type.Get());
+  }
+
+  //NOTE: a map's enumerator is a native class of its own, not defined in any scope - its
+  //      Current is what says which map it belongs to
+  static TupleType MapKV(IType t)
+  {
+    if(!(t is ClassSymbolNative en) || en.name != "Enumerator")
+      return null;
+    var kv = (en.Resolve("Current") as FuncSymbol)?.GetReturnType() as TupleType;
+    return kv != null && kv.Count == 2 ? kv : null;
+  }
+
   string TypeOf(IType t)
   {
     if(t == null || t == Types.Void) return "void";
@@ -305,6 +325,9 @@ public class CsEmitter : AST_Visitor
     //NOTE: an 'any' is whatever a Val holds, kept as the Val rather than unpacked
     if(t == Types.Any) return "bhl.Val";
     if(t is ArrayTypeSymbol arr) return "List<" + TypeOf(arr.item_type.Get()) + ">";
+    if(MapKV(t) is TupleType ekv)
+      return "Dictionary<" + TypeOf(ekv[0].Get()) + ", " + TypeOf(ekv[1].Get()) +
+        ">.Enumerator";
     if(t is ClassSymbolScript cs) return cs.name;
     //NOTE: a native type is simply itself - the generated code names the real C# type, from
     //      the symbol when it has one and from the manifest when it doesn't. A native
@@ -1361,6 +1384,8 @@ public class CsEmitter : AST_Visitor
     {
       //NOTE: the instance was pushed by a preceding sibling
       var fe = EntryOf(fld);
+      if(fld.scope is MapTypeSymbol && fld.name == "$Enumerator")
+        _enum_read = fld.type.Get();
       _exprs.Push(AsBhl(fld.type.Get(), Pop() + "." + MemberName(fld), fe?.ret != null));
       return;
     }
@@ -1378,6 +1403,11 @@ public class CsEmitter : AST_Visitor
     //      mentions it - these are all the ones whose name isn't already the C# one
     if(f.scope == Types.Type && f.name == "Name")
       return "GetName()";
+    //NOTE: a foreach over a map is lowered onto these two, which C# spells as calls
+    if(f.scope is MapTypeSymbol && f.name == "$Enumerator")
+      return "GetEnumerator()";
+    if(f.name == "Next" && MapKV(f.scope as IType) != null)
+      return "MoveNext()";
     if(f.scope is StringSymbol && f.name == "Count")
       return "Length";
 
@@ -1412,6 +1442,12 @@ public class CsEmitter : AST_Visitor
     }
 
     var vs = (VariableSymbol)ast.symbol;
+    if(_enum_read != null)
+    {
+      _retyped[vs] = _enum_read;
+      _enum_read = null;
+    }
+
     if(_held.ContainsKey(vs))
     {
       Line(Name(vs) + " = " + Pop(vs.name) + ";");
@@ -1420,14 +1456,14 @@ public class CsEmitter : AST_Visitor
     if(_sm != null && !(vs is GlobalVariableSymbol))
     {
       string f = ast.is_decl || !Known(vs)
-        ? SMField(TypeOf(vs.type.Get()), "v_" + Ident(vs.name), vs, true) : Name(vs);
+        ? SMField(TypeOfVar(vs), "v_" + Ident(vs.name), vs, true) : Name(vs);
       Line(f + " = " + Pop(vs.name) + ";");
       return;
     }
 
     bool first = !(vs is GlobalVariableSymbol) && !_locals.ContainsKey(vs);
     string nm = vs is GlobalVariableSymbol ? Name(vs) : DeclareLocal(vs);
-    Line((ast.is_decl || first ? Mods(vs) + TypeOf(vs.type.Get()) + " " : "") + nm + " = " +
+    Line((ast.is_decl || first ? Mods(vs) + TypeOfVar(vs) + " " : "") + nm + " = " +
       Pop(vs.name) + ";");
   }
 
@@ -1952,6 +1988,19 @@ public class CsEmitter : AST_Visitor
     if(fs.scope is ArrayTypeSymbol && args.Length > 0 &&
        (fs.name == "RemoveAt" || fs.name == "Insert"))
       args[0] = "(int)(" + args[0] + ")";
+
+    //NOTE: and the pair C#'s Current hands back is not a tuple
+    if(fs.name == "Current" && MapKV(fs.scope as IType) is TupleType ckv)
+    {
+      string pt = "KeyValuePair<" + TypeOf(ckv[0].Get()) + ", " + TypeOf(ckv[1].Get()) + ">";
+      string pv = "__kv" + (_tmp++);
+      if(_sm != null)
+        pv = SMField(pt, pv, null, true);
+      Line((_sm != null ? "" : pt + " ") + pv + " = " + inst + ".Current;");
+      _exprs.Push(pv + ".Value");
+      _exprs.Push(pv + ".Key");
+      return;
+    }
 
     //NOTE: a string's At is C#'s indexer and BHL hands back a string, not a char
     if(fs.scope is StringSymbol && fs.name == "At")

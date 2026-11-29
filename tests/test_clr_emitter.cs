@@ -1636,6 +1636,29 @@ public class TestCLREmitter : BHL_TestBase
     ", "test", 42);
   }
 
+  //NOTE: BHL lowers a foreach over a map onto $Enumerator/Next/Current, which C# spells as
+  //      GetEnumerator()/MoveNext()/Current and hands back a pair rather than a tuple
+  [Fact]
+  public void TestForeachOverAMap()
+  {
+    AssertSameTrace(@"
+    coro func test() {
+      [string]int m = []
+      m[""a""] = 1
+      m[""b""] = 2
+      m[""c""] = 3
+      int sum = 0
+      string keys = """"
+      foreach(string k, int v in m) {
+        keys = keys + k
+        sum = sum + v
+        yield()
+      }
+      trace(keys + "":"" + (string)sum)
+    }
+    ", "test");
+  }
+
   [Fact]
   public void TestMapLiteralAndLookup()
   {
