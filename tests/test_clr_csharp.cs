@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using Microsoft.CodeAnalysis.Diagnostics;
 using bhl.spike.csharp;
 using Xunit;
 using Xunit.Abstractions;
@@ -221,6 +222,85 @@ class Probe
     //NOTE: 'cannot be declared in async methods' - the language enforces the split, so
     //      nothing here has to
     Assert.Contains("CS4012", ids);
+  }
+
+  static List<string> Analyze(string body)
+  {
+    string src = @"
+using System;
+using System.Collections.Generic;
+using bhl.spike.csharp;
+class Probe
+{
+" + body + @"
+}";
+    var tree = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(src);
+    var refs = AppDomain.CurrentDomain.GetAssemblies()
+      .Where(a => !a.IsDynamic && !string.IsNullOrEmpty(a.Location))
+      .Select(a => Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(a.Location))
+      .Cast<Microsoft.CodeAnalysis.MetadataReference>();
+    var comp = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create("probe",
+      new[] { tree }, refs,
+      new Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(
+        Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary));
+
+    var withs = comp.WithAnalyzers(
+      System.Collections.Immutable.ImmutableArray.Create<DiagnosticAnalyzer>(
+        new DeferAnalyzer()));
+    return withs.GetAnalyzerDiagnosticsAsync().GetAwaiter().GetResult()
+      .Select(d => d.Id).ToList();
+  }
+
+  [Fact]
+  public void DeferInACoroIsFine()
+  {
+    Assert.Empty(Analyze(@"
+  static async Coro Ok(List<string> log)
+  {
+    Coro.Defer(() => log.Add(""x""));
+    await Coro.Yield();
+  }"));
+  }
+
+  [Fact]
+  public void DeferInAPlainFuncIsAnError()
+  {
+    Assert.Equal(new[] { DeferAnalyzer.ID }, Analyze(@"
+  static void Bad(List<string> log)
+  {
+    Coro.Defer(() => log.Add(""x""));
+  }"));
+  }
+
+  [Fact]
+  public void DeferInACoroLambdaIsFine()
+  {
+    Assert.Empty(Analyze(@"
+  static Func<Coro> Ok(List<string> log)
+  {
+    return async () =>
+    {
+      Coro.Defer(() => log.Add(""x""));
+      await Coro.Yield();
+    };
+  }"));
+  }
+
+  //NOTE: a plain local function inside a coro is the shape most likely to be written by
+  //      accident - the defer reads as if it belonged to the coro around it
+  [Fact]
+  public void DeferInAPlainLocalFuncInsideACoroIsAnError()
+  {
+    Assert.Equal(new[] { DeferAnalyzer.ID }, Analyze(@"
+  static async Coro Outer(List<string> log)
+  {
+    void Helper()
+    {
+      Coro.Defer(() => log.Add(""x""));
+    }
+    Helper();
+    await Coro.Yield();
+  }"));
   }
 
   [Fact]
