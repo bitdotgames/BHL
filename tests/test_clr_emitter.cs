@@ -528,6 +528,20 @@ public class TestCLREmitter : BHL_TestBase
 
   //NOTE: a string doesn't fit in the Coro's double, and a caller holding only a Coro - a
   //      virtual method or a func pointer - still has to read it
+  //NOTE: BHL's own string builtins are named for BHL, not for C# - Count is Length and At is
+  //      the indexer, which hands back a char where BHL wants a string
+  [Fact]
+  public void TestStringBuiltins()
+  {
+    AssertSameTrace(@"
+    coro func test() {
+      string s = ""hello""
+      int i = 1
+      trace(s.At(i) + "":"" + (string)s.Count + "":"" + (string)s.IndexOf(""ll""))
+    }
+    ", "test");
+  }
+
   [Fact]
   public void TestCoroReturningWhatTheValCannotCarry()
   {

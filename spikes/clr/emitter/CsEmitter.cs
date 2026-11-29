@@ -1911,6 +1911,13 @@ public class CsEmitter : AST_Visitor
        (fs.name == "RemoveAt" || fs.name == "Insert"))
       args[0] = "(int)(" + args[0] + ")";
 
+    //NOTE: a string's At is C#'s indexer and BHL hands back a string, not a char
+    if(fs.scope is StringSymbol && fs.name == "At")
+    {
+      _exprs.Push(inst + "[(int)(" + args[0] + ")].ToString()");
+      return;
+    }
+
     string call;
     switch(e?.KindOrDefault ?? NativeManifest.Kind.Member)
     {
