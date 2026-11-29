@@ -49,6 +49,51 @@ public static class BhlRt
     public static T head;
   }
 
+  //NOTE: a coroutine native is written against the VM's own protocol - it is ticked with an
+  //      ExecState until the status stops saying RUNNING and leaves its result on the stack,
+  //      which is a frame's MoveNext by another name
+  public sealed class NativeCoro : Coro
+  {
+    Coroutine _co;
+    public NativeCoro __next;
+
+    public static NativeCoro Get(Coroutine co)
+    {
+      var c = CoroPool<NativeCoro>.head;
+      if(c == null)
+        c = new NativeCoro();
+      else
+      {
+        CoroPool<NativeCoro>.head = c.__next;
+        c.__next = null;
+      }
+      c._co = co;
+      return c;
+    }
+
+    public override bool MoveNext()
+    {
+      //NOTE: a native that finished within its own call has no coroutine at all
+      if(_co == null)
+        return false;
+
+      Natives.exec.status = BHS.SUCCESS;
+      _co.Tick(Natives.exec);
+      return Natives.exec.status == BHS.RUNNING;
+    }
+
+    public override void Dispose()
+    {
+      if(_co != null)
+      {
+        CoroutinePool.Del(Natives.exec, _co);
+        _co = null;
+      }
+      __next = CoroPool<NativeCoro>.head;
+      CoroPool<NativeCoro>.head = this;
+    }
+  }
+
   //NOTE: a native binding is written against the VM's stack - it pops its args off exec.stack
   //      and pushes its result back. Generated code has no stack, so it borrows a real one.
   //      That way every existing binding keeps working with no second surface to maintain.
@@ -97,6 +142,13 @@ public static class BhlRt
       var co = n.cb(exec, new FuncArgsInfo(args_bits));
       if(co != null)
         throw new Exception("native '" + n.name + "' is a coroutine, not supported yet");
+    }
+
+    //NOTE: the same call, kept so the frame can tick it to the end
+    public static Coro MakeCoro(FuncSymbolNative n, uint args_bits)
+    {
+      exec.status = BHS.SUCCESS;
+      return NativeCoro.Get(n.cb(exec, new FuncArgsInfo(args_bits)));
     }
 
     public static void PushInt(double v) { exec.stack.Push(Val.NewInt(v)); }

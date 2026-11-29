@@ -280,6 +280,107 @@ public class TestCLRNativeTypes : BHL_TestBase
     Assert.Equal(vm_res, Convert.ToDouble(gen.GetMethod("test").Invoke(null, new object[] { 4L })));
   }
 
+  //NOTE: a native implemented as a VM coroutine - not a frame the emitter generated, so the
+  //      only way to run it is the VM's own protocol
+  class CoroCount : Coroutine
+  {
+    int left;
+    long acc;
+
+    public void Init(int n, long seed) { left = n; acc = seed; }
+
+    public override void Tick(VM.ExecState exec)
+    {
+      if(left > 0)
+      {
+        --left;
+        ++acc;
+        exec.status = BHS.RUNNING;
+        return;
+      }
+      exec.stack.Push(Val.NewInt(acc));
+    }
+
+    public override void Destruct(VM.ExecState exec) { left = 0; acc = 0; }
+  }
+
+  public class Ticker
+  {
+    public long seen;
+  }
+
+  static void BindCoroNatives(Types ts)
+  {
+    ts.ns.Define(new FuncSymbolNative(new Origin(), "count_ticks", FuncAttrib.Coro,
+      ts.T("int"), 0,
+      (VM.ExecState exec, FuncArgsInfo _) =>
+      {
+        int n = (int)exec.stack.PopRelease().num;
+        var co = CoroutinePool.New<CoroCount>(exec.vm);
+        co.Init(n, 0);
+        return co;
+      },
+      new FuncArgSymbol("n", ts.T("int"))
+    ));
+
+    var cl = new ClassSymbolNative(new Origin(), "Ticker", typeof(Ticker),
+      delegate(VM.ExecState exec, ref Val v, IType type) { v.SetObj(new Ticker(), type); }
+    );
+    ts.ns.Define(cl);
+
+    cl.Define(new FuncSymbolNative(new Origin(), "Count", FuncAttrib.Coro, ts.T("int"), 0,
+      (VM.ExecState exec, FuncArgsInfo _) =>
+      {
+        int n = (int)exec.stack.PopRelease().num;
+        var self = (Ticker)exec.stack.PopRelease().obj;
+        //NOTE: the instance has to have come off the stack for this to add up
+        self.seen = self.seen + n;
+        var co = CoroutinePool.New<CoroCount>(exec.vm);
+        co.Init(n, self.seen);
+        return co;
+      },
+      new FuncArgSymbol("n", ts.T("int"))
+    ));
+
+    cl.Setup();
+  }
+
+  [Fact]
+  public void TestCoroutineNative()
+  {
+    string script = @"
+    coro func int test() {
+      int a = yield count_ticks(3)
+      Ticker t = new Ticker
+      int b = yield t.Count(2)
+      int c = yield t.Count(4)
+      return a + b + c
+    }
+    ";
+
+    var ts = new Types();
+    BindCoroNatives(ts);
+    var res = Parse(script, ts, throw_errors: true).result;
+    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+
+    var vm = MakeVM(script, t => BindCoroNatives(t));
+    double vm_res = Execute(vm, "test").Stack.Pop().num;
+    CommonChecks(vm);
+
+    //NOTE: the bindings reach for the VM to pool their coroutines, the way a host's do
+    var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
+    TestCLREmitter.BindNatives(gen, ts);
+    BhlRt.Natives.vm = vm;
+
+    var ret = new BhlRt.Ret();
+    var co = (System.Collections.Generic.IEnumerator<BhlRt.Tick>)
+      gen.GetMethod("test").Invoke(null, new object[] { ret });
+    BhlRt.Run(co, ret);
+
+    Assert.Equal(17, vm_res);
+    Assert.Equal(vm_res, ret.val);
+  }
+
   public struct Slot { public long n; }
 
   static void BindSlot(Types ts)

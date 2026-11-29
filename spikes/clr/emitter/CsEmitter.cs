@@ -605,7 +605,8 @@ public class CsEmitter : AST_Visitor
   {
     return Contains(n, x =>
       x is AST_Yield || x is AST_Paral || x is AST_ParalAll ||
-      (x is AST_CallFunc c && c.symbol is FuncSymbolScript f && f.attribs.HasFlag(FuncAttrib.Coro)) ||
+      //NOTE: a native coro suspends the same way a script one does
+      (x is AST_CallFunc c && c.symbol is FuncSymbol f && f.attribs.HasFlag(FuncAttrib.Coro)) ||
       //NOTE: a method and a func pointer suspend just as much as a plain call does
       (x is AST_CallMethod m && m.symbol is FuncSymbol mf && mf.attribs.HasFlag(FuncAttrib.Coro)) ||
       (x is AST_CallFuncPtrVar pv && pv.symbol is VariableSymbol vs && IsCoroSig(vs.type.Get())) ||
@@ -1775,6 +1776,23 @@ public class CsEmitter : AST_Visitor
       _exprs.Push(call);
   }
 
+  //NOTE: a coro native has no frame class of its own - the VM's coroutine is ticked through
+  //      the borrowed ExecState and leaves its result on the stack like any other native
+  void EmitNativeCoro(FuncSymbolNative nfs, uint cargs_bits)
+  {
+    if(_sm == null)
+      throw new NotSupported("calling a coro native from a plain func");
+
+    string co = SMField(RT + ".Coro", "__co" + (_tmp++), null, true);
+    _sm.children.Add(co);
+    Line(co + " = " + RT + ".Natives.MakeCoro(" + NativeField(nfs) + ", " + cargs_bits + "u);");
+
+    string st = SMSuspend();
+    Line("__L" + st + ": ;");
+    Line("if(" + co + ".MoveNext()) { __state = " + st + "; return true; }");
+    Line(co + ".Dispose(); " + co + " = null;");
+  }
+
   //NOTE: the same stepping a direct coro call does, over a frame that came from elsewhere
   void EmitDriveCoro(string make, IType ret)
   {
@@ -1870,6 +1888,26 @@ public class CsEmitter : AST_Visitor
 
     //NOTE: the instance was pushed before the args
     var inst = Pop();
+
+    if(fs.attribs.HasFlag(FuncAttrib.Coro) && fs is FuncSymbolNative nco)
+    {
+      //NOTE: a native takes its instance off the stack like an argument, pushed first
+      Line(RT + ".Natives.PushObj(" + inst + ", " + TypeRef((IType)nco.scope) + ");");
+      for(int i = 0; i < args.Length; ++i)
+      {
+        var at = nco.TryGetArg(i).type.Get();
+        string push = PushOf(at);
+        Line(push != null
+          ? RT + ".Natives." + push + "(" + args[i] + ");"
+          : RT + ".Natives.PushObj(" + args[i] + ", " + TypeRef(at) + ");");
+      }
+
+      EmitNativeCoro(nco, ast.cargs_bits);
+
+      if(nco.GetReturnType() != Types.Void)
+        _exprs.Push(ReadNativeValue(nco.GetReturnType()));
+      return;
+    }
 
     if(fs.attribs.HasFlag(FuncAttrib.Coro))
     {
@@ -2181,7 +2219,10 @@ public class CsEmitter : AST_Visitor
         : RT + ".Natives.PushObj(" + args[i] + ", " + TypeRef(t) + ");");
     }
 
-    Line(RT + ".Natives.Call(" + NativeField(nfs) + ", " + cargs_bits + "u);");
+    if(nfs.attribs.HasFlag(FuncAttrib.Coro))
+      EmitNativeCoro(nfs, cargs_bits);
+    else
+      Line(RT + ".Natives.Call(" + NativeField(nfs) + ", " + cargs_bits + "u);");
 
     var rt = nfs.GetReturnType();
     if(rt == Types.Void)
