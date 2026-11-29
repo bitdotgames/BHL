@@ -37,6 +37,12 @@ public static class ClrDiff
   //NOTE: what the last MakeVM produced, for the Execute that follows it
   static Type _gen;
   static Types _ts;
+  //NOTE: the program itself, so the comparison can run it in a VM of its own - the test's VM
+  //      may have been poked at, run more than once, or share state with the test before it
+  static string _src;
+  static Action<Types> _ts_fn;
+  static HashSet<string> _defines;
+  static bool _busy;
   static string _why;
   //NOTE: enough of the program to find it again among a few thousand tests
   static string _what;
@@ -50,8 +56,14 @@ public static class ClrDiff
   //      a failure of the test that happened to carry it
   public static void Emitted(string bhl, Action<Types> ts_fn, HashSet<string> defines)
   {
+    if(_busy)
+      return;
+
     _gen = null;
     _why = null;
+    _src = bhl;
+    _ts_fn = ts_fn;
+    _defines = defines;
     //NOTE: enough to tell two tests apart, which three lines of a preamble do not
     _what = string.Join(" | ", bhl.Split('\n')
       .Select(l => l.Trim()).Where(l => l.Length > 0));
@@ -104,14 +116,31 @@ public static class ClrDiff
   //NOTE: the same entry point the VM just ran, with the same arguments
   public static void Ran(string fn_name, Val[] args, VM.Fiber fb)
   {
-    if(_gen == null || !run)
+    if(_gen == null || !run || _busy)
       return;
 
     //NOTE: only the first run of a program is a fair comparison - a second one starts from
-    //      whatever the first left in the module's variables, and the test may have reached
-    //      into the VM in between
+    //      whatever the first left in the module's variables
     var gen = _gen;
     _gen = null;
+
+    //NOTE: the test's own VM is not the reference - it may have been poked at before this
+    //      ran. A VM made here has seen nothing but the program
+    _busy = true;
+    try
+    {
+      var host = new BHL_TestBase();
+      fb = host.Execute(host.MakeVM(_src, _ts_fn, defines: _defines), fn_name, args);
+    }
+    catch(Exception e)
+    {
+      Note("vm_threw", Short(e.Message));
+      return;
+    }
+    finally
+    {
+      _busy = false;
+    }
 
     var m = gen.GetMethod(fn_name);
     if(m == null)

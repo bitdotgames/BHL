@@ -177,6 +177,16 @@ public class CsEmitter : AST_Visitor
         e.EmitInterfaces(m.ns);
       e.Visit(m.ast);
     }
+    //NOTE: a module's 'static func init()' is called when the module loads, which on this
+    //      side is the first touch of the class
+    var inits = new List<string>();
+    foreach(var m in modules)
+    {
+      var fs = m.ns?.Resolve("init") as FuncSymbolScript;
+      if(fs != null && fs.scope == m.ns && fs.attribs.HasFlag(FuncAttrib.Static))
+        inits.Add(e.FnName(fs));
+    }
+
     string body = e._out.ToString();
 
     //NOTE: a class captured into a buffer and never placed would leave the generated code
@@ -193,6 +203,18 @@ public class CsEmitter : AST_Visitor
     e.Line("{");
     ++e._indent;
     e.EmitNativeBindings();
+
+    if(inits.Count > 0)
+    {
+      e.Line("static " + class_name + "()");
+      e.Line("{");
+      ++e._indent;
+      foreach(var n in inits)
+        e.Line(n + "();");
+      --e._indent;
+      e.Line("}");
+    }
+
     e._out.Append(body);
     --e._indent;
     e.Line("}");
@@ -241,7 +263,8 @@ public class CsEmitter : AST_Visitor
   {
     if(t == Types.Any) return "PushVal";
     if(t == Types.Type) return "PushType";
-    if(t is EnumSymbolNative) return "PushInt";
+    //NOTE: an enum is a number on the stack, declared in BHL or bound from C# alike
+    if(t is EnumSymbolNative || t is EnumSymbolScript) return "PushInt";
     if(t == Types.Int) return "PushInt";
     if(t == Types.Float) return "PushFlt";
     if(t == Types.String) return "PushStr";
@@ -252,7 +275,7 @@ public class CsEmitter : AST_Visitor
   static string PopOf(IType t)
   {
     if(t == Types.Any) return "PopVal";
-    if(t is EnumSymbolNative) return "PopNum";
+    if(t is EnumSymbolNative || t is EnumSymbolScript) return "PopNum";
     if(t == Types.Int || t == Types.Float) return "PopNum";
     if(t == Types.String) return "PopStr";
     if(t == Types.Bool) return "PopBool";
