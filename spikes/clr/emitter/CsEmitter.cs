@@ -52,6 +52,9 @@ public class CsEmitter : AST_Visitor
   //NOTE: the one class every module's funcs end up in, needed to name a global func from
   //      inside a class whose own member is named the same
   string _outer_cls = "BhlScript";
+  //NOTE: a module level initializer is emitted into the class body, where a local is not a
+  //      thing - whatever it needs has to be a static of its own
+  bool _in_body;
   Dictionary<FuncSymbolScript, string> _fn_names =
     new Dictionary<FuncSymbolScript, string>();
   HashSet<string> _fn_taken = new HashSet<string>();
@@ -515,7 +518,12 @@ public class CsEmitter : AST_Visitor
         continue;
 
       string def, setup;
-      if(!DefaultOf(decl, fs.TryGetArg(i), out def, out setup) || setup.Length == 0)
+      if(!DefaultOf(decl, fs.TryGetArg(i), out def, out setup))
+        continue;
+
+      //NOTE: a constant default the signature carries is C#'s to fill; anything else is
+      //      built right here, and so is everything when the signature carries none
+      if(setup.Length == 0 && SigCarriesDefaults(decl, fs))
         continue;
 
       if(setup.Trim().Length > 0)
@@ -570,6 +578,18 @@ public class CsEmitter : AST_Visitor
     if(n is AST_Interim it && it.children.Count == 1)
       return IsConstExpr(it.children[0]);
     return false;
+  }
+
+  //NOTE: whether the signature could say its defaults at all - see the func decl
+  bool SigCarriesDefaults(AST_FuncDecl decl, FuncSymbol fs)
+  {
+    for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
+    {
+      string d, su;
+      if(DefaultOf(decl, fs.TryGetArg(i), out d, out su) && su.Length > 0)
+        return false;
+    }
+    return true;
   }
 
   bool DefaultOf(AST_FuncDecl decl, Symbol arg, out string expr, out string setup)
@@ -928,12 +948,23 @@ public class CsEmitter : AST_Visitor
     _in_coro = fs.attribs.HasFlag(FuncAttrib.Coro);
     _ret_type = fs.GetReturnType();
 
+    //NOTE: a default C# can't express makes every parameter after it required again, and
+    //      an optional one may not come before a required one - so once one of them can't
+    //      be said in the signature, none of them are, and the call site fills them all
+    bool sig_defaults = true;
+    for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
+    {
+      string d, su;
+      if(DefaultOf(ast, fs.TryGetArg(i), out d, out su) && su.Length > 0)
+        sig_defaults = false;
+    }
+
     var args = new List<string>();
     for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
     {
       var a = fs.TryGetArg(i);
       string def, setup;
-      bool has = DefaultOf(ast, a, out def, out setup);
+      bool has = DefaultOf(ast, a, out def, out setup) && sig_defaults;
       //NOTE: a variadic arg is the last one and is always passed, but C# won't have a
       //      required parameter after an optional one - so it takes a default it never uses
       bool variadic = fs.signature.attribs.HasFlag(FuncSignatureAttrib.VariadicArgs) &&
@@ -981,7 +1012,10 @@ public class CsEmitter : AST_Visitor
       DeclareLocal(fs.TryGetArg(i));
     OpenHolder(ast.children[1]);
     //NOTE: child 0 is the params interim, child 1 the body
+    bool was_body = _in_body;
+    _in_body = true;
     Visit(ast.children[1]);
+    _in_body = was_body;
     CheckDrained(fs.name);
     CloseHolder();
     --_indent;
@@ -1077,7 +1111,10 @@ public class CsEmitter : AST_Visitor
       _cls_indent = saved_indent;
     _out = new StringBuilder();
     _indent = _cls_indent + 2;
+    bool was_body2 = _in_body;
+    _in_body = true;
     Visit(body_ast);
+    _in_body = was_body2;
     string body = _out.ToString();
 
     //NOTE: the class goes next to the func, not wherever emission happens to be
@@ -2039,6 +2076,9 @@ public class CsEmitter : AST_Visitor
     }
 
     string name = "__lmb" + (_tmp++);
+    //NOTE: a lambda made by a module level initializer sits in the class body, not in any
+    //      method - so it is a static of its own, declared before the variable that uses it
+    string lmb_mods = _in_body ? "" : "public static ";
 
     //NOTE: declared first, because a parameter shadowing an enclosing local is renamed and
     //      the signature has to say the name the body will use
@@ -2061,7 +2101,8 @@ public class CsEmitter : AST_Visitor
       copied[uv.local] = cp;
     }
 
-    Line(TypeOf(fs.signature) + " " + name + " = (" + string.Join(", ", ps) + ") =>");
+    Line(lmb_mods + TypeOf(fs.signature) + " " + name + " = (" +
+      string.Join(", ", ps) + ") =>");
     Line("{");
     ++_indent;
 
