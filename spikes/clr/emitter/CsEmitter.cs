@@ -780,6 +780,16 @@ public class CsEmitter : AST_Visitor
   //NOTE: 'defer' runs when the scope leaves, by any path, which is try/finally - so the rest
   //      of the block has to be emitted inside the try, and the emitter only learns a defer
   //      is there when it reaches it
+  //NOTE: emits into a buffer of its own and hands it back, so the caller can decide where
+  //      it goes - or whether there was anything at all
+  string Capture(Action a)
+  {
+    var saved = _out;
+    _out = new StringBuilder();
+    try { a(); return _out.ToString(); }
+    finally { _out = saved; }
+  }
+
   void EmitBlock(AST_Tree ast)
   {
     EmitBlockFrom(ast, 0);
@@ -1174,6 +1184,27 @@ public class CsEmitter : AST_Visitor
         Visit(els_flat);
       Line(end + ": ;");
       return;
+    }
+
+    //NOTE: a ternary is an if whose branches are expressions, not blocks - it has to come
+    //      out as one, because whoever asked for it is waiting for a value
+    if(ast.BranchCount() == 1 && ast.children.Count == 3 &&
+       ast.BranchBody(0) is AST_Interim && ast.children[2] is AST_Interim)
+    {
+      string cond_x = Capture(() => Visit(ast.BranchCond(0)));
+      string yes_x = Capture(() => Visit(ast.BranchBody(0)));
+      string no_x = Capture(() => Visit(ast.children[2]));
+
+      if(cond_x.Length == 0 && yes_x.Length == 0 && no_x.Length == 0 &&
+         _exprs.Count >= 3)
+      {
+        var no = Pop();
+        var yes = Pop();
+        var cond_v = Pop();
+        _exprs.Push("(" + cond_v + " ? " + yes + " : " + no + ")");
+        return;
+      }
+      throw new NotSupported("a ternary whose branches need statements");
     }
 
     //NOTE: a condition may need statements to get to its value, and those can't sit between

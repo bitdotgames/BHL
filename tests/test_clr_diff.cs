@@ -88,7 +88,7 @@ public static class ClrDiff
     }
     catch(CsEmitter.NotSupported e)
     {
-      Note("not_supported", e.Message);
+      Note("not_supported", e.Message + "\t" + _what);
       return;
     }
     catch(Exception e)
