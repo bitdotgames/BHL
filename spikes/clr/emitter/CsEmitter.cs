@@ -375,7 +375,14 @@ public class CsEmitter : AST_Visitor
     if(MapKV(t) is TupleType ekv)
       return "Dictionary<" + TypeOf(ekv[0].Get()) + ", " + TypeOf(ekv[1].Get()) +
         ">.Enumerator";
-    if(t is ClassSymbolScript cs) return cs.name;
+    //NOTE: a class declared inside another is nested in C# too, and is named through it
+    if(t is ClassSymbolScript cs)
+    {
+      string n = cs.name;
+      for(var sc = cs.scope; sc is ClassSymbol outer; sc = outer.scope)
+        n = outer.name + "." + n;
+      return n;
+    }
     //NOTE: a native type is simply itself - the generated code names the real C# type, from
     //      the symbol when it has one and from the manifest when it doesn't. A native
     //      interface is a type the same way a native class is
@@ -1619,10 +1626,25 @@ public class CsEmitter : AST_Visitor
   public override void DoVisit(AST_Dec ast) { Line(Name(ast.symbol) + "--;"); }
 
   //NOTE: an interface has no AST node, it lives only as a symbol
-  void EmitInterfaces(Namespace ns)
+  void EmitInterfaces(IScope ns)
   {
-    foreach(var s in ns)
+    foreach(var s in (IEnumerable<Symbol>)ns)
     {
+      //NOTE: namespaces are flattened into the one class, so an interface declared in one
+      //      still has to be emitted - and one declared inside a class has no AST node of
+      //      its own either, so it comes out here too, under its own name
+      if(s is Namespace child)
+      {
+        EmitInterfaces(child);
+        continue;
+      }
+
+      if(s is ClassSymbolScript holder)
+      {
+        EmitInterfaces(holder);
+        continue;
+      }
+
       if(!(s is InterfaceSymbolScript itf))
         continue;
 
