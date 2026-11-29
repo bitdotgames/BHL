@@ -18,9 +18,9 @@ using Xunit;
 public class TestCLREmitter : BHL_TestBase
 {
   //NOTE: not emitted at all when the generated code has nothing to resolve
-  public static void BindNatives(Type gen, Types ts)
+  public static void BindNatives(Type gen, Types ts, Namespace ns = null)
   {
-    gen.GetMethod("__BindNatives")?.Invoke(null, new object[] { ts });
+    gen.GetMethod("__BindNatives")?.Invoke(null, new object[] { ts, ns });
   }
 
   //NOTE: read once - the same set every time, and re-reading it per compile is what makes

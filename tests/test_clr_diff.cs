@@ -37,6 +37,7 @@ public static class ClrDiff
   //NOTE: what the last MakeVM produced, for the Execute that follows it
   static Type _gen;
   static Types _ts;
+  static Namespace _ns;
   //NOTE: the program itself, so the comparison can run it in a VM of its own - the test's VM
   //      may have been poked at, run more than once, or share state with the test before it
   static string _src;
@@ -84,6 +85,7 @@ public static class ClrDiff
         return;
       }
 
+      _ns = res.module.ns;
       src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns, NativeManifest.FromTypes(ts));
     }
     catch(CsEmitter.NotSupported e)
@@ -101,15 +103,19 @@ public static class ClrDiff
     {
       _gen = TestCLREmitter.CompileCs(src).GetType("BhlScript");
       //NOTE: the generated code looks its natives up once, the way a host would
-      TestCLREmitter.BindNatives(_gen, _ts);
+      TestCLREmitter.BindNatives(_gen, _ts, _ns);
       BhlRt.Natives.exec = new VM.ExecState();
       Note("compiled");
     }
     catch(Exception e)
     {
       _gen = null;
-      _why = Short(e.Message);
-      Note("cs_errors", _why + "\t" + _what);
+      //NOTE: binding the natives is reflection, so its own failure arrives wrapped - and it
+      //      is a different thing from the generated C# not compiling
+      var real = e.InnerException ?? e;
+      _why = Short(real.Message);
+      Note(e is System.Reflection.TargetInvocationException ? "bind_failed" : "cs_errors",
+        _why + "\t" + _what);
     }
   }
 

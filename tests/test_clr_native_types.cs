@@ -613,7 +613,7 @@ public class TestCLRNativeTypes : BHL_TestBase
     var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns);
 
     Assert.Contains("public static bhl.IType __t0;", src);
-    Assert.Contains("ResolveType(ts, \"Widget\")", src);
+    Assert.Contains("ResolveType(ts, \"Widget\", ns)", src);
 
     var vm = MakeVM(bhl, t => BindNameOfType(t));
     string vm_res = Execute(vm, "test").Stack.PopRelease().str;

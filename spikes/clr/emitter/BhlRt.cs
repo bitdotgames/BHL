@@ -108,12 +108,20 @@ public static class BhlRt
       set { exec.vm = value; }
     }
 
+    //NOTE: a native may belong to an imported module rather than to the host's Types - the
+    //      std library is a module - so the module the code was compiled against is asked
+    //      first, and it is the one that links the imports
+    static Symbol Find(Types ts, Namespace ns, string path)
+    {
+      var p = new NamePath(path);
+      return (ns != null ? ns.ResolveSymbolByPath(p) : null) ?? ts.ns.ResolveSymbolByPath(p);
+    }
+
     //NOTE: what typeof(X) is in BHL - the type symbol itself, resolved once at bind time
     //      because generated code has no symbols of its own
-    public static IType ResolveType(Types ts, string path)
+    public static IType ResolveType(Types ts, string path, Namespace ns = null)
     {
-      var s = ts.ns.ResolveSymbolByPath(new NamePath(path));
-      if(s is IType t)
+      if(Find(ts, ns, path) is IType t)
         return t;
       throw new Exception("type not found: '" + path + "'");
     }
@@ -128,10 +136,9 @@ public static class BhlRt
 
     public static void PushType(IType t) { exec.stack.Push(Val.NewObj(t, Types.Type)); }
 
-    public static FuncSymbolNative Resolve(Types ts, string path)
+    public static FuncSymbolNative Resolve(Types ts, string path, Namespace ns = null)
     {
-      var s = ts.ns.ResolveSymbolByPath(new NamePath(path));
-      if(s is FuncSymbolNative n)
+      if(Find(ts, ns, path) is FuncSymbolNative n)
         return n;
       throw new Exception("native not found: '" + path + "'");
     }
