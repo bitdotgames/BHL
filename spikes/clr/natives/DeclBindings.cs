@@ -54,6 +54,12 @@ public class DeclBindings
 
   readonly List<Decl> _decls = new List<Decl>();
   readonly HashSet<string> _known = new HashSet<string>();
+  //NOTE: the types a wholesale namespace holds - a declaration may name one too, and then it
+  //      is both declared and data
+  readonly HashSet<INamedTypeSymbol> _data = new HashSet<INamedTypeSymbol>(
+    SymbolEqualityComparer.Default);
+  readonly HashSet<ITypeSymbol> _converting = new HashSet<ITypeSymbol>(
+    SymbolEqualityComparer.Default);
 
   //NOTE: the generated half of a game's surface - config classes a schema produced, which
   //      carry no declaration of their own. Their binding rule is the namespace they are in,
@@ -78,6 +84,8 @@ public class DeclBindings
     //NOTE: an enum is not declared anywhere - a signature naming one is the whole of its
     //      declaration, and so is a script saying 'M3Chips.red'. They are taken wholesale
     Enums();
+    //NOTE: the types first and their fields later - a config class holds declared types too,
+    //      and those are not built yet
     Wholesale();
 
     foreach(var t in trees)
@@ -97,6 +105,7 @@ public class DeclBindings
       Create(d);
     foreach(var d in _decls)
       Members(d);
+    WholesaleFields();
     foreach(var d in _decls)
       Inherit(d);
     foreach(var d in _decls)
@@ -168,7 +177,9 @@ public class DeclBindings
       //NOTE: a generated config class may sit inside another one
       void Take(INamedTypeSymbol t)
       {
-        if(t.TypeKind == TypeKind.Class && t.DeclaredAccessibility == Accessibility.Public &&
+        //NOTE: a config type may be a struct as readily as a class - both are just data
+        if((t.TypeKind == TypeKind.Class || t.TypeKind == TypeKind.Struct) &&
+           t.DeclaredAccessibility == Accessibility.Public &&
            t.Arity == 0 && _ts.ns.Resolve(t.Name) == null)
           found.Add(t);
         foreach(var nested in t.GetTypeMembers())
@@ -176,7 +187,14 @@ public class DeclBindings
       }
       foreach(var t in ns.GetTypeMembers())
         Take(t);
+      foreach(var t in ns.GetTypeMembers())
+        if((t.TypeKind == TypeKind.Class || t.TypeKind == TypeKind.Struct) &&
+           _ts.ns.Resolve(t.Name) != null)
+          warnings.Add("config class '" + t.Name + "' is already taken");
     }
+
+    foreach(var t in found)
+      _data.Add(t);
 
     var made = new List<(INamedTypeSymbol, ClassSymbolNative)>();
     foreach(var t in found)
@@ -189,24 +207,41 @@ public class DeclBindings
       _ts.ns.Define(cl);
       _bhl[t] = cl;
       made.Add((t, cl));
+      _made.Add((t, cl));
     }
 
-    var d = new Decl() { name = "<wholesale>" };
     foreach(var (t, cl) in made)
     {
-      foreach(var m in t.GetMembers())
-      {
-        if(m.DeclaredAccessibility != Accessibility.Public || m.IsStatic ||
-           ((IScope)cl).Resolve(m.Name) != null)
-          continue;
-        var mt = (m as IFieldSymbol)?.Type ?? (m as IPropertySymbol)?.Type;
-        if(mt == null)
-          continue;
-        var bt = Bhl(mt, null, d, false);
-        if(bt != null)
-          cl.Define(new FieldSymbol(new Origin(), m.Name, new ProxyType(bt), GET, SET));
-      }
+    }
+  }
+
+  readonly List<(INamedTypeSymbol, ClassSymbolNative)> _made =
+    new List<(INamedTypeSymbol, ClassSymbolNative)>();
+
+  void WholesaleFields()
+  {
+    var d = new Decl() { name = "<wholesale>" };
+    foreach(var (t, cl) in _made)
+    {
+      Fields(t, cl, d);
       cl.Setup();
+    }
+  }
+
+  //NOTE: a config class is data - every public member of it is a field BHL can read
+  void Fields(INamedTypeSymbol t, ClassSymbolNative cl, Decl d)
+  {
+    foreach(var m in t.GetMembers())
+    {
+      if(m.DeclaredAccessibility != Accessibility.Public || m.IsStatic ||
+         ((IScope)cl).Resolve(m.Name) != null)
+        continue;
+      var mt = (m as IFieldSymbol)?.Type ?? (m as IPropertySymbol)?.Type;
+      if(mt == null)
+        continue;
+      var bt = Bhl(mt, null, d, false);
+      if(bt != null)
+        cl.Define(new FieldSymbol(new Origin(), m.Name, new ProxyType(bt), GET, SET));
     }
   }
 
@@ -377,6 +412,10 @@ public class DeclBindings
       if(fn != null)
         Define(d, fn);
     }
+
+    //NOTE: a declaration may name a config class, which says what it is but not what it holds
+    if(d.sym is ClassSymbolNative dcl && _data.Contains(d.cs))
+      Fields(d.cs, dcl, d);
   }
 
   //NOTE: a declaration may carry the implementation itself - a static method taking the
@@ -435,10 +474,21 @@ public class DeclBindings
 
       var init = td.Members.OfType<Syn.MethodDeclarationSyntax>()
         .FirstOrDefault(m => m.Identifier.Text == "Init");
-      var returns = TypeArg(a, model, "Returns");
+
+      //NOTE: what the coro hands back is the out parameter of its Exec - 'bool Exec(out T r)'
+      //      ticks while it says true and leaves the value in r
+      var outp = td.Members.OfType<Syn.MethodDeclarationSyntax>()
+        .FirstOrDefault(m => m.Identifier.Text == "Exec")?.ParameterList.Parameters
+        .FirstOrDefault(p => p.Modifiers.Any(k => k.ValueText == "out"));
+
+      var returns = TypeArg(a, model, "Returns") ??
+        (outp == null ? null : model.GetTypeInfo(outp.Type).Type);
       var ret = returns == null ? Types.Void : Bhl(returns, td, d, false);
       if(ret == null)
+      {
+        warnings.Add("coro '" + name + "' returns an unmapped type");
         continue;
+      }
 
       if(init == null)
       {
@@ -450,6 +500,8 @@ public class DeclBindings
       var fn = Func(d, init, name, 0, FuncAttrib.Coro, ret);
       if(fn != null)
         _ts.ns.Define(fn);
+      else
+        warnings.Add("coro '" + name + "' takes an unmapped argument");
     }
   }
 
@@ -550,6 +602,10 @@ public class DeclBindings
       var tof = over == null ? null : TypeArg(over, d.model, null);
       if(tof != null)
         t = tof;
+      //NOTE: '[BhlType("IList")]' names a BHL type outright, which is how a binding says it
+      //      wants the class where the default would give an array
+      else if(over != null && Str(over) != null)
+        return _ts.ns.Resolve(Str(over)) as IType;
     }
 
     if(t == null)
@@ -567,6 +623,13 @@ public class DeclBindings
       case SpecialType.System_Int64: case SpecialType.System_UInt64:
         return Types.Int;
     }
+
+    //NOTE: an untyped list holds anything, so BHL gets an '[]any' it can write a literal
+    //      into. The declared IList class is still reachable by naming it with [BhlType] -
+    //      which is what that attribute is there for. A map has no literal to take, so it
+    //      stays the declared class
+    if(t.ToDisplayString() == "System.Collections.IList")
+      return _ts.TArr(new ProxyType(Types.Any)).Get();
 
     if(_bhl.TryGetValue(t, out var known))
       return known as IType;
@@ -638,6 +701,23 @@ public class DeclBindings
         bool is_coro = at is Syn.ParameterSyntax cp && PAttr(cp, "BhlCoroutine") != null;
         return _ts.TFunc(is_coro, new ProxyType(fret), sig.ToArray()).Get();
       }
+    }
+
+    //NOTE: a wrapper that converts to a primitive is that primitive as far as BHL is
+    //      concerned - a localised string is still a string. Two can convert to each other,
+    //      so each is looked at once
+    if(_converting.Add(t))
+    {
+      try
+      {
+        foreach(var conv in t.GetMembers("op_Implicit").OfType<IMethodSymbol>())
+        {
+          var to = Bhl(conv.ReturnType, at, d, false);
+          if(to == Types.String || to == Types.Int || to == Types.Float || to == Types.Bool)
+            return to;
+        }
+      }
+      finally { _converting.Remove(t); }
     }
 
     unresolved.Add(t.ToDisplayString());

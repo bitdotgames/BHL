@@ -103,7 +103,7 @@ public class TestCLRGame : BHL_TestBase
           continue;
         var text = File.ReadAllText(f);
         if(text.Contains("[BhlBind") || text.Contains("[BhlClass") ||
-           text.Contains("[BhlInterface"))
+           text.Contains("[BhlInterface") || text.Contains("[BhlCoroutine"))
           decl_files.Add(f);
       }
     }
@@ -187,12 +187,29 @@ public class TestCLRGame : BHL_TestBase
             continue;
           }
           ++got;
-          if(sym is FuncSymbolNative fa && mine is FuncSymbolNative fb &&
-             fa.GetTotalArgsNum() == fb.GetTotalArgsNum() &&
-             fa.GetReturnType()?.GetName() == fb.GetReturnType()?.GetName())
-            ++same_sig;
+          if(sym is FuncSymbolNative fa && mine is FuncSymbolNative fb)
+          {
+            string Sig(FuncSymbolNative f)
+            {
+              var ps = new List<string>();
+              for(int i = 0; i < f.GetTotalArgsNum(); ++i)
+                ps.Add(f.TryGetArg(i)?.type.Get()?.GetName() ?? "?");
+              return f.GetReturnType()?.GetName() + "(" + string.Join(",", ps) + ")";
+            }
+            if(Sig(fa) == Sig(fb))
+              ++same_sig;
+            else
+              _o.WriteLine($"  SHAPE {sym.name}: want {Sig(fa)} got {Sig(fb)}");
+          }
           else if(!(sym is FuncSymbolNative))
+          {
             ++same_sig;
+            //NOTE: a type with no members is a type in name only
+            int na = sym is IScope sa ? ((IEnumerable<Symbol>)sa).Count() : 0;
+            int nb = mine is IScope sb ? ((IEnumerable<Symbol>)sb).Count() : 0;
+            if(na > 0 && nb == 0)
+              _o.WriteLine($"  EMPTY {sym.name}: want {na} members, got none");
+          }
         }
       }
       Cmp(ts.ns, dts.ns);
@@ -240,8 +257,8 @@ public class TestCLRGame : BHL_TestBase
         .Distinct().ToList();
       var dd = dkinds.Distinct().ToList();
       _o.WriteLine($"decl-built front end: {all_errs.Count} distinct errors in all");
-      foreach(var e in all_errs.Except(dkinds).Take(10))
-        _o.WriteLine($"    unattributed: {e}");
+      foreach(var e in all_errs.Take(20))
+        _o.WriteLine($"    {e}");
       _o.WriteLine($"decl-built front end: {dclean}/{files.Count} modules naming no error");
       foreach(var g in all_errs.GroupBy(x => System.Text.RegularExpressions.Regex
         .Replace(x, "'[^']*'", "'..'")).OrderByDescending(g => g.Count()).Take(6))
