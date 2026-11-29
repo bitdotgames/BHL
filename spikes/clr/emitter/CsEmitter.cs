@@ -1369,6 +1369,13 @@ public class CsEmitter : AST_Visitor
   //      is a native field and C#'s List spells it the same
   string MemberName(FieldSymbol f)
   {
+    //NOTE: a builtin is a native class too, but it is BHL's own and the manifest never
+    //      mentions it - these are all the ones whose name isn't already the C# one
+    if(f.scope == Types.Type && f.name == "Name")
+      return "GetName()";
+    if(f.scope is StringSymbol && f.name == "Count")
+      return "Length";
+
     if(f.scope is ClassSymbolNative)
       return EntryOf(f)?.member ?? f.name;
     return f.scope is ArrayTypeSymbol ? f.name : "v_" + Ident(f.name);
@@ -1952,6 +1959,9 @@ public class CsEmitter : AST_Visitor
     }
     if(ast.children.Count > 0)
       items.Add(Pop());
+
+    if((ast.type as ArrayTypeSymbol)?.item_type.Get() == Types.Any)
+      items = items.ConvertAll(x => RT + ".ToVal(" + x + ")");
 
     _exprs.Push("new " + TypeOf(ast.type) + "() { " + string.Join(", ", items) + " }");
   }

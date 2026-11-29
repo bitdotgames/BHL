@@ -112,6 +112,12 @@ public static class BhlRt
   //NOTE: BHL's (string) cast, which C#'s Convert doesn't match for a bool - BHL says 1 and 0.
   //      Overloads rather than one object version, so the right one is picked at compile time
   //NOTE: widening into an 'any'
+  //NOTE: an 'any' is kept as the Val itself, so widening one is a no-op
+  public static Val ToVal(Val v) { return v; }
+  public static Val ToVal(IType v) { return Val.NewObj(v, Types.Type); }
+  //NOTE: an int literal would be ambiguous between the long and the Val, which converts
+  //      from one implicitly
+  public static Val ToVal(int v) { return Val.NewInt(v); }
   public static Val ToVal(long v) { return Val.NewInt(v); }
   public static Val ToVal(double v) { return Val.NewFlt(v); }
   public static Val ToVal(bool v) { return Val.NewBool(v); }

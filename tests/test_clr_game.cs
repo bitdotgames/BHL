@@ -238,6 +238,7 @@ public class TestCLRGame : BHL_TestBase
       new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
     var all = comp.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
     var errs = all.Where(d => !d.GetMessage().Contains("Missing")).ToList();
+
     //NOTE: the generated code calls the game's own internal binding helpers, so it belongs in
     //      the game assembly the way the generated bindings do - here it is compiled outside
     //      one, and those two are what that costs
@@ -245,14 +246,16 @@ public class TestCLRGame : BHL_TestBase
     _o.WriteLine($"lines: {src.Split('\n').Length}, errors: {errs.Count - outside}" +
       $" (+{outside} from compiling outside the game assembly," +
       $" +{all.Count - errs.Count} from unresolved types)");
-    foreach(var g in errs.GroupBy(d => d.Id).OrderByDescending(g => g.Count()).Take(8))
-      _o.WriteLine($"  {g.Count(),5}  {g.Key}: {g.First().GetMessage()}");
+    foreach(var g in errs.Where(d => d.Id != "CS0122" && d.Id != "CS0012")
+      .GroupBy(d => d.Id + ": " + d.GetMessage())
+      .OrderByDescending(g => g.Count()).Take(10))
+      _o.WriteLine($"  {g.Count(),5}  {g.Key}");
 
     var dump = Environment.GetEnvironmentVariable("BHL_GAME_DUMP");
     if(dump != null)
     {
       var lines = src.Split('\n');
-      foreach(var d in errs.Where(d => d.Id == dump).Take(30))
+      foreach(var d in errs.Where(d => (d.Id + ": " + d.GetMessage()).Contains(dump)).Take(30))
         _o.WriteLine($"  @{d.Location.GetLineSpan().StartLinePosition.Line+1}: " +
           lines[d.Location.GetLineSpan().StartLinePosition.Line].Trim());
     }

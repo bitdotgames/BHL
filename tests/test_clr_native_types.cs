@@ -280,6 +280,34 @@ public class TestCLRNativeTypes : BHL_TestBase
     Assert.Equal(vm_res, Convert.ToDouble(gen.GetMethod("test").Invoke(null, new object[] { 4L })));
   }
 
+  //NOTE: drm's shape - the name of a type in a log line, and a type dropped into an []any
+  [Fact]
+  public void TestTypeValueReadLikeTheVMReadsIt()
+  {
+    string script = @"
+    func string test() {
+      Type t = typeof(Widget)
+      []any xs = [typeof(Widget), true, 3]
+      return t.Name + "":"" + (string)xs.Count
+    }
+    ";
+
+    var ts = new Types();
+    BindNameOfType(ts);
+    var res = Parse(script, ts, throw_errors: true).result;
+    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+
+    var vm = MakeVM(script, t => BindNameOfType(t));
+    string vm_res = Execute(vm, "test").Stack.Pop().str;
+    CommonChecks(vm);
+
+    var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
+    TestCLREmitter.BindNatives(gen, ts);
+
+    Assert.Equal("Widget:3", vm_res);
+    Assert.Equal(vm_res, (string)gen.GetMethod("test").Invoke(null, null));
+  }
+
   //NOTE: drm's shape - a type handed to a binding, 'yield UIAwait(typeof(MainMenuWindow))'
   static void BindNameOfType(Types ts)
   {
