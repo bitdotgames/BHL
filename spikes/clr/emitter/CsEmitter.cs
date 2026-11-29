@@ -1696,6 +1696,58 @@ public class CsEmitter : AST_Visitor
   public override void DoVisit(AST_Inc ast) { Line(Name(ast.symbol) + "++;"); }
   public override void DoVisit(AST_Dec ast) { Line(Name(ast.symbol) + "--;"); }
 
+  //NOTE: BHL lets a plain method implement a coro one declared by an interface. The caller
+  //      still steps a Coro, so the interface is satisfied explicitly by one that is already
+  //      finished - and explicitly, because the two differ only by a parameter with a default
+  void EmitCoroAdapters(ClassSymbol cl)
+  {
+    for(int i = 0; i < cl.implements.Count; ++i)
+    {
+      var itf = cl.implements[i] as InterfaceSymbol;
+      if(itf == null)
+        continue;
+
+      foreach(var m in itf)
+      {
+        if(!(m is FuncSymbol want) || !want.attribs.HasFlag(FuncAttrib.Coro))
+          continue;
+
+        var own = cl.Resolve(want.name) as FuncSymbol;
+        if(own == null || own.attribs.HasFlag(FuncAttrib.Coro))
+          continue;
+
+        var ps = new List<string>();
+        var names = new List<string>();
+        for(int a = 0; a < want.GetTotalArgsNum(); ++a)
+        {
+          var arg = want.TryGetArg(a);
+          names.Add(Name(arg));
+          ps.Add(TypeOf(arg.type.Get()) + " " + Name(arg));
+        }
+        ps.Add(RT + ".Ret __ret");
+
+        string call = MethodName(own) + "(" + string.Join(", ", names) + ")";
+        var rt = own.GetReturnType();
+
+        Line(RT + ".Coro " + TypeOf(itf) + "." + MethodName(want) +
+          "(" + string.Join(", ", ps) + ")");
+        Line("{");
+        ++_indent;
+        if(rt == Types.Void)
+        {
+          Line(call + ";");
+          Line("return " + RT + ".Done();");
+        }
+        else if(TypedReturn(rt) != null)
+          Line("return " + RT + ".DoneT(" + call + ");");
+        else
+          Line("return " + RT + ".Done(" + call + ");");
+        --_indent;
+        Line("}");
+      }
+    }
+  }
+
   //NOTE: an interface has no AST node, it lives only as a symbol
   void EmitInterfaces(IScope ns)
   {
@@ -2223,6 +2275,8 @@ public class CsEmitter : AST_Visitor
     _in_method = true;
     VisitChildren(ast);
     _in_method = was_method;
+
+    EmitCoroAdapters(cl);
     _in_subclass = was_sub;
     _cls_name = was_cls;
     _cls_sym = was_cls_sym;

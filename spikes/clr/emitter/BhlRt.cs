@@ -49,6 +49,66 @@ public static class BhlRt
     public static T head;
   }
 
+  //NOTE: a plain method may implement a coro one - BHL allows it - and the caller still
+  //      steps a Coro, so it gets one that is finished already and carrying the value
+  public sealed class DoneVal : Coro
+  {
+    public DoneVal __next;
+
+    public static Coro Make(double v)
+    {
+      var c = CoroPool<DoneVal>.head;
+      if(c == null)
+        c = new DoneVal();
+      else
+      {
+        CoroPool<DoneVal>.head = c.__next;
+        c.__next = null;
+      }
+      c.__val = v;
+      return c;
+    }
+
+    public override bool MoveNext() { return false; }
+
+    public override void Dispose()
+    {
+      __next = CoroPool<DoneVal>.head;
+      CoroPool<DoneVal>.head = this;
+    }
+  }
+
+  public sealed class DoneCoro<T> : Coro<T>
+  {
+    public DoneCoro<T> __next;
+
+    public static Coro Make(T v)
+    {
+      var c = CoroPool<DoneCoro<T>>.head;
+      if(c == null)
+        c = new DoneCoro<T>();
+      else
+      {
+        CoroPool<DoneCoro<T>>.head = c.__next;
+        c.__next = null;
+      }
+      c.__valt = v;
+      return c;
+    }
+
+    public override bool MoveNext() { return false; }
+
+    public override void Dispose()
+    {
+      __next = CoroPool<DoneCoro<T>>.head;
+      CoroPool<DoneCoro<T>>.head = this;
+    }
+  }
+
+  public static Coro Done() { return DoneVal.Make(0); }
+  public static Coro Done(double v) { return DoneVal.Make(v); }
+  public static Coro DoneT<T>(T v) { return DoneCoro<T>.Make(v); }
+
   //NOTE: a coroutine native is written against the VM's own protocol - it is ticked with an
   //      ExecState until the status stops saying RUNNING and leaves its result on the stack,
   //      which is a frame's MoveNext by another name
