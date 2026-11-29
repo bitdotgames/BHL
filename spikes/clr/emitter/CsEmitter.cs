@@ -47,6 +47,8 @@ public class CsEmitter : AST_Visitor
   //shortcut: every module lands in one class, so two modules declaring the same func name
   //          collide - the later one is renamed. Upgrade to a class per module and the name
   //          can stay as it is
+  //NOTE: the class being emitted, so a static method of it is called without its own name
+  ClassSymbol _cls_sym;
   Dictionary<FuncSymbolScript, string> _fn_names =
     new Dictionary<FuncSymbolScript, string>();
   HashSet<string> _fn_taken = new HashSet<string>();
@@ -622,9 +624,14 @@ public class CsEmitter : AST_Visitor
 
   string FnName(FuncSymbol fs)
   {
+    //NOTE: a static method is named by its class, which is where it was emitted - unless the
+    //      call is from inside that very class
+    string pfx = fs.IsStatic() && fs.scope is ClassSymbol own && own != _cls_sym
+      ? TypeOf(own) + "." : "";
+
     string n;
-    return fs is FuncSymbolScript fss && _fn_names.TryGetValue(fss, out n)
-      ? n : Ident(fs.name);
+    return pfx + (fs is FuncSymbolScript fss && _fn_names.TryGetValue(fss, out n)
+      ? n : Ident(fs.name));
   }
 
   void FlushPending(string first = null)
@@ -858,6 +865,8 @@ public class CsEmitter : AST_Visitor
         mods = "public virtual ";
       else if(fs.attribs.HasFlag(FuncAttrib.Override))
         mods = "public override ";
+      else if(fs.IsStatic())
+        mods = "public static ";
       else
         mods = "public ";
     }
@@ -1815,11 +1824,13 @@ public class CsEmitter : AST_Visitor
 
     string name = "__lmb" + (_tmp++);
 
+    //NOTE: declared first, because a parameter shadowing an enclosing local is renamed and
+    //      the signature has to say the name the body will use
     var ps = new List<string>();
     for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
     {
       var a = fs.TryGetArg(i);
-      ps.Add(TypeOf(a.type.Get()) + " " + Name(a));
+      ps.Add(TypeOf(a.type.Get()) + " " + DeclareLocal(a));
     }
 
     //NOTE: an explicit capture list is a copy taken where the lambda is made - a C# closure
@@ -1837,9 +1848,6 @@ public class CsEmitter : AST_Visitor
     Line(TypeOf(fs.signature) + " " + name + " = (" + string.Join(", ", ps) + ") =>");
     Line("{");
     ++_indent;
-
-    for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
-      DeclareLocal(fs.TryGetArg(i));
 
     //NOTE: resolved out here, where the enclosing names still mean something
     var alias = new Dictionary<Symbol, string>(_aliases);
@@ -2009,7 +2017,9 @@ public class CsEmitter : AST_Visitor
     bool was_sub = _in_subclass;
     _in_subclass = cl.super_class != null;
     string was_cls = _cls_name;
+    var was_cls_sym = _cls_sym;
     _cls_name = cl.name;
+    _cls_sym = cl;
 
     Line("public class " + cl.name + (bases.Count > 0 ? " : " + string.Join(", ", bases) : ""));
     Line("{");
@@ -2029,6 +2039,7 @@ public class CsEmitter : AST_Visitor
     _in_method = was_method;
     _in_subclass = was_sub;
     _cls_name = was_cls;
+    _cls_sym = was_cls_sym;
 
     --_indent;
     Line("}");
@@ -2406,6 +2417,28 @@ public class CsEmitter : AST_Visitor
     //      all, so there is nothing there to say it with yet
     if(ast.force_type && ast.type is ClassSymbol && v == ThisRef())
       throw new NotSupported("a base call");
+    //NOTE: casting out of an 'any' is unpacking the Val, not a C# cast
+    var from = ast.children.Count == 1 ? StaticTypeOf(ast.children[0]) : null;
+    if(from == Types.Any && ast.type != Types.Any)
+    {
+      _exprs.Push(
+        //NOTE: '(string)' of an any is a conversion of whatever it holds, not a read of its
+        //      string
+        ast.type == Types.String ? RT + ".ToStr(" + v + ")" :
+        ast.type == Types.Bool ? "(" + v + ").bval" :
+        ast.type == Types.Int ? "(long)(" + v + ").num" :
+        ast.type == Types.Float ? "(" + v + ").num" :
+        "((" + t + ")(" + v + ").obj)");
+      return;
+    }
+
+    //NOTE: BHL's (bool) of a number is whether it is zero, which C# won't cast
+    if(ast.type == Types.Bool && from != null && (from == Types.Int || from == Types.Float))
+    {
+      _exprs.Push("((" + v + ") != 0)");
+      return;
+    }
+
     //NOTE: BHL's (string) converts, C#'s cast from a number doesn't compile
     //NOTE: widening into an 'any' is a conversion, not a cast
     _exprs.Push(

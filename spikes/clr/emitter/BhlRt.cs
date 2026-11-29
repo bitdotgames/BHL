@@ -189,6 +189,17 @@ public static class BhlRt
   public static Val ToVal(bool v) { return Val.NewBool(v); }
   public static Val ToVal(string v) { return Val.NewStr(v); }
 
+  //NOTE: an 'any' converts by what it holds, the way the VM reads the Val
+  public static string ToStr(Val v)
+  {
+    if(v.type == Types.String) return v.str;
+    if(v.type == Types.Bool) return ToStr(v.bval);
+    return ToStr(v.num);
+  }
+
+  //NOTE: an int literal would be ambiguous between the long and the Val, which converts
+  //      from one implicitly
+  public static string ToStr(int v) { return ToStr((long)v); }
   public static string ToStr(bool v) { return v ? "1" : "0"; }
   public static string ToStr(long v) { return v.ToString(System.Globalization.CultureInfo.InvariantCulture); }
   public static string ToStr(double v) { return v.ToString(System.Globalization.CultureInfo.InvariantCulture); }
