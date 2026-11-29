@@ -421,17 +421,27 @@ public class TestCLRGame : BHL_TestBase
 
     //NOTE: the guard is that every module emits at all - the error count below is a measure,
     //      not a threshold, since it depends on the game checked out
+    var sw_emit = System.Diagnostics.Stopwatch.StartNew();
     var src = CsEmitter.Emit(ok, "BhlScript", manifest);
+    sw_emit.Stop();
     Assert.NotEmpty(src);
     _o.WriteLine($"modules: {ok.Count}/{files.Count}");
+    var sw_parse = System.Diagnostics.Stopwatch.StartNew();
     var tree = CSharpSyntaxTree.ParseText(src);
+    sw_parse.Stop();
     //NOTE: the generated code belongs in the game assembly, where the internal helpers it
     //      calls are visible. Compiled outside one, every such call is CS0122 - and Roslyn
     //      stops at inaccessibility, so a wrong argument count behind it never gets reported.
     //      Turning the check off is what makes the error count mean anything
     var comp = CSharpCompilation.Create("all", new[] { tree }, game_refs,
       IgnoreAccessibility(new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)));
+    //NOTE: parses and binds, which is the whole type check - it writes no IL, and the
+    //      withheld bhl assembly means this compilation could not emit any anyway
+    var sw_bind = System.Diagnostics.Stopwatch.StartNew();
     var all = comp.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
+    sw_bind.Stop();
+    _o.WriteLine($"roslyn: emit source {sw_emit.ElapsedMilliseconds} ms," +
+      $" parse {sw_parse.ElapsedMilliseconds} ms, bind {sw_bind.ElapsedMilliseconds} ms");
     var errs = all.Where(d => !d.GetMessage().Contains("Missing")).ToList();
 
     //NOTE: the generated code belongs in the game assembly the way the generated bindings do.
