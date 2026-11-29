@@ -179,6 +179,12 @@ public class CsEmitter : AST_Visitor
     }
     string body = e._out.ToString();
 
+    //NOTE: a class captured into a buffer and never placed would leave the generated code
+    //      missing a type, which is a compile error rather than a wrong program - but it is
+    //      the emitter's mistake either way, so it says so here
+    if(e._pending.Count > 0)
+      throw new NotSupported(e._pending.Count + " generated class(es) nobody placed");
+
     e._out = new StringBuilder();
     e._indent = 0;
     e.Line("using System;");
