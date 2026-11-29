@@ -1431,6 +1431,10 @@ public class CsEmitter : AST_Visitor
   public override void DoVisit(AST_VarDecl ast)
   {
     var vs = ast.symb;
+    //NOTE: a class's own field is declared with the class, whether static or not
+    if(vs.scope is ClassSymbol)
+      return;
+
     string t = TypeOf(vs.type.Get());
     if(_held.ContainsKey(vs))
     {
@@ -1446,10 +1450,24 @@ public class CsEmitter : AST_Visitor
       " = default(" + t + ");");
   }
 
+  //NOTE: a static field belongs to the class, not to an instance - nothing was pushed for
+  //      it and nothing is popped
+  string StaticFieldOf(FieldSymbol f)
+  {
+    return f.IsStatic() && f.scope is ClassSymbol cs ? TypeOf(cs) + "." + MemberName(f) : null;
+  }
+
   public override void DoVisit(AST_VarRead ast)
   {
     if(ast.symbol is FieldSymbol fld)
     {
+      string sf = StaticFieldOf(fld);
+      if(sf != null)
+      {
+        _exprs.Push(sf);
+        return;
+      }
+
       //NOTE: the instance was pushed by a preceding sibling
       var fe = EntryOf(fld);
       if(fld.scope is MapTypeSymbol && fld.name == "$Enumerator")
@@ -1510,6 +1528,13 @@ public class CsEmitter : AST_Visitor
   {
     if(ast.symbol is FieldSymbol fld)
     {
+      string sf = StaticFieldOf(fld);
+      if(sf != null)
+      {
+        Line(sf + " = " + AsAny(fld.type.Get(), FieldVal(fld, Pop())) + ";");
+        return;
+      }
+
       //NOTE: value pushed first, then the instance
       var inst = Pop();
       var val = Pop();
@@ -1978,7 +2003,8 @@ public class CsEmitter : AST_Visitor
     {
       //NOTE: an inherited field is already declared on the base
       if(m is VariableSymbol f && !(m is FuncSymbol) && m.scope == cl)
-        Line("public " + TypeOf(f.type.Get()) + " " + Name(f) + ";");
+        Line("public " + (f.IsStatic() ? "static " : "") + TypeOf(f.type.Get()) + " " +
+          Name(f) + ";");
     }
 
     bool was_method = _in_method;

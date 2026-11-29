@@ -109,7 +109,7 @@ public static class ClrDiff
     {
       _gen = null;
       _why = Short(e.Message);
-      Note("cs_errors", _why);
+      Note("cs_errors", _why + "\t" + _what);
     }
   }
 
