@@ -54,6 +54,9 @@ public class NativeManifest
     //NOTE: set when the C# result isn't the BHL type either, so reading it back needs a cast
     //      the other way - an int, a float or an enum where BHL says int
     public string ret;
+    //NOTE: of a Type entry: the C# type is a struct, which no null fits and which has no
+    //      operator== to compare one with
+    public bool val_type;
 
     public string KindOrDefault => kind ?? Kind.Member;
   }
@@ -64,10 +67,10 @@ public class NativeManifest
   Dictionary<string, Entry> _by_path;
 
   public void Add(string bhl, string kind, string type, string member, string[] casts = null,
-    string ret = null)
+    string ret = null, bool val_type = false)
   {
     entries.Add(new Entry() { bhl = bhl, kind = kind, type = type, member = member,
-      casts = casts, ret = ret });
+      casts = casts, ret = ret, val_type = val_type });
     _by_path = null;
   }
 
@@ -201,7 +204,8 @@ public class NativeManifest
         continue;
 
       string path = ScopeExtensions.GetFullTypePath((Symbol)cl).ToString();
-      m.Add(path, Kind.Type, cl.GetNativeType().FullName.Replace("+", "."), null);
+      m.Add(path, Kind.Type, cl.GetNativeType().FullName.Replace("+", "."), null,
+        val_type: cl.GetNativeType().IsValueType);
 
       //shortcut: a member keeps the name it was bound under, which a generator renaming one
       //          would have to correct - the symbol doesn't record what it renamed

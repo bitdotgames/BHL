@@ -35,6 +35,12 @@ public class TestCLRGame : BHL_TestBase
       dlls.AddRange(Directory.GetFiles(unity, "*.dll"));
     var game_refs = dlls.Select(f => MetadataReference.CreateFromFile(f))
       .Cast<MetadataReference>().ToList();
+    //NOTE: the same set the generated code is compiled against - with a different one a type
+    //      can resolve to a different assembly and read as a class where it is a struct
+    game_refs.AddRange(AppDomain.CurrentDomain.GetAssemblies()
+      .Where(a => !a.IsDynamic && !string.IsNullOrEmpty(a.Location))
+      .Where(a => a.GetName().Name != "bhl")
+      .Select(a => MetadataReference.CreateFromFile(a.Location)));
     var probe = CSharpCompilation.Create("probe", Array.Empty<SyntaxTree>(), game_refs);
 
     var by_name = new Dictionary<string, INamedTypeSymbol>();
@@ -171,7 +177,8 @@ public class TestCLRGame : BHL_TestBase
         if(!declared.TryGetValue(sym.name, out cs))
           by_name.TryGetValue(sym.name, out cs);
         manifest.Add(path, NativeManifest.Kind.Type,
-          cs != null ? cs.ToDisplayString() : "Missing." + sym.name, null);
+          cs != null ? cs.ToDisplayString() : "Missing." + sym.name, null,
+          val_type: cs != null && cs.IsValueType);
 
         if(cs == null)
           continue;
@@ -268,12 +275,7 @@ public class TestCLRGame : BHL_TestBase
     Assert.NotEmpty(src);
     _o.WriteLine($"modules: {ok.Count}/{files.Count}");
     var tree = CSharpSyntaxTree.ParseText(src);
-    var refs = new List<MetadataReference>(game_refs);
-    refs.AddRange(AppDomain.CurrentDomain.GetAssemblies()
-      .Where(a => !a.IsDynamic && !string.IsNullOrEmpty(a.Location))
-      .Where(a => a.GetName().Name != "bhl")
-      .Select(a => MetadataReference.CreateFromFile(a.Location)));
-    var comp = CSharpCompilation.Create("all", new[] { tree }, refs,
+    var comp = CSharpCompilation.Create("all", new[] { tree }, game_refs,
       new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
     var all = comp.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
     var errs = all.Where(d => !d.GetMessage().Contains("Missing")).ToList();

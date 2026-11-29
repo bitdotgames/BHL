@@ -409,6 +409,16 @@ public class TestCLRNativeTypes : BHL_TestBase
     ts.ns.Define(cl);
     cl.Setup();
 
+    ts.ns.Define(new FuncSymbolNative(new Origin(), "make_slot", ts.T("Slot"),
+      (VM.ExecState exec, FuncArgsInfo _) =>
+      {
+        long n = (long)exec.stack.PopRelease().num;
+        exec.stack.Push(Val.NewObj(new Slot() { n = n }, cl));
+        return null;
+      },
+      new FuncArgSymbol("n", ts.T("int"))
+    ));
+
     ts.ns.Define(new FuncSymbolNative(new Origin(), "slot_n", ts.T("int"),
       (VM.ExecState exec, FuncArgsInfo _) =>
       {
@@ -443,6 +453,39 @@ public class TestCLRNativeTypes : BHL_TestBase
     var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
     TestCLREmitter.BindNatives(gen, ts);
     Assert.Equal(0L, Convert.ToInt64(gen.GetMethod("test").Invoke(null, null)));
+  }
+
+  //NOTE: and a struct has no operator== either, so the nil it stands for is its default
+  [Fact]
+  public void TestNullComparedAgainstANativeStruct()
+  {
+    string script = @"
+    func int test() {
+      Slot a = null
+      Slot b = make_slot(7)
+      int n = 0
+      if(a == null) {
+        n = n + 1
+      }
+      if(b != null) {
+        n = n + 2
+      }
+      return n
+    }
+    ";
+
+    var ts = new Types();
+    BindSlot(ts);
+    var res = Parse(script, ts, throw_errors: true).result;
+    var manifest = NativeManifest.FromTypes(ts);
+    Assert.True(manifest.Find("Slot").val_type);
+
+    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns, manifest);
+    Assert.Contains(".Equals(default(", src);
+
+    var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
+    TestCLREmitter.BindNatives(gen, ts);
+    Assert.Equal(3L, Convert.ToInt64(gen.GetMethod("test").Invoke(null, null)));
   }
 
   //NOTE: drm's shape - the name of a type in a log line, and a type dropped into an []any

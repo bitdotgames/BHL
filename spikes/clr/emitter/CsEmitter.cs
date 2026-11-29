@@ -2082,11 +2082,64 @@ public class CsEmitter : AST_Visitor
     }
   }
 
+  //NOTE: enough of an expression's type to tell a struct from a class - expressions are kept
+  //      as strings, so it is read back off the AST
+  static IType StaticTypeOf(IAST n)
+  {
+    if(n is AST_Interim it && it.children.Count == 1)
+      return StaticTypeOf(it.children[0]);
+    if(n is AST_VarRead vr)
+      return (vr.symbol as VariableSymbol)?.type.Get();
+    if(n is AST_TypeCast tc)
+      return tc.type;
+    if(n is AST_New nw)
+      return nw.type;
+    if(n is AST_CallMethod cm)
+      return (cm.symbol as FuncSymbol)?.GetReturnType();
+    if(n is AST_CallFunc cf)
+      return (cf.symbol as FuncSymbol)?.GetReturnType();
+    return null;
+  }
+
+  static bool IsNil(IAST n)
+  {
+    if(n is AST_Interim it && it.children.Count == 1)
+      return IsNil(it.children[0]);
+    return n is AST_Literal l && l.type == ConstType.NIL;
+  }
+
+  //NOTE: a native class the manifest or the symbol says is a C# struct
+  bool IsStruct(IType t)
+  {
+    if(t is INativeType nt && nt.GetNativeType() != null)
+      return nt.GetNativeType().IsValueType;
+
+    if(_manifest == null || !(t is Symbol sym))
+      return false;
+    var e = _manifest.Find(ScopeExtensions.GetFullTypePath(sym).ToString());
+    return e != null && e.KindOrDefault == NativeManifest.Kind.Type && e.val_type;
+  }
+
   public override void DoVisit(AST_BinaryOpExp ast)
   {
     VisitChildren(ast);
     var rhs = Pop();
     var lhs = Pop();
+
+    //NOTE: a struct has no null to compare against and no operator== to do it with, so the
+    //      unset it stands for is its default value
+    if((ast.type == EnumBinaryOp.EQ || ast.type == EnumBinaryOp.EQ_SCLR) &&
+       ast.children.Count == 2)
+    {
+      bool nil_lhs = IsNil(ast.children[0]);
+      var other = StaticTypeOf(ast.children[nil_lhs ? 1 : 0]);
+      if((nil_lhs || IsNil(ast.children[1])) && other != null && IsStruct(other))
+      {
+        _exprs.Push("(" + (nil_lhs ? rhs : lhs) + ".Equals(default(" + TypeOf(other) + ")))");
+        return;
+      }
+    }
+
     _exprs.Push("(" + lhs + " " + OpOf(ast.type) + " " + rhs + ")");
   }
 
