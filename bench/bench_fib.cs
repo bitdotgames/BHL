@@ -23,6 +23,12 @@ public class BenchFibonacciAssorted : BHL_TestBase
   Lua nlua_state;
   LuaFunction nlua_fib;
 
+  //NOTE: what the CLR backend actually emits for the same source, plain and as a coroutine -
+  //      the hand written iterator below is what it used to look like
+  Func<long, long> gen_fib;
+  Func<long, bhl.spike.clr.BhlRt.Ret, bhl.spike.clr.BhlRt.Coro> gen_fib_coro;
+  bhl.spike.clr.BhlRt.Ret gen_ret = new bhl.spike.clr.BhlRt.Ret();
+
   //FuncSymbolScript fs_imported;
   //FuncSymbolScript fs_class_imported;
   //FuncSymbolScript fs_interface_imported;
@@ -226,6 +232,23 @@ public class BenchFibonacciAssorted : BHL_TestBase
     nlua_state = new Lua();
     nlua_state.DoString(lua);
     nlua_fib = nlua_state["fib"] as LuaFunction;
+
+    {
+      var ts = new Types();
+      var res = Parse(test, ts).result;
+      var src = bhl.spike.clr.CsEmitter.Emit(res.ast, "BhlScript", res.module.ns);
+      var m = TestCLREmitter.CompileCs(src).GetType("BhlScript").GetMethod("fib");
+      gen_fib = (Func<long, long>)m.CreateDelegate(typeof(Func<long, long>));
+    }
+
+    {
+      var ts = new Types();
+      var res = Parse(test.Replace("func int fib", "coro func int fib"), ts).result;
+      var src = bhl.spike.clr.CsEmitter.Emit(res.ast, "BhlScript", res.module.ns);
+      var m = TestCLREmitter.CompileCs(src).GetType("BhlScript").GetMethod("fib");
+      gen_fib_coro = (Func<long, bhl.spike.clr.BhlRt.Ret, bhl.spike.clr.BhlRt.Coro>)
+        m.CreateDelegate(typeof(Func<long, bhl.spike.clr.BhlRt.Ret, bhl.spike.clr.BhlRt.Coro>));
+    }
   }
 
   static int fib(int x)
@@ -279,6 +302,80 @@ public class BenchFibonacciAssorted : BHL_TestBase
     while(co.MoveNext())
     {}
     co.Dispose();
+  }
+
+  [Benchmark]
+  public void FibonacciGeneratedCs()
+  {
+    gen_fib(15);
+  }
+
+  [Benchmark]
+  public void FibonacciGeneratedCoroCs()
+  {
+    bhl.spike.clr.BhlRt.Run(gen_fib_coro(15, gen_ret), gen_ret);
+  }
+
+  //NOTE: the shape the emitter emits, written by hand - so the generated row above is
+  //      measured against the same thing rather than against the iterator below
+  public sealed class FibSM : bhl.spike.clr.BhlRt.Coro
+  {
+    public long x;
+    public long ret;
+    public FibSM __next;
+    FibSM a, b;
+    int state;
+
+    public static FibSM Get(long x)
+    {
+      var c = bhl.spike.clr.BhlRt.CoroPool<FibSM>.head;
+      if(c == null)
+        c = new FibSM();
+      else
+      {
+        bhl.spike.clr.BhlRt.CoroPool<FibSM>.head = c.__next;
+        c.__next = null;
+      }
+      c.x = x;
+      c.state = 0;
+      return c;
+    }
+
+    public override bool MoveNext()
+    {
+      if(x == 0) { ret = 0; return false; }
+      if(x == 1) { ret = 1; return false; }
+
+      a = Get(x - 1);
+      while(a.MoveNext()) {}
+      long va = a.ret;
+      a.Dispose();
+      a = null;
+
+      b = Get(x - 2);
+      while(b.MoveNext()) {}
+      long vb = b.ret;
+      b.Dispose();
+      b = null;
+
+      ret = va + vb;
+      return false;
+    }
+
+    public override void Dispose()
+    {
+      __next = bhl.spike.clr.BhlRt.CoroPool<FibSM>.head;
+      bhl.spike.clr.BhlRt.CoroPool<FibSM>.head = this;
+    }
+  }
+
+  [Benchmark]
+  public void FibonacciHandPooledSM()
+  {
+    var c = FibSM.Get(15);
+    while(c.MoveNext())
+    {}
+    c.Dispose();
   }
 
   [Benchmark]
