@@ -1355,7 +1355,8 @@ public class CsEmitter : AST_Visitor
     if(ast.symbol is FieldSymbol fld)
     {
       //NOTE: the instance was pushed by a preceding sibling
-      _exprs.Push(Pop() + "." + MemberName(fld));
+      var fe = EntryOf(fld);
+      _exprs.Push(AsBhl(fld.type.Get(), Pop() + "." + MemberName(fld), fe?.ret != null));
       return;
     }
     _exprs.Push(ast.symbol.name == "this" ? ThisRef() : Name(ast.symbol));
@@ -1371,6 +1372,12 @@ public class CsEmitter : AST_Visitor
     if(f.scope is ClassSymbolNative)
       return EntryOf(f)?.member ?? f.name;
     return f.scope is ArrayTypeSymbol ? f.name : "v_" + Ident(f.name);
+  }
+
+  //NOTE: and back: what the C# member hands over isn't what BHL calls it either
+  string AsBhl(IType bhl_type, string expr, bool needed)
+  {
+    return needed ? "((" + TypeOf(bhl_type) + ")" + expr + ")" : expr;
   }
 
   //NOTE: a native field's C# type may be narrower than the BHL one it was bound as
@@ -1929,7 +1936,7 @@ public class CsEmitter : AST_Visitor
     else if(fs.GetReturnType() is TupleType mtup)
       PushTuple(call, mtup);
     else
-      _exprs.Push(call);
+      _exprs.Push(AsBhl(fs.GetReturnType(), call, e?.ret != null));
   }
 
   public override void DoVisit(AST_JsonArr ast)
@@ -2142,7 +2149,7 @@ public class CsEmitter : AST_Visitor
       if(nfs.GetReturnType() == Types.Void)
         Line(call + ";");
       else
-        _exprs.Push(call);
+        _exprs.Push(AsBhl(nfs.GetReturnType(), call, mi.ret != null));
       return;
     }
 

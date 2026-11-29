@@ -168,16 +168,20 @@ public class TestCLRGame : BHL_TestBase
             var on = b.kind == NativeManifest.Kind.Member ? cs
               : probe.GetTypeByMetadataName(b.type);
             int skip = b.kind == NativeManifest.Kind.SelfArg ? 1 : 0;
-            manifest.Add(path + "." + m.name, b.kind, b.type, b.member,
-              on == null ? null : CastsOfMember(on, b.member, args + skip, skip));
+            ITypeSymbol brt = null;
+            var bcasts = on == null ? null
+              : CastsOfMember(on, b.member, args + skip, out brt, m, skip);
+            manifest.Add(path + "." + m.name, b.kind, b.type, b.member, bcasts,
+              NeedsConv(BhlTypeOf(m), brt) ? brt.ToDisplayString() : null);
             ++read;
             continue;
           }
 
           if(HasMember(cs, m.name, args))
           {
+            var pcasts = CastsOfMember(cs, m.name, args, out var prt, m);
             manifest.Add(path + "." + m.name, NativeManifest.Kind.Member, null, m.name,
-              CastsOfMember(cs, m.name, args));
+              pcasts, NeedsConv(BhlTypeOf(m), prt) ? prt.ToDisplayString() : null);
             ++plain;
             continue;
           }
@@ -185,14 +189,15 @@ public class TestCLRGame : BHL_TestBase
           IMethodSymbol helper = null;
           int want = args + 1;
           if(statics.TryGetValue(m.name, out var cands))
-            helper = cands.FirstOrDefault(h => h.Parameters.Length == want &&
+            helper = cands.FirstOrDefault(h => Arity(h, want) &&
               probe.ClassifyConversion(cs, h.Parameters[0].Type).IsImplicit);
 
           if(helper != null)
           {
             manifest.Add(path + "." + m.name, NativeManifest.Kind.SelfArg,
               helper.ContainingType.ToDisplayString(), helper.Name,
-              CastsOf(helper.Parameters.Skip(1)));
+              CastsOf(helper.Parameters.Skip(1), m),
+              NeedsConv(BhlTypeOf(m), helper.ReturnType) ? helper.ReturnType.ToDisplayString() : null);
             ++self_arg;
           }
           else
@@ -205,6 +210,11 @@ public class TestCLRGame : BHL_TestBase
     }
     Walk(ts.ns);
     _o.WriteLine($"members: {read} read, {plain} plain, {self_arg} self-arg, {unknown} guessed");
+    _o.WriteLine($"with a result cast: {manifest.entries.Count(e => e.ret != null)}, " +
+      $"with arg casts: {manifest.entries.Count(e => e.casts != null)}");
+    foreach(var e in manifest.entries.Where(e => e.bhl.EndsWith("MaskType") ||
+      e.bhl.EndsWith("SpawnType") || e.bhl.EndsWith(".Type")).Take(5))
+      _o.WriteLine($"  ENTRY {e.bhl} kind={e.KindOrDefault} type={e.type} member={e.member} ret={e.ret}");
 
     var ok = new List<(AST_Module, Namespace)>();
     foreach(var ff in files)
@@ -373,8 +383,33 @@ public class TestCLRGame : BHL_TestBase
     return null;
   }
 
+  //NOTE: BHL's int is a long and its float a double, enums included - a member that is
+  //      anything else in C# has to be converted back, be it an enum, an int or a class with
+  //      a conversion operator, which is what the binding's own shim does by hand
+  static bool NeedsConv(IType bhl, ITypeSymbol cs)
+  {
+    if(bhl == null || cs == null)
+      return false;
+    if(bhl == Types.Int || bhl is EnumSymbolScript || bhl is EnumSymbolNative)
+      return cs.SpecialType != SpecialType.System_Int64;
+    if(bhl == Types.Float)
+      return cs.SpecialType != SpecialType.System_Double;
+    return false;
+  }
+
+  static IType BhlTypeOf(Symbol m)
+  {
+    if(m is FieldSymbol f)
+      return f.type.Get();
+    return (m as FuncSymbol)?.GetReturnType();
+  }
+
   static string CastOf(ITypeSymbol t)
   {
+    //NOTE: what BHL calls an int may be a C# enum, and the cast it needs is to itself
+    if(t.TypeKind == TypeKind.Enum)
+      return t.ToDisplayString();
+
     switch(t.SpecialType)
     {
       case SpecialType.System_Single: return "float";
@@ -390,16 +425,23 @@ public class TestCLRGame : BHL_TestBase
     }
   }
 
-  static string[] CastsOf(IEnumerable<IParameterSymbol> ps)
+  //NOTE: the same conversion the other way round - a BHL long or an enum item, which is a
+  //      plain C# int literal, into whatever the parameter really is
+  static string[] CastsOf(IEnumerable<IParameterSymbol> ps, Symbol owner)
   {
-    var l = ps.Select(p => CastOf(p.Type)).ToArray();
+    var fn = owner as FuncSymbol;
+    var l = ps.Select((p, i) =>
+      NeedsConv(fn?.TryGetArg(i)?.type.Get(), p.Type) ? p.Type.ToDisplayString() : null)
+      .ToArray();
     return l.Any(c => c != null) ? l : null;
   }
 
   //NOTE: the BHL symbol's own arity is the only way to tell which overload was bound - a
   //      SetLocalPosition(Vector3) bound as one arg is not the SetLocalPosition(x, y, z)
-  static string[] CastsOfMember(INamedTypeSymbol cs, string name, int args, int skip = 0)
+  static string[] CastsOfMember(INamedTypeSymbol cs, string name, int args,
+    out ITypeSymbol ret, Symbol owner, int skip = 0)
   {
+    ret = null;
     ISymbol found = null;
     for(var t = cs; t != null; t = t.BaseType)
     {
@@ -411,20 +453,37 @@ public class TestCLRGame : BHL_TestBase
       if(found != null) break;
     }
     if(found is IFieldSymbol f)
+    {
+      ret = f.Type;
       return CastOf(f.Type) == null ? null : new[] { CastOf(f.Type) };
+    }
     if(found is IPropertySymbol pr)
+    {
+      ret = pr.Type;
       return CastOf(pr.Type) == null ? null : new[] { CastOf(pr.Type) };
+    }
     if(found is IMethodSymbol me)
-      return me.Parameters.Length == args ? CastsOf(me.Parameters.Skip(skip)) : null;
+    {
+      //NOTE: BHL stops at the arguments it was bound with, the C# tail has to be optional
+      if(!Arity(me, args))
+        return null;
+      ret = me.ReturnType;
+      return CastsOf(me.Parameters.Skip(skip), owner);
+    }
     return null;
   }
 
   //NOTE: the name alone isn't the member - an overload of a different arity is a different
   //      binding, and taking it hides the self-arg helper the declaration really meant
+  static bool Arity(IMethodSymbol m, int args)
+  {
+    return m.Parameters.Length >= args && m.Parameters.Skip(args).All(p => p.IsOptional);
+  }
+
   static bool Fits(ISymbol s, int args)
   {
     if(s is IMethodSymbol m)
-      return m.Parameters.Length == args;
+      return Arity(m, args);
     return args == 0 && (s is IFieldSymbol || s is IPropertySymbol);
   }
 

@@ -51,6 +51,9 @@ public class NativeManifest
     //      float a double, so a binding taking int or float needs narrowing at the call. A
     //      field has one, used when writing to it
     public string[] casts;
+    //NOTE: set when the C# result isn't the BHL type either, so reading it back needs a cast
+    //      the other way - an int, a float or an enum where BHL says int
+    public string ret;
 
     public string KindOrDefault => kind ?? Kind.Member;
   }
@@ -60,10 +63,11 @@ public class NativeManifest
   [JsonIgnore]
   Dictionary<string, Entry> _by_path;
 
-  public void Add(string bhl, string kind, string type, string member, string[] casts = null)
+  public void Add(string bhl, string kind, string type, string member, string[] casts = null,
+    string ret = null)
   {
     entries.Add(new Entry() { bhl = bhl, kind = kind, type = type, member = member,
-      casts = casts });
+      casts = casts, ret = ret });
     _by_path = null;
   }
 
@@ -84,9 +88,9 @@ public class NativeManifest
   //      already fits - BHL's int is a long and its float a double
   public static string CastFor(Type t)
   {
-    //NOTE: an enum's type code is its underlying one, and (int) is not what it needs
+    //NOTE: an enum's type code is its underlying one, and the cast it needs is to itself
     if(t.IsEnum)
-      return null;
+      return t.FullName?.Replace("+", ".");
 
     switch(Type.GetTypeCode(t))
     {
@@ -120,13 +124,16 @@ public class NativeManifest
 
   //NOTE: the symbol says the member is a BHL float, never whether the C# one is a float or a
   //      double, so the narrowing can only come from the type itself
-  static string[] CastsOf(Type host, Symbol member)
+  static string[] CastsOf(Type host, Symbol member, out string ret)
   {
+    ret = null;
     if(member is FieldSymbol)
     {
       var t = host.GetField(member.name, ANY)?.FieldType ??
               host.GetProperty(member.name, ANY)?.PropertyType;
       string c = t == null ? null : CastFor(t);
+      //NOTE: a field is read and written through the same C# type
+      ret = c;
       return c == null ? null : new[] { c };
     }
 
@@ -140,7 +147,10 @@ public class NativeManifest
         return null;
       found = m;
     }
-    return found == null ? null : CastsFor(found.GetParameters());
+    if(found == null)
+      return null;
+    ret = CastFor(found.ReturnType);
+    return CastsFor(found.GetParameters());
   }
 
   //NOTE: built from a Types whose bindings were registered for real - a compiled bindings
@@ -177,8 +187,10 @@ public class NativeManifest
       foreach(var member in cl)
       {
         if(member is FuncSymbolNative || member is FieldSymbol)
-          m.Add(path + "." + member.name, Kind.Member, null, member.name,
-            CastsOf(cl.GetNativeType(), member));
+        {
+          var casts = CastsOf(cl.GetNativeType(), member, out var ret);
+          m.Add(path + "." + member.name, Kind.Member, null, member.name, casts, ret);
+        }
       }
     }
   }

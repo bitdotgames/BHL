@@ -129,6 +129,77 @@ public class TestCLRNativeTypes : BHL_TestBase
 
   public enum Gear { Low = 1, High = 2 }
 
+  public class Gearbox
+  {
+    public Gear gear = Gear.Low;
+    public Gear Shift(Gear to) { gear = to; return gear; }
+  }
+
+  //NOTE: drm's shape - a C# enum member bound as a BHL int. The write narrows to the enum,
+  //      the read and the result widen back to the long BHL calls an int
+  static void BindGearbox(Types ts)
+  {
+    var cl = new ClassSymbolNative(new Origin(), "Gearbox", typeof(Gearbox),
+      delegate(VM.ExecState exec, ref Val v, IType type) { v.SetObj(new Gearbox(), type); }
+    );
+    ts.ns.Define(cl);
+
+    cl.Define(new FieldSymbol(new Origin(), "gear", ts.T("int"),
+      delegate(VM.ExecState exec, Val ctx, ref Val v, FieldSymbol _)
+      { v.SetNum((long)((Gearbox)ctx.obj).gear); },
+      delegate(VM.ExecState exec, ref Val ctx, Val v, FieldSymbol _)
+      { ((Gearbox)ctx.obj).gear = (Gear)v.num; }
+    ));
+
+    cl.Define(new FuncSymbolNative(new Origin(), "Shift", ts.T("int"),
+      (VM.ExecState exec, FuncArgsInfo _) =>
+      {
+        var to = (Gear)exec.stack.PopRelease().num;
+        var self = (Gearbox)exec.stack.PopRelease().obj;
+        exec.stack.Push(Val.NewInt((long)self.Shift(to)));
+        return null;
+      },
+      new FuncArgSymbol("to", ts.T("int"))
+    ));
+
+    cl.Setup();
+  }
+
+  [Fact]
+  public void TestEnumMemberBoundAsAnInt()
+  {
+    string script = @"
+    func int test(int to) {
+      Gearbox g = new Gearbox
+      g.gear = to
+      return g.gear + g.Shift(1)
+    }
+    ";
+
+    var ts = new Types();
+    BindGearbox(ts);
+
+    var manifest = NativeManifest.FromTypes(ts);
+    var fe = manifest.Find("Gearbox.gear");
+    Assert.Equal(new[] { "TestCLRNativeTypes.Gear" }, fe.casts);
+    Assert.Equal("TestCLRNativeTypes.Gear", fe.ret);
+    Assert.Equal("TestCLRNativeTypes.Gear", manifest.Find("Gearbox.Shift").ret);
+
+    var res = Parse(script, ts, throw_errors: true).result;
+    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns, manifest);
+
+    var vm = MakeVM(script, t => BindGearbox(t));
+    double vm_res = Execute(vm, "test", Val.NewInt(2)).Stack.Pop().num;
+    CommonChecks(vm);
+
+    var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
+    TestCLREmitter.BindNatives(gen, ts);
+    double cs_res = Convert.ToDouble(gen.GetMethod("test").Invoke(null, new object[] { 2L }));
+
+    Assert.Equal(3, vm_res);
+    Assert.Equal(vm_res, cs_res);
+  }
+
   //NOTE: drm's shape - a native hands back an 'any' and another takes it, with the generated
   //      code never having to say what is inside
   static void BindAny(Types ts)
