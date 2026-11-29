@@ -1,0 +1,288 @@
+using System;
+using System.Runtime.CompilerServices;
+
+namespace bhl.spike.csharp
+{
+
+// What BHL's semantics look like written in plain C#, with no language of our own and no
+// source generator. The bet being tested: 'coro func' is 'async', 'yield' is 'await', and
+// paral/defer are library calls - so the C# compiler writes the state machine the emitter
+// writes today, and all that's left is a driver with BHL's stepping rules.
+//
+// The rules that make it BHL rather than Task: one thread, a parent ticks its children, a
+// tick is a frame, and paral cancels the branches that lost.
+
+//NOTE: an awaiter that parks its caller on something rather than scheduling a continuation -
+//      the parent is the scheduler here, so there is nothing to schedule
+public interface IParkable
+{
+  void Park(Coro c);
+}
+
+public abstract class Node
+{
+  //NOTE: true while it still has work - the same shape as the emitter's MoveNext
+  public abstract bool Tick();
+  public abstract bool Done { get; }
+  public virtual void Release() {}
+  public virtual void Cancel() {}
+
+  public NodeAwaiter GetAwaiter() { return new NodeAwaiter(this); }
+}
+
+public readonly struct NodeAwaiter : INotifyCompletion, IParkable
+{
+  readonly Node _node;
+  public NodeAwaiter(Node n) { _node = n; }
+
+  //NOTE: a coro that ran to the end without yielding is already done when it is awaited, and
+  //      awaiting it must not cost a frame - BHL doesn't charge one either
+  public bool IsCompleted { get { return _node.Done; } }
+  public void GetResult() { if(_node.Done) _node.Release(); }
+  public void OnCompleted(Action _) {}
+  public void Park(Coro c) { c.AwaitNode(_node); }
+}
+
+//NOTE: 'yield' with nothing to wait for - one frame
+public readonly struct YieldAwaitable
+{
+  public YieldAwaiter GetAwaiter() { return default(YieldAwaiter); }
+}
+
+public readonly struct YieldAwaiter : INotifyCompletion, IParkable
+{
+  public bool IsCompleted { get { return false; } }
+  public void GetResult() {}
+  public void OnCompleted(Action _) {}
+  public void Park(Coro c) { c.Suspend(); }
+}
+
+//NOTE: the compiler's state machine is a struct; storing it as IAsyncStateMachine boxes it
+//      once per call. Keeping it in a runner generic over its own type keeps it typed, and
+//      the runner pools per type - which is what the emitter's CoroPool<T> does by hand
+public interface IRunner
+{
+  void MoveNext();
+  void Return();
+}
+
+public sealed class Runner<TSM> : IRunner where TSM : IAsyncStateMachine
+{
+  [ThreadStatic] static Runner<TSM> _free;
+  Runner<TSM> _next;
+  TSM _sm;
+
+  public static IRunner Rent(ref TSM sm)
+  {
+    var r = _free;
+    if(r == null)
+      r = new Runner<TSM>();
+    else
+    {
+      _free = r._next;
+      r._next = null;
+    }
+    r._sm = sm;
+    return r;
+  }
+
+  public void MoveNext() { _sm.MoveNext(); }
+
+  public void Return()
+  {
+    _sm = default(TSM);
+    _next = _free;
+    _free = this;
+  }
+}
+
+[AsyncMethodBuilder(typeof(CoroBuilder))]
+public sealed class Coro : Node
+{
+  internal IRunner runner;
+  internal Node awaiting;
+  internal bool suspend;
+  internal bool done;
+  internal Exception error;
+
+  [ThreadStatic] static Coro _free;
+  Coro _next;
+
+  internal static Coro Rent()
+  {
+    var c = _free;
+    if(c == null)
+      return new Coro();
+    _free = c._next;
+    c._next = null;
+    c.awaiting = null;
+    c.suspend = false;
+    c.done = false;
+    c.error = null;
+    return c;
+  }
+
+  public override void Release()
+  {
+    if(!done)
+      return;
+    if(runner != null)
+    {
+      runner.Return();
+      runner = null;
+    }
+    _next = _free;
+    _free = this;
+  }
+
+  public override bool Done { get { return done; } }
+
+  internal void AwaitNode(Node n) { awaiting = n; }
+  internal void Suspend() { suspend = true; }
+
+  public override bool Tick()
+  {
+    if(done)
+      return false;
+
+    //NOTE: a bare yield costs the frame it was reached in, so the resume is the next tick
+    if(suspend)
+    {
+      suspend = false;
+      runner.MoveNext();
+    }
+    else if(awaiting != null)
+    {
+      if(awaiting.Tick())
+        return true;
+      var fin = awaiting;
+      awaiting = null;
+      fin.Release();
+      runner.MoveNext();
+    }
+    else
+      runner.MoveNext();
+
+    if(done && error != null)
+      throw error;
+    return !done;
+  }
+
+  //NOTE: a branch paral dropped - it never finishes, so its frames just go
+  public override void Cancel()
+  {
+    if(awaiting != null)
+    {
+      awaiting.Cancel();
+      awaiting.Release();
+      awaiting = null;
+    }
+    done = true;
+  }
+
+  public static YieldAwaitable Yield() { return default(YieldAwaitable); }
+}
+
+public struct CoroBuilder
+{
+  Coro _coro;
+
+  public static CoroBuilder Create() { return new CoroBuilder() { _coro = Coro.Rent() }; }
+
+  public Coro Task { get { return _coro; } }
+
+  //NOTE: BHL runs a coro up to its first yield at the call, which is what the compiler does
+  //      here anyway
+  public void Start<TSM>(ref TSM sm) where TSM : IAsyncStateMachine
+  {
+    //NOTE: the runner holds the state machine, so stepping it steps the stored one - driving
+    //      the local would leave the stored copy at state zero and run the first step twice
+    _coro.runner = Runner<TSM>.Rent(ref sm);
+    _coro.runner.MoveNext();
+  }
+
+  public void SetStateMachine(IAsyncStateMachine sm) {}
+  public void SetResult() { _coro.done = true; }
+  public void SetException(Exception e) { _coro.error = e; _coro.done = true; }
+
+  //NOTE: constrained to our own awaiters rather than INotifyCompletion - nothing else is
+  //      awaitable in a script, and the constraint is what keeps the cast from boxing
+  public void AwaitOnCompleted<TA, TSM>(ref TA awaiter, ref TSM sm)
+    where TA : IParkable where TSM : IAsyncStateMachine
+  {
+    awaiter.Park(_coro);
+  }
+
+  public void AwaitUnsafeOnCompleted<TA, TSM>(ref TA awaiter, ref TSM sm)
+    where TA : IParkable where TSM : IAsyncStateMachine
+  {
+    awaiter.Park(_coro);
+  }
+}
+
+//NOTE: every branch steps once per frame in order, and the first to finish ends it - the
+//      rest are cancelled where they stand, which is BHL's paral
+public sealed class Paral : Node
+{
+  readonly Node[] _kids;
+  public Node[] Kids { get { return _kids; } }
+  readonly bool _all;
+
+  bool _done;
+
+  public Paral(bool all, params Node[] kids) { _all = all; _kids = kids; }
+
+  public override bool Done { get { return _done; } }
+
+  //NOTE: so a caller can keep the node and its branch array across runs
+  public void Reset() { _done = false; }
+
+  public override bool Tick()
+  {
+    bool any_running = false;
+    for(int i = 0; i < _kids.Length; ++i)
+    {
+      if(_kids[i] == null)
+        continue;
+      if(_kids[i].Tick())
+      {
+        any_running = true;
+        continue;
+      }
+      //NOTE: paral stops at the first branch that finishes; paral_all waits for the rest
+      if(!_all)
+      {
+        Cancel();
+        _done = true;
+        return false;
+      }
+      _kids[i].Release();
+      _kids[i] = null;
+    }
+    if(!any_running)
+      _done = true;
+    return any_running;
+  }
+
+  public override void Cancel()
+  {
+    for(int i = 0; i < _kids.Length; ++i)
+    {
+      if(_kids[i] == null)
+        continue;
+      _kids[i].Cancel();
+      _kids[i].Release();
+      _kids[i] = null;
+    }
+  }
+}
+
+//NOTE: BHL's defer is C#'s finally, which 'using' already spells
+public readonly struct Defer : IDisposable
+{
+  readonly Action _act;
+  public Defer(Action act) { _act = act; }
+  public void Dispose() { _act(); }
+}
+
+}

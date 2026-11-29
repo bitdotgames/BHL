@@ -1,0 +1,166 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using bhl.spike.csharp;
+using Xunit;
+using Xunit.Abstractions;
+
+// Does plain C# - no language of ours, no source generator - give BHL's semantics with BHL's
+// allocation profile? The numbers to beat are the emitter's own, measured in
+// tests/test_clr_emitter_perf.cs: a coro fib, paral, and 500 fibers at 0 bytes/run.
+public class TestCLRCSharp
+{
+  readonly ITestOutputHelper _o;
+  public TestCLRCSharp(ITestOutputHelper o) { _o = o; }
+
+  //NOTE: the result rides on the caller, the way the emitter leaves it on the frame - a
+  //      holder per call would be measuring the fixture rather than the mechanism
+  static long _res;
+
+  static async Coro FibCoro(long n)
+  {
+    if(n == 0) { _res = 0; return; }
+    if(n == 1) { _res = 1; return; }
+
+    await FibCoro(n - 1);
+    long a = _res;
+    await FibCoro(n - 2);
+    _res = a + _res;
+  }
+
+  static async Coro Counts(int frames, int[] seen)
+  {
+    for(int i = 0; i < frames; ++i)
+    {
+      ++seen[0];
+      await Coro.Yield();
+    }
+  }
+
+  static async Coro Forever(int[] seen)
+  {
+    while(true)
+    {
+      ++seen[0];
+      await Coro.Yield();
+    }
+  }
+
+  static int Drive(Node n)
+  {
+    int frames = 0;
+    while(n.Tick())
+      ++frames;
+    return frames;
+  }
+
+  [Fact]
+  public void CoroRunsAndYieldsOncePerFrame()
+  {
+    var seen = new int[1];
+    //NOTE: a coro runs to its first yield when it is called, as BHL's does - so four passes
+    //      through the body cost the call plus three ticks
+    Assert.Equal(3, Drive(Counts(4, seen)));
+    Assert.Equal(4, seen[0]);
+  }
+
+  [Fact]
+  public void AwaitingAChildRunsItToCompletion()
+  {
+    Drive(FibCoro(12));
+    Assert.Equal(144, _res);
+  }
+
+  [Fact]
+  public void ParalStopsAtTheFirstBranchToFinish()
+  {
+    var fast = new int[1];
+    var slow = new int[1];
+    var p = new Paral(false, Counts(2, fast), Forever(slow));
+    Drive(p);
+
+    Assert.Equal(2, fast[0]);
+    //NOTE: the loser ran alongside the winner and stopped with it, never past
+    Assert.Equal(2, slow[0]);
+  }
+
+  [Fact]
+  public void ParalAllWaitsForEveryBranch()
+  {
+    var a = new int[1];
+    var b = new int[1];
+    Drive(new Paral(true, Counts(2, a), Counts(5, b)));
+
+    Assert.Equal(2, a[0]);
+    Assert.Equal(5, b[0]);
+  }
+
+  [Fact]
+  public void DeferRunsOnTheWayOut()
+  {
+    var log = new List<string>();
+    {
+      using var _ = new Defer(() => log.Add("out"));
+      log.Add("in");
+    }
+    Assert.Equal(new[] { "in", "out" }, log);
+  }
+
+  //NOTE: run with -v detailed to see the numbers, the asserts only guard correctness
+  [Fact]
+  public void Perf()
+  {
+    const int N = 20;
+    const int FIBERS = 500;
+    const int FRAMES = 4;
+
+    Drive(FibCoro(N));
+    Assert.Equal(6765, _res);
+
+    double fib_ms = Time(() => { Drive(FibCoro(N)); }, 200);
+    long fib_bytes = Bytes(() => { Drive(FibCoro(N)); });
+
+    //NOTE: the branch array and the paral node are the caller's, allocated once - what is
+    //      being measured is what running 500 fibers costs, not what holding them does
+    var seen = new int[1];
+    var kids = new Node[FIBERS];
+    var paral = new Paral(true, kids);
+    Action run = () =>
+    {
+      for(int i = 0; i < FIBERS; ++i)
+        kids[i] = Counts(FRAMES, seen);
+      paral.Reset();
+      Drive(paral);
+    };
+    double fibers_ms = Time(run, 50);
+    long fibers_bytes = Bytes(run);
+
+    _o.WriteLine($"C# async, driven by hand");
+    _o.WriteLine($"  fib({N}) coro      {fib_ms * 1000,8:F1} us   {fib_bytes,8} bytes/run");
+    _o.WriteLine($"  {FIBERS} fibers x {FRAMES}  {fibers_ms * 1000,8:F1} us   {fibers_bytes,8} bytes/run" +
+      $"   {fibers_ms * 1000 / FRAMES,6:F1} us/frame");
+  }
+
+  const int WARMUP_MS = 300;
+
+  static double Time(Action a, int iters)
+  {
+    var warm = Stopwatch.StartNew();
+    while(warm.ElapsedMilliseconds < WARMUP_MS)
+      for(int i = 0; i < iters; ++i) a();
+
+    var sw = Stopwatch.StartNew();
+    for(int i = 0; i < iters; ++i) a();
+    sw.Stop();
+    return sw.Elapsed.TotalMilliseconds / iters;
+  }
+
+  static long Bytes(Action a)
+  {
+    a();
+    a();
+    long before = GC.GetAllocatedBytesForCurrentThread();
+    a();
+    return GC.GetAllocatedBytesForCurrentThread() - before;
+  }
+}

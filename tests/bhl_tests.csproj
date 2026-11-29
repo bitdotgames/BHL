@@ -28,6 +28,7 @@
   <ItemGroup>
     <Compile Include="..\spikes\clr\emitter\*.cs"/>
     <Compile Include="..\spikes\clr\natives\*.cs"/>
+    <Compile Include="..\spikes\clr\csharp\*.cs"/>
   </ItemGroup>
 
   <ItemGroup>
