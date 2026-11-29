@@ -559,7 +559,26 @@ public class CsEmitter : AST_Visitor
       }
       string v = (a != null && a.is_ref ? "ref " : "") +
         (a != null ? AsAny(a.type.Get(), vals[i]) : vals[i]);
-      res.Add(skipped && a != null ? Name(a) + ": " + v : v);
+      if(!skipped)
+      {
+        res.Add(v);
+        continue;
+      }
+
+      //NOTE: past a skip the position no longer says which parameter this is, so the
+      //      narrowing has to happen here, where the argument's own index still does
+      if(ne?.casts != null && i < ne.casts.Length && ne.casts[i] != null)
+        v = "(" + ne.casts[i] + ")(" + v + ")";
+
+      //NOTE: a C# parameter answers to the name the binding gave it, which is the BHL one
+      //      only for a script func. Without it there is nothing to call the parameter, and
+      //      a guess compiles into whatever happens to sit in that position
+      string pname = ne != null
+        ? (ne.names != null && i < ne.names.Length ? ne.names[i] : null)
+        : (a != null ? Name(a) : null);
+      if(pname == null)
+        throw new NotSupported("a native call skipping a default argument");
+      res.Add(pname + ": " + v);
     }
     return res.ToArray();
   }
@@ -630,6 +649,11 @@ public class CsEmitter : AST_Visitor
 
   //NOTE: BHL's int is a long and its float a double, so a binding taking int or float needs
   //      narrowing right at the call
+  static bool IsNamedArg(string a)
+  {
+    return System.Text.RegularExpressions.Regex.IsMatch(a, @"^[A-Za-z_]\w*: ");
+  }
+
   static string[] Narrow(string[] args, NativeManifest.Entry e)
   {
     if(e?.casts == null)
@@ -637,7 +661,8 @@ public class CsEmitter : AST_Visitor
 
     var res = new string[args.Length];
     for(int i = 0; i < args.Length; ++i)
-      res[i] = i < e.casts.Length && e.casts[i] != null
+      //NOTE: 'name: value' is already narrowed, and past it the position isn't the parameter's
+      res[i] = i < e.casts.Length && e.casts[i] != null && !IsNamedArg(args[i])
         ? "(" + e.casts[i] + ")(" + args[i] + ")" : args[i];
     return res;
   }
@@ -2988,26 +3013,30 @@ public class CsEmitter : AST_Visitor
       at.Add(nfs.TryGetArg(i).type.Get());
     }
 
-    var args = new string[n];
-    for(int i = n - 1; i >= 0; --i)
-      args[i] = Pop();
-
     for(int i = 0; i < total; ++i)
       if(nfs.TryGetArg(i).is_ref)
         throw new NotSupported("a native taking a ref argument");
 
     //NOTE: when the manifest says what the symbol is in C# there is nothing to marshal - the
-    //      generated code just calls it
+    //      generated code just calls it. The defaults the stack would have left to the binding
+    //      are filled here instead, which is what CollectArgs is for
     var mi = _manifest?.Find(nfs.name);
     if(mi != null && mi.KindOrDefault == NativeManifest.Kind.Func)
     {
-      string call = mi.type + "." + mi.member + "(" + string.Join(", ", Narrow(args, mi)) + ")";
+      string call = mi.type + "." + mi.member + "(" +
+        string.Join(", ", Narrow(CollectArgs(nfs, cargs_bits), mi)) + ")";
       if(nfs.GetReturnType() == Types.Void)
         Line(call + ";");
+      else if(nfs.GetReturnType() is TupleType ftup)
+        PushTuple(call, ftup);
       else
         Push(AsBhl(nfs.GetReturnType(), call, mi.ret != null));
       return;
     }
+
+    var args = new string[n];
+    for(int i = n - 1; i >= 0; --i)
+      args[i] = Pop();
 
     for(int i = 0; i < n; ++i)
     {
@@ -3084,7 +3113,7 @@ public class CsEmitter : AST_Visitor
     //NOTE: a call made for its side effect - BHL drops the value off its stack, C# has to be
     //      told to make the call at all. Only a call is a statement, and anything else here
     //      has emitted its own lines already and left a name behind
-    string v = Pop();
+    string v = Uncast(Pop());
     if(v.EndsWith(")") && !v.StartsWith("("))
     {
       Line(v + ";");
@@ -3095,6 +3124,29 @@ public class CsEmitter : AST_Visitor
     //      leave their result in a temp. Anything else would be a value going missing
     if(!System.Text.RegularExpressions.Regex.IsMatch(v, @"^[A-Za-z_][\w.]*$"))
       throw new NotSupported("a discarded value that isn't a call: '" + v + "'");
+  }
+
+  //NOTE: a cast around a call is still a call, and C# won't take a cast as a statement - a
+  //      discarded value has no use for one anyway
+  static string Uncast(string v)
+  {
+    if(!v.StartsWith("((") || !v.EndsWith("))"))
+      return v;
+
+    int close = v.IndexOf(')', 1);
+    if(close < 0)
+      return v;
+
+    string type = v.Substring(2, close - 2);
+    foreach(char c in type)
+      if(!char.IsLetterOrDigit(c) && ".,_<>[] ".IndexOf(c) < 0)
+        return v;
+
+    //NOTE: the cast's own closing paren is the last char. What is left has to read as a call
+    //      of its own - an operand glued to the cast never does, the operators carry spaces
+    string rest = v.Substring(close + 1, v.Length - close - 2);
+    return type.Length > 0 && rest.Length > 0 && (char.IsLetter(rest[0]) || rest[0] == '_')
+      ? rest : v;
   }
 
   //////////////////////////////// everything else is out of scope for the slice

@@ -51,6 +51,9 @@ public class NativeManifest
     //      float a double, so a binding taking int or float needs narrowing at the call. A
     //      field has one, used when writing to it
     public string[] casts;
+    //NOTE: one per argument, the C# parameter's own name - BHL may have bound it under a
+    //      different one, and a call that skips a default has to name the rest
+    public string[] names;
     //NOTE: set when the C# result isn't the BHL type either, so reading it back needs a cast
     //      the other way - an int, a float or an enum where BHL says int
     public string ret;
@@ -70,10 +73,10 @@ public class NativeManifest
   Dictionary<string, Entry> _by_path;
 
   public void Add(string bhl, string kind, string type, string member, string[] casts = null,
-    string ret = null, bool val_type = false, string[] defaults = null)
+    string ret = null, bool val_type = false, string[] defaults = null, string[] names = null)
   {
     entries.Add(new Entry() { bhl = bhl, kind = kind, type = type, member = member,
-      casts = casts, ret = ret, val_type = val_type, defaults = defaults });
+      casts = casts, ret = ret, val_type = val_type, defaults = defaults, names = names });
     _by_path = null;
   }
 

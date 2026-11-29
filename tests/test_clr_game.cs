@@ -6,6 +6,7 @@ using bhl;
 using bhl.spike.clr;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Syn = Microsoft.CodeAnalysis.CSharp.Syntax;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -81,21 +82,25 @@ public class TestCLRGame : BHL_TestBase
     //NOTE: '[BhlClass(typeof(UIWindowBase))] interface UIWindow' - the only place that says
     //      which C# type a BHL name is. Matching by simple name picks a namesake instead
     var declared = new Dictionary<string, INamedTypeSymbol>();
-    //NOTE: a Decls folder sits next to the generated bindings of whichever project wrote
-    //      them, so they are found through those rather than named outright
+    //NOTE: a Bind folder sits next to the generated bindings of whichever project wrote them,
+    //      so they are found through those rather than named outright
     var decl_files = new List<string>();
     foreach(var d in bind_srcs.Select(f => Path.GetDirectoryName(f)).Distinct())
     {
       for(string up = d; up != null; up = Path.GetDirectoryName(up))
       {
-        foreach(var cand in new[] { Path.Combine(up, "Decls"), Path.Combine(up, "Bind", "Decls") })
-          if(Directory.Exists(cand))
-            decl_files.AddRange(Directory.GetFiles(cand, "*.cs"));
+        var cand = Path.GetFileName(up) == "Bind" ? up : Path.Combine(up, "Bind");
+        if(Directory.Exists(cand))
+          decl_files.AddRange(Directory.GetFiles(cand, "*.cs", SearchOption.AllDirectories)
+            //NOTE: what the generator wrote, which is the thing being replaced here
+            .Where(f => !f.Contains(Path.DirectorySeparatorChar + "Auto")));
         if(Path.GetFileName(up) == "bhl" || Path.GetFileName(up) == "Runtime")
           break;
       }
     }
     decl_files = decl_files.Distinct().ToList();
+    //NOTE: what each BHL symbol is in C#, straight from the declaration the generator reads
+    var bound = new Dictionary<string, NativeManifest.Entry>();
     {
       var trees = decl_files
         .Select(f => CSharpSyntaxTree.ParseText(File.ReadAllText(f), path: f)).ToList();
@@ -104,33 +109,42 @@ public class TestCLRGame : BHL_TestBase
       {
         var model = dcomp.GetSemanticModel(dtree);
         foreach(var td in dtree.GetRoot().DescendantNodes()
-          .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax>())
+          .OfType<Syn.TypeDeclarationSyntax>())
         {
-          foreach(var attr in td.AttributeLists.SelectMany(l => l.Attributes))
-          {
-            string an = attr.Name.ToString();
-            if(an != "BhlClass" && an != "BhlInterface")
-              continue;
-            var args = attr.ArgumentList?.Arguments;
-            if(args == null)
-              continue;
-            var tof = args.Value.Select(a => a.Expression)
-              .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.TypeOfExpressionSyntax>()
-              .FirstOrDefault();
-            if(tof == null)
-              continue;
-            var cst = model.GetTypeInfo(tof.Type).Type as INamedTypeSymbol;
-            if(cst == null)
-              continue;
-            //NOTE: an explicit name comes first, '[BhlClass("Name", typeof(T))]'
-            var lit = args.Value.FirstOrDefault()?.Expression
-              as Microsoft.CodeAnalysis.CSharp.Syntax.LiteralExpressionSyntax;
-            declared[lit?.Token.ValueText ?? td.Identifier.Text] = cst;
-          }
+          var cls = AttrOf(td, "BhlClass") ?? AttrOf(td, "BhlInterface");
+          var tof = cls?.ArgumentList?.Arguments.Select(a => a.Expression)
+            .OfType<Syn.TypeOfExpressionSyntax>().FirstOrDefault();
+          var cst = tof == null ? null : model.GetTypeInfo(tof.Type).Type as INamedTypeSymbol;
+          if(cst == null)
+            continue;
+
+          //NOTE: an explicit name comes first, '[BhlClass("Name", typeof(T))]'
+          string bhl_name = StrArgOf(cls) ?? td.Identifier.Text;
+          declared[bhl_name] = cst;
+
+          var dsym = model.GetDeclaredSymbol(td);
+          foreach(var mem in td.Members)
+            ReadDeclMember(bhl_name, cst, dsym, mem, bound);
+        }
+
+        //NOTE: a global func is the C# method itself, marked where it stands rather than
+        //      declared in an interface
+        foreach(var md in dtree.GetRoot().DescendantNodes().OfType<Syn.MethodDeclarationSyntax>())
+        {
+          var b = AttrOf(md, "BhlBind");
+          if(b == null || !md.Modifiers.Any(k => k.ValueText == "static"))
+            continue;
+          var owner = md.Ancestors().OfType<Syn.TypeDeclarationSyntax>().FirstOrDefault();
+          var osym = owner == null ? null : model.GetDeclaredSymbol(owner);
+          if(osym == null)
+            continue;
+          bound[StrArgOf(b) ?? md.Identifier.Text] = new NativeManifest.Entry() {
+            kind = NativeManifest.Kind.Func, type = osym.ToDisplayString(),
+            member = md.Identifier.Text, defaults = DefaultsOf(md.ParameterList) };
         }
       }
     }
-    _o.WriteLine($"declared types: {declared.Count}");
+    _o.WriteLine($"declared types: {declared.Count}, declared symbols: {bound.Count}");
 
     var files = new List<string>();
     proj.CollectSourceFiles(files);
@@ -155,11 +169,6 @@ public class TestCLRGame : BHL_TestBase
     bundle.file2cached = null;
     ANTLR_Processor.ProcessAll(bundle);
 
-    //NOTE: the generated bindings are the generator's own output and say exactly what each
-    //      BHL member is in C#, which is what the manifest wants - no inference at all
-    var bound = ReadGeneratedBindings(bind_srcs);
-    _o.WriteLine($"bindings read: {bound.Count}");
-
     Func<IType, INamedTypeSymbol> CsOf = t =>
     {
       if(!(t is ClassSymbolNative || t is InterfaceSymbolNative) || !(t is Symbol sm))
@@ -171,12 +180,32 @@ public class TestCLRGame : BHL_TestBase
     };
 
     var manifest = new NativeManifest();
-    int plain = 0, self_arg = 0, unknown = 0, read = 0;
+    int plain = 0, self_arg = 0, unknown = 0, read = 0, globals = 0;
     void Walk(Namespace ns)
     {
       foreach(var sym in ns)
       {
         if(sym is Namespace child) { Walk(child); continue; }
+
+        //NOTE: a global native is a C# method of its own, so the generated code can call it
+        //      outright - nothing about it has to go through the stack
+        if(sym is FuncSymbolNative gf)
+        {
+          if(!bound.TryGetValue(gf.name, out var gb))
+            continue;
+          var gon = probe.GetTypeByMetadataName(gb.type);
+          if(gon == null)
+            continue;
+          var gcasts = CastsOfMember(gon, gb.member, gf.GetTotalArgsNum(), out var grt, gf,
+            0, out var gnames);
+          manifest.Add(ScopeExtensions.GetFullTypePath(gf).ToString(), gb.kind, gb.type,
+            gb.member, gcasts, NeedsConv(gf.GetReturnType(), grt) ? grt.ToDisplayString() : null,
+            defaults: gb.defaults?.Select(d => d == null ? null : Qualify(d, by_name)).ToArray(),
+            names: gnames);
+          ++globals;
+          continue;
+        }
+
         if(!(sym is ClassSymbolNative || sym is EnumSymbolNative || sym is InterfaceSymbolNative))
           continue;
         if(((INativeType)sym).GetNativeType() != null)
@@ -218,8 +247,9 @@ public class TestCLRGame : BHL_TestBase
               : probe.GetTypeByMetadataName(b.type);
             int skip = b.kind == NativeManifest.Kind.SelfArg ? 1 : 0;
             ITypeSymbol brt = null;
+            string[] bnames = null;
             var bcasts = on == null ? null
-              : CastsOfMember(on, b.member, args + skip, out brt, m, skip);
+              : CastsOfMember(on, b.member, args + skip, out brt, m, skip, out bnames);
             string bret = NeedsConv(BhlTypeOf(m), brt) ? brt.ToDisplayString() : null;
             //NOTE: a field is written through the same type it is read through
             if(bret != null && m is FieldSymbol)
@@ -228,19 +258,19 @@ public class TestCLRGame : BHL_TestBase
             //      here the type it names has to be spelled in full
             var defs = b.defaults?.Select(d => d == null ? null : Qualify(d, by_name)).ToArray();
             manifest.Add(path + "." + m.name, b.kind, b.type, b.member, bcasts, bret,
-              defaults: defs);
+              defaults: defs, names: bnames);
             ++read;
             continue;
           }
 
           if(HasMember(cs, m.name, args))
           {
-            var pcasts = CastsOfMember(cs, m.name, args, out var prt, m);
+            var pcasts = CastsOfMember(cs, m.name, args, out var prt, m, 0, out var pnames);
             string pret = NeedsConv(BhlTypeOf(m), prt) ? prt.ToDisplayString() : null;
             if(pret != null && m is FieldSymbol)
               pcasts = new[] { pret };
             manifest.Add(path + "." + m.name, NativeManifest.Kind.Member, null, m.name,
-              pcasts, pret);
+              pcasts, pret, names: pnames);
             ++plain;
             continue;
           }
@@ -267,7 +297,7 @@ public class TestCLRGame : BHL_TestBase
       }
     }
     Walk(ts.ns);
-    _o.WriteLine($"members: {read} read, {plain} plain, {self_arg} self-arg, {unknown} guessed");
+    _o.WriteLine($"globals: {globals}; members: {read} read, {plain} plain, {self_arg} self-arg, {unknown} guessed");
     _o.WriteLine($"with a result cast: {manifest.entries.Count(e => e.ret != null)}, " +
       $"with arg casts: {manifest.entries.Count(e => e.casts != null)}");
     foreach(var e in manifest.entries.Where(e => e.bhl.EndsWith("MaskType") ||
@@ -324,206 +354,104 @@ public class TestCLRGame : BHL_TestBase
     }
   }
 
-  //NOTE: a shim is a local function next to the symbol it binds, and its one payload call is
-  //      the whole answer: 'Decls.VFX.SetLocalPosition(__self, __value)' is a self_arg,
-  //      '__self.Play(__n)' a member, 'Script.UITutorialClose(__ui)' a static one
-  static Dictionary<string, NativeManifest.Entry> ReadGeneratedBindings(List<string> files)
+  static Syn.AttributeSyntax AttrOf(Syn.MemberDeclarationSyntax m, string name)
   {
-    var res = new Dictionary<string, NativeManifest.Entry>();
-    foreach(var file in files)
-    {
-      var root = CSharpSyntaxTree.ParseText(File.ReadAllText(file)).GetRoot();
-      foreach(var neu in root.DescendantNodes()
-        .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.ObjectCreationExpressionSyntax>())
-      {
-        string what = neu.Type.ToString();
-        if(what != "FuncSymbolNative" && what != "FieldSymbol")
-          continue;
-
-        var name = neu.ArgumentList?.Arguments
-          .Select(a => a.Expression as Microsoft.CodeAnalysis.CSharp.Syntax.LiteralExpressionSyntax)
-          .FirstOrDefault(l => l != null && l.Token.Value is string);
-        if(name == null)
-          continue;
-
-        //NOTE: the shim and the symbol are siblings in a block of their own
-        var block = neu.Ancestors()
-          .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax>().FirstOrDefault();
-        if(block == null)
-          continue;
-
-        var shim = block.ChildNodes()
-          .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.LocalFunctionStatementSyntax>()
-          .FirstOrDefault();
-        if(shim?.Body == null)
-          continue;
-
-        var e = PayloadOf(shim.Body) ?? FieldPayloadOf(shim.Body);
-        if(e == null)
-          continue;
-
-        e.defaults = DefaultsOf(shim.Body);
-
-        //NOTE: a member's owner is the class the enclosing block builds
-        string owner = OwnerOf(block);
-        res[(owner == null ? "" : owner + ".") + (string)name.Token.Value] = e;
-      }
-    }
-    return res;
+    return m.AttributeLists.SelectMany(l => l.Attributes)
+      .FirstOrDefault(a => a.Name.ToString() == name);
   }
 
-  static string OwnerOf(Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax block)
+  //NOTE: the first string literal, which is what every one of these attributes names - the
+  //      BHL name, the C# member or the operator
+  static string StrArgOf(Syn.AttributeSyntax a)
   {
-    foreach(var up in block.Ancestors().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax>())
-    {
-      foreach(var neu in up.ChildNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.LocalDeclarationStatementSyntax>()
-        .SelectMany(d => d.Declaration.Variables)
-        .Select(v => v.Initializer?.Value as Microsoft.CodeAnalysis.CSharp.Syntax.ObjectCreationExpressionSyntax)
-        .Where(o => o != null && o.Type.ToString().EndsWith("SymbolNative")))
-      {
-        var lit = neu.ArgumentList?.Arguments
-          .Select(a => a.Expression as Microsoft.CodeAnalysis.CSharp.Syntax.LiteralExpressionSyntax)
-          .FirstOrDefault(l => l != null && l.Token.Value is string);
-        if(lit != null)
-          return (string)lit.Token.Value;
-      }
-    }
-    return null;
+    return a?.ArgumentList?.Arguments
+      .Select(x => x.Expression as Syn.LiteralExpressionSyntax)
+      .FirstOrDefault(l => l != null && l.Token.Value is string)?.Token.ValueText;
   }
 
-  //NOTE: a struct field is read through Unsafe.Unbox, which is marshalling and not the
-  //      binding's payload
-  static readonly string[] PLUMBING = { "exec", "dv", "dv_self", "args_info", "v", "ctx",
-    "CoroutinePool", "types", "cl", "fn", "global::UnityBHL.BindConv", "UnityBHL.BindConv",
-    "System.Runtime.CompilerServices.Unsafe", "Unsafe" };
-
-  //NOTE: 'if(!args_info.IsDefaultArgUsed(0)) {..pop..} else __indx = 0;' - the else branch
-  //      is the default, which C# may not have one of its own
-  static string[] DefaultsOf(Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax body)
+  //NOTE: a declared member is the C# one of the same name unless [BhlNative] says otherwise,
+  //      and the attributes say how it is called rather than which member it is
+  static void ReadDeclMember(string bhl_type, INamedTypeSymbol cs, INamedTypeSymbol decl,
+    Syn.MemberDeclarationSyntax mem, Dictionary<string, NativeManifest.Entry> bound)
   {
-    var found = new Dictionary<int, string>();
-    foreach(var iff in body.DescendantNodes()
-      .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax>())
+    string name;
+    Syn.ParameterListSyntax ps = null;
+    bool has_body = false;
+    if(mem is Syn.MethodDeclarationSyntax md)
     {
-      var m = System.Text.RegularExpressions.Regex.Match(iff.Condition.ToString(),
-        @"IsDefaultArgUsed\((\d+)\)");
-      if(!m.Success || iff.Else == null)
+      name = md.Identifier.Text;
+      ps = md.ParameterList;
+      has_body = md.Body != null || md.ExpressionBody != null;
+    }
+    else if(mem is Syn.PropertyDeclarationSyntax pd)
+      name = pd.Identifier.Text;
+    else
+      return;
+
+    var op = AttrOf(mem, "BhlOp");
+    var e = new NativeManifest.Entry() {
+      member = StrArgOf(AttrOf(mem, "BhlNative")) ?? name,
+      defaults = ps == null ? null : DefaultsOf(ps) };
+
+    if(op != null)
+    {
+      e.kind = NativeManifest.Kind.Op;
+      e.member = StrArgOf(op);
+      e.type = decl.ToDisplayString();
+    }
+    //NOTE: a declaration may carry the implementation itself - a static method taking the
+    //      instance first, which is the whole of what the generator would call
+    else if(has_body)
+    {
+      e.kind = NativeManifest.Kind.SelfArg;
+      e.type = decl.ToDisplayString();
+    }
+    else if(AttrOf(mem, "BhlStatic") != null)
+    {
+      e.kind = NativeManifest.Kind.Static;
+      e.type = cs.ToDisplayString();
+    }
+    else
+      e.kind = NativeManifest.Kind.Member;
+
+    bound[bhl_type + "." + name] = e;
+  }
+
+  //NOTE: a default the binding declares is the C# one, bar [BhlDefault] where BHL wants a
+  //      value C# can't spell as a parameter default
+  static string[] DefaultsOf(Syn.ParameterListSyntax ps)
+  {
+    //NOTE: in default order, which is what the emitter counts in - the parameters before the
+    //      first one with a default, the instance of a self_arg among them, are not in it
+    var res = new List<string>();
+    foreach(var p in ps.Parameters)
+    {
+      var d = p.AttributeLists.SelectMany(l => l.Attributes)
+        .FirstOrDefault(a => a.Name.ToString() == "BhlDefault");
+      if(d == null && p.Default == null)
         continue;
-
-      var asg = iff.Else.Statement.DescendantNodesAndSelf()
-        .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax>()
-        .FirstOrDefault();
-      if(asg != null)
-        found[int.Parse(m.Groups[1].Value)] = asg.Right.ToString();
+      res.Add(d != null ? StrArgOf(d) : p.Default.Value.ToString());
     }
-
-    if(found.Count == 0)
-      return null;
-
-    var res = new string[found.Keys.Max() + 1];
-    foreach(var kv in found)
-      res[kv.Key] = kv.Value;
-    return res;
+    return res.Count > 0 ? res.ToArray() : null;
   }
 
   static string Qualify(string expr, Dictionary<string, INamedTypeSymbol> by_name)
   {
-    var m = System.Text.RegularExpressions.Regex.Match(expr, @"^([A-Za-z_]\w*)\.");
     INamedTypeSymbol t;
+    //NOTE: a binding file spells its defaults with its own usings, which the generated code
+    //      has none of - 'default(Vector3)' and 'M3Pos.None' both name a type to qualify
+    var d = System.Text.RegularExpressions.Regex.Match(expr, @"^default\(([A-Za-z_]\w*)\)$");
+    if(d.Success && by_name.TryGetValue(d.Groups[1].Value, out t))
+      return "default(" + t.ToDisplayString() + ")";
+
+    var m = System.Text.RegularExpressions.Regex.Match(expr, @"^([A-Za-z_]\w*)\.");
     if(m.Success && by_name.TryGetValue(m.Groups[1].Value, out t))
       return t.ToDisplayString() + expr.Substring(m.Groups[1].Value.Length);
     return expr;
   }
 
-  //NOTE: the locals a shim keeps the Val in
-  static bool IsVal(string name)
-  {
-    return name == "v" || name == "ctx" || name == "dv" ||
-      (name.StartsWith("dv") && name.Length > 2 && char.IsDigit(name[2]));
-  }
 
-  static NativeManifest.Entry PayloadOf(Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax body)
-  {
-    foreach(var inv in body.DescendantNodes()
-      .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax>())
-    {
-      var ma = inv.Expression as Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax;
-      if(ma == null)
-        continue;
 
-      string recv = ma.Expression.ToString();
-      if(PLUMBING.Any(p => recv == p || recv.StartsWith(p + ".")))
-        continue;
-
-      //NOTE: a call filling a Val by reference is marshalling the result, not making it -
-      //      'BHL_M3_ScriptBindings.t_List_M3Pos.SetList(ref dv, return_val)'
-      if(inv.ArgumentList.Arguments.Any(a =>
-        a.RefKindKeyword.ValueText == "ref" && IsVal(a.Expression.ToString())))
-        continue;
-
-      string member = ma.Name.Identifier.Text;
-      //NOTE: the call may be one link of an expression binding, 'GetType().Name'
-      SyntaxNode top = inv;
-      while(top.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax up &&
-            up.Expression == top)
-        top = up;
-      if(top != inv)
-        member = top.ToString().Substring(recv.Length + 1);
-
-      var args = inv.ArgumentList.Arguments;
-
-      if(recv == "__self")
-        return new NativeManifest.Entry() { kind = NativeManifest.Kind.Member, member = member };
-
-      string type = recv.StartsWith("global::") ? recv.Substring(8) : recv;
-      bool self_first = args.Count > 0 && args[0].Expression.ToString() == "__self";
-      return new NativeManifest.Entry() {
-        kind = self_first ? NativeManifest.Kind.SelfArg : NativeManifest.Kind.Func,
-        type = type, member = member };
-    }
-    return null;
-  }
-
-  //NOTE: 'var f = (VFX)ctx.obj; f.dead = v.bval;' - the member is whatever is read off the
-  //      instance the shim took out of the Val, by a cast or by unboxing a struct in place
-  static NativeManifest.Entry FieldPayloadOf(Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax body)
-  {
-    string self = null;
-    foreach(var v in body.DescendantNodes()
-      .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax>())
-    {
-      if(v.Initializer != null && v.Initializer.Value.ToString().Contains("ctx.obj"))
-        self = v.Identifier.Text;
-    }
-    if(self == null)
-      return null;
-
-    foreach(var ma in body.DescendantNodes()
-      .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax>())
-    {
-      if(ma.Expression.ToString() != self)
-        continue;
-
-      //NOTE: '[BhlNative("GetType().Name")]' binds an expression, not a member - the chain
-      //      above the instance is the whole of it, bar anything that takes arguments
-      SyntaxNode top = ma;
-      while(true)
-      {
-        if(top.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax up &&
-           up.Expression == top)
-          top = up;
-        else if(top.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax inv &&
-                inv.Expression == top && inv.ArgumentList.Arguments.Count == 0)
-          top = inv;
-        else
-          break;
-      }
-
-      return new NativeManifest.Entry() { kind = NativeManifest.Kind.Member,
-        member = top.ToString().Substring(self.Length + 1) };
-    }
-    return null;
-  }
 
   //NOTE: BHL's int is a long and its float a double, enums included - a member that is
   //      anything else in C# has to be converted back, be it an enum, an int or a class with
@@ -596,7 +524,14 @@ public class TestCLRGame : BHL_TestBase
   static string[] CastsOfMember(INamedTypeSymbol cs, string name, int args,
     out ITypeSymbol ret, Symbol owner, int skip = 0)
   {
+    return CastsOfMember(cs, name, args, out ret, owner, skip, out _);
+  }
+
+  static string[] CastsOfMember(INamedTypeSymbol cs, string name, int args,
+    out ITypeSymbol ret, Symbol owner, int skip, out string[] names)
+  {
     ret = null;
+    names = null;
 
     var found = new List<ISymbol>();
     for(var t = cs; t != null && found.Count == 0; t = t.BaseType)
@@ -634,6 +569,10 @@ public class TestCLRGame : BHL_TestBase
     //NOTE: an overload the arguments didn't settle still answers when they all say the same
     if(casts.Count == 0 || casts.Any(c => !SameCasts(c, casts[0])))
       return null;
+
+    var only = found.OfType<IMethodSymbol>().ToList();
+    if(only.Count == 1)
+      names = only[0].Parameters.Skip(skip).Select(p => p.Name).ToArray();
 
     var rets = found.OfType<IMethodSymbol>().Select(m => m.ReturnType).ToList();
     if(rets.All(r => SymbolEqualityComparer.Default.Equals(r, rets[0])))
