@@ -398,7 +398,11 @@ public class Namespace : Symbol, IScope,
     }
 
     if(lazy_resolver != null)
-      return lazy_resolver(this, name);
+    {
+      s = lazy_resolver(this, name);
+      if(s != null)
+        return s;
+    }
 
     //NOTE: a linked namespace is searched by member above, not through its own Resolve, so
     //      its hook has to be asked separately
