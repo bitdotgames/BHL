@@ -441,40 +441,74 @@ public class TestCLRGame : BHL_TestBase
 
   //NOTE: the BHL symbol's own arity is the only way to tell which overload was bound - a
   //      SetLocalPosition(Vector3) bound as one arg is not the SetLocalPosition(x, y, z)
+  //NOTE: C# has overloads BHL never bound, so the arguments pick one - and when they still
+  //      can't, every candidate agreeing on the casts is just as good an answer
+  static bool Compatible(IType bhl, ITypeSymbol cs)
+  {
+    bool str = cs.SpecialType == SpecialType.System_String;
+    bool boo = cs.SpecialType == SpecialType.System_Boolean;
+    if(bhl == Types.String)
+      return str;
+    if(bhl == Types.Bool)
+      return boo;
+    return !str && !boo;
+  }
+
   static string[] CastsOfMember(INamedTypeSymbol cs, string name, int args,
     out ITypeSymbol ret, Symbol owner, int skip = 0)
   {
     ret = null;
-    ISymbol found = null;
-    for(var t = cs; t != null; t = t.BaseType)
+
+    var found = new List<ISymbol>();
+    for(var t = cs; t != null && found.Count == 0; t = t.BaseType)
+      found.AddRange(t.GetMembers(name).Where(x => Fits(x, args)));
+    if(found.Count == 0)
+      foreach(var i in cs.AllInterfaces)
+        found.AddRange(i.GetMembers(name).Where(x => Fits(x, args)));
+
+    if(found.Count == 0)
+      return null;
+
+    if(found.Count > 1)
     {
-      foreach(var m in t.GetMembers(name))
-      {
-        if(found != null) return null;
-        found = m;
-      }
-      if(found != null) break;
+      var fn = owner as FuncSymbol;
+      var fit = found.OfType<IMethodSymbol>().Where(m =>
+        m.Parameters.Skip(skip).Select((p, i) => Compatible(fn?.TryGetArg(i)?.type.Get(), p.Type))
+          .All(ok => ok)).ToList();
+      if(fit.Count == 1)
+        found = new List<ISymbol>() { fit[0] };
     }
-    if(found is IFieldSymbol f)
+
+    if(found[0] is IFieldSymbol f)
     {
       ret = f.Type;
       return CastOf(f.Type) == null ? null : new[] { CastOf(f.Type) };
     }
-    if(found is IPropertySymbol pr)
+    if(found[0] is IPropertySymbol pr)
     {
       ret = pr.Type;
       return CastOf(pr.Type) == null ? null : new[] { CastOf(pr.Type) };
     }
-    if(found is IMethodSymbol me)
-    {
-      //NOTE: BHL stops at the arguments it was bound with, the C# tail has to be optional
-      if(!Arity(me, args))
-        return null;
-      ret = me.ReturnType;
-      return CastsOf(me.Parameters.Skip(skip), owner);
-    }
-    return null;
+
+    var casts = found.OfType<IMethodSymbol>()
+      .Select(m => CastsOf(m.Parameters.Skip(skip), owner)).ToList();
+    //NOTE: an overload the arguments didn't settle still answers when they all say the same
+    if(casts.Count == 0 || casts.Any(c => !SameCasts(c, casts[0])))
+      return null;
+
+    var rets = found.OfType<IMethodSymbol>().Select(m => m.ReturnType).ToList();
+    if(rets.All(r => SymbolEqualityComparer.Default.Equals(r, rets[0])))
+      ret = rets[0];
+    return casts[0];
   }
+
+  static bool SameCasts(string[] a, string[] b)
+  {
+    if(a == null || b == null)
+      return a == b;
+    return a.Length == b.Length && a.Zip(b, (x, y) => x == y).All(ok => ok);
+  }
+
 
   //NOTE: the name alone isn't the member - an overload of a different arity is a different
   //      binding, and taking it hides the self-arg helper the declaration really meant
