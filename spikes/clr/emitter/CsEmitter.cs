@@ -700,9 +700,23 @@ public class CsEmitter : AST_Visitor
         PlanCoroSMs(c, in_class || n is AST_ClassDecl);
   }
 
+  //NOTE: a plain method may override a coro one - BHL allows it - and the override C# sees
+  //      has to keep the base's shape, so the plain body lives under a name of its own
+  static FuncSymbol PlainOverOfCoro(FuncSymbol fs)
+  {
+    if(fs.attribs.HasFlag(FuncAttrib.Coro))
+      return null;
+
+    var super = (fs.scope as ClassSymbol)?.super_class;
+    var over = super?.Resolve(fs.name) as FuncSymbol;
+    return over != null && over.attribs.HasFlag(FuncAttrib.Coro) ? over : null;
+  }
+
   //NOTE: C# won't have a member named like the type it is in, which BHL allows
   string MethodName(FuncSymbol fs)
   {
+    if(PlainOverOfCoro(fs) != null)
+      return Ident(fs.name) + "__plain";
     return fs.name == (fs.scope as ClassSymbol)?.name ? Ident(fs.name) + "__m" : Ident(fs.name);
   }
 
@@ -976,7 +990,11 @@ public class CsEmitter : AST_Visitor
     string mods = "public static ";
     if(_in_method)
     {
-      if(fs.attribs.HasFlag(FuncAttrib.Virtual))
+      //NOTE: the plain body of a method overriding a coro one overrides nothing itself -
+      //      the adapter that keeps the base's shape is the override
+      if(PlainOverOfCoro(fs) != null)
+        mods = "public ";
+      else if(fs.attribs.HasFlag(FuncAttrib.Virtual))
         mods = "public virtual ";
       else if(fs.attribs.HasFlag(FuncAttrib.Override))
         mods = "public override ";
@@ -1771,6 +1789,47 @@ public class CsEmitter : AST_Visitor
   //      finished - and explicitly, because the two differ only by a parameter with a default
   void EmitCoroAdapters(ClassSymbol cl)
   {
+    //NOTE: a plain method overriding a coro one keeps the base's shape, and its own body is
+    //      called from it
+    foreach(var m in cl)
+    {
+      if(!(m is FuncSymbol own) || own.scope != cl)
+        continue;
+
+      var over = PlainOverOfCoro(own);
+      if(over == null)
+        continue;
+
+      var ps = new List<string>();
+      var names = new List<string>();
+      for(int a = 0; a < own.GetTotalArgsNum(); ++a)
+      {
+        var arg = own.TryGetArg(a);
+        names.Add(Name(arg));
+        ps.Add(TypeOf(arg.type.Get()) + " " + Name(arg));
+      }
+      ps.Add(RT + ".Ret __ret = null");
+
+      string call = MethodName(own) + "(" + string.Join(", ", names) + ")";
+      var rt = own.GetReturnType();
+
+      Line("public override " + RT + ".Coro " + Ident(own.name) +
+        "(" + string.Join(", ", ps) + ")");
+      Line("{");
+      ++_indent;
+      if(rt == Types.Void)
+      {
+        Line(call + ";");
+        Line("return " + RT + ".Done();");
+      }
+      else if(TypedReturn(rt) != null)
+        Line("return " + RT + ".DoneT(" + call + ");");
+      else
+        Line("return " + RT + ".Done(" + call + ");");
+      --_indent;
+      Line("}");
+    }
+
     for(int i = 0; i < cl.implements.Count; ++i)
     {
       var itf = cl.implements[i] as InterfaceSymbol;
