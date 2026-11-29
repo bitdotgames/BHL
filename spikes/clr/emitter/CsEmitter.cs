@@ -283,6 +283,16 @@ public class CsEmitter : AST_Visitor
 
   string Pop() { return _exprs.Pop(); }
 
+  //NOTE: a value still on the stack when a body ends is one nobody consumed, and the emitter
+  //      would drop it without a word - which is how a call made for its side effect went
+  //      missing for as long as it did
+  void CheckDrained(string what)
+  {
+    if(_exprs.Count > 0)
+      throw new NotSupported("'" + what + "' left a value nobody consumed: '" +
+        _exprs.Peek() + "'");
+  }
+
   //NOTE: an underflow means a sibling that should have pushed a value didn't, which is worth
   //      saying out loud rather than surfacing as 'Stack empty' from somewhere deep
   string Pop(string what)
@@ -843,6 +853,7 @@ public class CsEmitter : AST_Visitor
     OpenHolder(ast.children[1]);
     //NOTE: child 0 is the params interim, child 1 the body
     Visit(ast.children[1]);
+    CheckDrained(fs.name);
     CloseHolder();
     --_indent;
     Line("}");
@@ -1084,6 +1095,8 @@ public class CsEmitter : AST_Visitor
       FlushPending(text);
     else
       _pending.Add(text);
+
+    CheckDrained(sm.cls);
 
     _in_plain_lambda = saved_plain;
     _local_names = saved_local_names;
@@ -1350,6 +1363,8 @@ public class CsEmitter : AST_Visitor
       //      raises the flag every paral driver on the way out checks. A lambda returns from
       //      itself, so its value stays on its own frame
       string root = Root();
+      if(_exprs.Count == 0 && _ret_type != null && _ret_type != Types.Void)
+        throw new NotSupported("a return without the value its func declares");
       if(_exprs.Count > 0)
         Line(root + (TypedReturn(_ret_type) != null ? "__valt = " : "__val = ") + Pop() + ";");
       if(ReturnsThroughParal())
@@ -1357,7 +1372,11 @@ public class CsEmitter : AST_Visitor
       Line("goto __done;");
     }
     else
+    {
+      if(_exprs.Count == 0 && _ret_type != null && _ret_type != Types.Void)
+        throw new NotSupported("a return without the value its func declares");
       Line(_exprs.Count > 0 ? "return " + Pop() + ";" : "return;");
+    }
   }
 
   public override void DoVisit(AST_Yield ast)
@@ -1755,6 +1774,7 @@ public class CsEmitter : AST_Visitor
     _in_plain_lambda = true;
     _ret_type = fs.GetReturnType();
     Visit(ast.children[1]);
+    CheckDrained("lambda");
     _in_plain_lambda = was_plain;
     _cont_labels = saved_conts;
     _break_labels = saved_breaks;
@@ -2424,7 +2444,15 @@ public class CsEmitter : AST_Visitor
     //      has emitted its own lines already and left a name behind
     string v = Pop();
     if(v.EndsWith(")") && !v.StartsWith("("))
+    {
       Line(v + ";");
+      return;
+    }
+
+    //NOTE: a bare name means the work is already emitted - a native call and a coro both
+    //      leave their result in a temp. Anything else would be a value going missing
+    if(!System.Text.RegularExpressions.Regex.IsMatch(v, @"^[A-Za-z_][\w.]*$"))
+      throw new NotSupported("a discarded value that isn't a call: '" + v + "'");
   }
 
   //////////////////////////////// everything else is out of scope for the slice
