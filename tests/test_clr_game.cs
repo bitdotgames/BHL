@@ -64,13 +64,34 @@ public class TestCLRGame : BHL_TestBase
     }
     WalkNs(probe.GlobalNamespace);
 
+    var proj = ProjectConf.ReadFromFile(proj_file);
+    //NOTE: every .cs the front end reads as a binding, the included projects' ones too - the
+    //      M3 library brings its own and its shims say the same things
+    var bind_srcs = new List<string>();
+    foreach(var b in proj.bindings)
+      foreach(var pat in b.sources)
+        bind_srcs.AddRange(BuildUtils.Glob(pat).Where(f => f.EndsWith(".cs") && File.Exists(f)));
+
     //NOTE: '[BhlClass(typeof(UIWindowBase))] interface UIWindow' - the only place that says
     //      which C# type a BHL name is. Matching by simple name picks a namesake instead
     var declared = new Dictionary<string, INamedTypeSymbol>();
-    string decls_dir = Path.Combine(game, "unity/Assets/Code/bhl/Bind/Decls");
-    if(Directory.Exists(decls_dir))
+    //NOTE: a Decls folder sits next to the generated bindings of whichever project wrote
+    //      them, so they are found through those rather than named outright
+    var decl_files = new List<string>();
+    foreach(var d in bind_srcs.Select(f => Path.GetDirectoryName(f)).Distinct())
     {
-      var trees = Directory.GetFiles(decls_dir, "*.cs")
+      for(string up = d; up != null; up = Path.GetDirectoryName(up))
+      {
+        foreach(var cand in new[] { Path.Combine(up, "Decls"), Path.Combine(up, "Bind", "Decls") })
+          if(Directory.Exists(cand))
+            decl_files.AddRange(Directory.GetFiles(cand, "*.cs"));
+        if(Path.GetFileName(up) == "bhl" || Path.GetFileName(up) == "Runtime")
+          break;
+      }
+    }
+    decl_files = decl_files.Distinct().ToList();
+    {
+      var trees = decl_files
         .Select(f => CSharpSyntaxTree.ParseText(File.ReadAllText(f), path: f)).ToList();
       var dcomp = CSharpCompilation.Create("decls", trees, game_refs);
       foreach(var dtree in trees)
@@ -105,7 +126,6 @@ public class TestCLRGame : BHL_TestBase
     }
     _o.WriteLine($"declared types: {declared.Count}");
 
-    var proj = ProjectConf.ReadFromFile(proj_file);
     var files = new List<string>();
     proj.CollectSourceFiles(files);
     files = BuildUtils.NormalizeFilePaths(files);
@@ -131,7 +151,7 @@ public class TestCLRGame : BHL_TestBase
 
     //NOTE: the generated bindings are the generator's own output and say exactly what each
     //      BHL member is in C#, which is what the manifest wants - no inference at all
-    var bound = ReadGeneratedBindings(Path.Combine(game, "unity/Assets/Code/bhl/autobind_cs"));
+    var bound = ReadGeneratedBindings(bind_srcs);
     _o.WriteLine($"bindings read: {bound.Count}");
 
     var manifest = new NativeManifest();
@@ -162,8 +182,21 @@ public class TestCLRGame : BHL_TestBase
             continue;
 
           int args = (m as FuncSymbol)?.GetTotalArgsNum() ?? 0;
+
           if(bound.TryGetValue(sym.name + "." + m.name, out var b))
           {
+            //NOTE: a shim calls an extension method as if it were the instance's own, which
+            //      it is not once the usings are gone - this spells out the static
+            if(b.KindOrDefault == NativeManifest.Kind.Member && !HasMember(cs, b.member, args) &&
+               statics.TryGetValue(b.member, out var ext))
+            {
+              var xh = ext.FirstOrDefault(h => Arity(h, args + 1) &&
+                probe.ClassifyConversion(cs, h.Parameters[0].Type).IsImplicit);
+              if(xh != null)
+                b = new NativeManifest.Entry() { kind = NativeManifest.Kind.SelfArg,
+                  type = xh.ContainingType.ToDisplayString(), member = xh.Name };
+            }
+
             //NOTE: the shim says which C# member it is, the signature still has to be read
             var on = b.kind == NativeManifest.Kind.Member ? cs
               : probe.GetTypeByMetadataName(b.type);
@@ -268,13 +301,10 @@ public class TestCLRGame : BHL_TestBase
   //NOTE: a shim is a local function next to the symbol it binds, and its one payload call is
   //      the whole answer: 'Decls.VFX.SetLocalPosition(__self, __value)' is a self_arg,
   //      '__self.Play(__n)' a member, 'Script.UITutorialClose(__ui)' a static one
-  static Dictionary<string, NativeManifest.Entry> ReadGeneratedBindings(string dir)
+  static Dictionary<string, NativeManifest.Entry> ReadGeneratedBindings(List<string> files)
   {
     var res = new Dictionary<string, NativeManifest.Entry>();
-    if(!Directory.Exists(dir))
-      return res;
-
-    foreach(var file in Directory.GetFiles(dir, "*.cs"))
+    foreach(var file in files)
     {
       var root = CSharpSyntaxTree.ParseText(File.ReadAllText(file)).GetRoot();
       foreach(var neu in root.DescendantNodes()
