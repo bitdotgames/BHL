@@ -2257,13 +2257,7 @@ public class CsEmitter : AST_Visitor
       Line("{");
       ++_indent;
       for(int i = 0; i < nfa.GetTotalArgsNum(); ++i)
-      {
-        var at = nfa.TryGetArg(i).type.Get();
-        string push = PushOf(at);
-        Line(push != null
-          ? RT + ".Natives." + push + "(" + AsAny(at, names[i]) + ");"
-          : RT + ".Natives.PushObj(" + names[i] + ", " + TypeRef(at) + ");");
-      }
+        PushNative(nfa.TryGetArg(i).type.Get(), names[i]);
       Line(RT + ".Natives.Call(" + NativeField(nfa) + ", " +
         new FuncArgsInfo(nfa.GetTotalArgsNum()).bits + "u);");
 
@@ -2342,18 +2336,31 @@ public class CsEmitter : AST_Visitor
       Push(call);
   }
 
+  //NOTE: one place that says how a value goes onto the native stack
+  void PushNative(IType t, string expr)
+  {
+    string push = PushOf(t);
+    if(push != null)
+    {
+      Line(RT + ".Natives." + push + "(" + AsAny(t, expr) + ");");
+      return;
+    }
+
+    if(IsStruct(t))
+    {
+      Line(RT + ".Natives.PushStruct<" + TypeOf(t) + ">(" + expr + ", " + TypeRef(t) + ");");
+      return;
+    }
+
+    Line(RT + ".Natives.PushObj(" + expr + ", " + TypeRef(t) + ");");
+  }
+
   //NOTE: a native takes its instance off the stack like an argument, pushed first
   void PushSelfAndArgs(FuncSymbolNative nfs, string inst, string[] args)
   {
-    Line(RT + ".Natives.PushObj(" + inst + ", " + TypeRef((IType)nfs.scope) + ");");
+    PushNative((IType)nfs.scope, inst);
     for(int i = 0; i < args.Length; ++i)
-    {
-      var at = nfs.TryGetArg(i).type.Get();
-      string push = PushOf(at);
-      Line(push != null
-        ? RT + ".Natives." + push + "(" + AsAny(at, args[i]) + ");"
-        : RT + ".Natives.PushObj(" + args[i] + ", " + TypeRef(at) + ");");
-    }
+      PushNative(nfs.TryGetArg(i).type.Get(), args[i]);
   }
 
   //NOTE: a coro native has no frame class of its own - the VM's coroutine is ticked through
@@ -2969,6 +2976,10 @@ public class CsEmitter : AST_Visitor
     for(int i = n - 1; i >= 0; --i)
       args[i] = Pop();
 
+    for(int i = 0; i < total; ++i)
+      if(nfs.TryGetArg(i).is_ref)
+        throw new NotSupported("a native taking a ref argument");
+
     //NOTE: when the manifest says what the symbol is in C# there is nothing to marshal - the
     //      generated code just calls it
     var mi = _manifest?.Find(nfs.name);
@@ -2984,13 +2995,7 @@ public class CsEmitter : AST_Visitor
 
     for(int i = 0; i < n; ++i)
     {
-      var t = i < at.Count ? at[i] : nfs.TryGetArg(i).type.Get();
-      string push = PushOf(t);
-      //NOTE: an 'any' argument is a Val, and C# would make one out of a long by way of the
-      //      double operator - which lands on the stack as a float
-      Line(push != null
-        ? RT + ".Natives." + push + "(" + AsAny(t, args[i]) + ");"
-        : RT + ".Natives.PushObj(" + args[i] + ", " + TypeRef(t) + ");");
+      PushNative(i < at.Count ? at[i] : nfs.TryGetArg(i).type.Get(), args[i]);
     }
 
     if(nfs.attribs.HasFlag(FuncAttrib.Coro))
@@ -3027,7 +3032,9 @@ public class CsEmitter : AST_Visitor
     string pop = PopOf(t);
     string read = pop != null
       ? RT + ".Natives." + pop + "()"
-      : "((" + TypeOf(t) + ")" + RT + ".Natives.PopObj())";
+      : IsStruct(t)
+        ? RT + ".Natives.PopStruct<" + TypeOf(t) + ">()"
+        : "((" + TypeOf(t) + ")" + RT + ".Natives.PopObj())";
     //NOTE: the stack hands back a double, and an int or an enum is a long on this side
     if(TypeOf(t) == "long")
       read = "(long)" + read;

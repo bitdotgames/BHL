@@ -466,8 +466,10 @@ public class TestCLRNativeTypes : BHL_TestBase
 
   static void BindSlot(Types ts)
   {
+    //NOTE: a POD travels in a holder, which is how a generated binding writes one
     var cl = new ClassSymbolNative(new Origin(), "Slot", typeof(Slot),
-      delegate(VM.ExecState exec, ref Val v, IType type) { v.SetObj(new Slot(), type); }
+      delegate(VM.ExecState exec, ref Val v, IType type)
+      { v = ValHolder<Slot>.NewVal(type, new Slot()); }
     );
     ts.ns.Define(cl);
     cl.Setup();
@@ -476,7 +478,7 @@ public class TestCLRNativeTypes : BHL_TestBase
       (VM.ExecState exec, FuncArgsInfo _) =>
       {
         long n = (long)exec.stack.PopRelease().num;
-        exec.stack.Push(Val.NewObj(new Slot() { n = n }, cl));
+        exec.stack.Push(ValHolder<Slot>.NewVal(cl, new Slot() { n = n }));
         return null;
       },
       new FuncArgSymbol("n", ts.T("int"))
@@ -485,7 +487,9 @@ public class TestCLRNativeTypes : BHL_TestBase
     ts.ns.Define(new FuncSymbolNative(new Origin(), "slot_n", ts.T("int"),
       (VM.ExecState exec, FuncArgsInfo _) =>
       {
-        var s = (Slot)exec.stack.PopRelease().obj;
+        var sv = exec.stack.Pop();
+        var s = ValHolder<Slot>.Ref(sv);
+        sv._refc?.Release();
         exec.stack.Push(Val.NewInt(s.n));
         return null;
       },

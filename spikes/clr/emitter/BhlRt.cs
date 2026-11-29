@@ -192,6 +192,21 @@ public static class BhlRt
     public static Val PopVal() { return exec.stack.Pop(); }
 
     public static void PushObj(object o, IType t) { exec.stack.Push(Val.NewObj(o, t)); }
+
+    //NOTE: a native struct travels in a holder rather than boxed in the Val, and bindings go
+    //      through the holder's own accessors rather than casting Val.obj - so this does too
+    public static void PushStruct<T>(T v, IType t) where T : struct
+    {
+      exec.stack.Push(ValHolder<T>.NewVal(t, v));
+    }
+
+    public static T PopStruct<T>() where T : struct
+    {
+      var v = exec.stack.Pop();
+      T r = ValHolder<T>.Ref(v);
+      v._refc?.Release();
+      return r;
+    }
     public static object PopObj() { return exec.stack.PopRelease().obj; }
 
     public static void PushType(IType t) { exec.stack.Push(Val.NewObj(t, Types.Type)); }
