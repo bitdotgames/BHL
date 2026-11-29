@@ -2360,6 +2360,14 @@ public class CsEmitter : AST_Visitor
       return;
     }
 
+    //NOTE: spelled out rather than inferred - the expression may be a bare null
+    if(t is ArrayTypeSymbol parr)
+    {
+      Line(RT + ".Natives.PushList<" + TypeOf(parr.item_type.Get()) + ">(" +
+        expr + ", " + TypeRef(t) + ");");
+      return;
+    }
+
     Line(RT + ".Natives.PushObj(" + expr + ", " + TypeRef(t) + ");");
   }
 
@@ -3042,7 +3050,9 @@ public class CsEmitter : AST_Visitor
       ? RT + ".Natives." + pop + "()"
       : IsStruct(t)
         ? RT + ".Natives.PopStruct<" + TypeOf(t) + ">()"
-        : "((" + TypeOf(t) + ")" + RT + ".Natives.PopObj())";
+        : t is ArrayTypeSymbol arr
+          ? RT + ".Natives.PopList<" + TypeOf(arr.item_type.Get()) + ">(" + TypeRef(t) + ")"
+          : "((" + TypeOf(t) + ")" + RT + ".Natives.PopObj())";
     //NOTE: the stack hands back a double, and an int or an enum is a long on this side
     if(TypeOf(t) == "long")
       read = "(long)" + read;

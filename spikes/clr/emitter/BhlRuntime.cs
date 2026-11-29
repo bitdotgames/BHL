@@ -191,12 +191,70 @@ public static class BhlRuntime
     public static void PushVal(Val v) { exec.stack.Push(v); }
     public static Val PopVal() { return exec.stack.Pop(); }
 
-    //NOTE: a BHL array crosses here as whatever the binding put in the Val. A binding over
-    //      a C# method puts a List<T>, which is what generated code has - one written
-    //      against the VM puts a ValList, which it is not, and bridging the two would mean
-    //      copying: the VM aliases, so a script adding to an array a native handed back is
-    //      adding to the native's. That is a binding written for the VM, not for this
     public static void PushObj(object o, IType t) { exec.stack.Push(Val.NewObj(o, t)); }
+
+    //NOTE: a BHL array lives in a Val as whatever its type symbol keeps there - the VM's own
+    //      ValList of Vals, or the native list a binding hands over. Only the symbol knows
+    //      which, so the crossing goes through its element accessors
+    public static void PushList<T>(System.Collections.Generic.List<T> l, IType t)
+    {
+      var arr = (ArrayTypeSymbol)t;
+      var v = new Val();
+      arr.ArrCreate(vm, ref v);
+      //NOTE: the list this side holds is already the one a binding over a C# method wants
+      if(v.obj is System.Collections.Generic.IList<T> && l != null)
+      {
+        v.SetObj(l, t);
+        exec.stack.Push(v);
+        return;
+      }
+      if(l != null)
+      {
+        var item = ((ArrayTypeSymbol)t).item_type.Get();
+        foreach(var it in l)
+        {
+          var iv = ItemVal(it, item);
+          arr.ArrAdd(v, iv);
+          iv._refc?.Release();
+        }
+      }
+      exec.stack.Push(v);
+    }
+
+    public static System.Collections.Generic.List<T> PopList<T>(IType t)
+    {
+      var v = exec.stack.Pop();
+      //NOTE: the binding kept a list of the very type this side has - no crossing to do, and
+      //      keeping it is what makes a native handing an array back alias, as the VM does
+      if(v.obj is System.Collections.Generic.List<T> same)
+      {
+        v._refc?.Release();
+        return same;
+      }
+      var arr = (ArrayTypeSymbol)t;
+      int n = v.obj == null ? 0 : arr.ArrCount(v);
+      var res = new System.Collections.Generic.List<T>(n);
+      for(int i = 0; i < n; ++i)
+      {
+        var iv = arr.ArrGetAt(v, i);
+        res.Add(As<T>(iv));
+        iv._refc?.Release();
+      }
+      v._refc?.Release();
+      return res;
+    }
+
+    //shortcut: one level deep, an array of arrays crossing to a VM written native would need
+    //          the inner ValList built too - upgrade when a binding asks for one
+    static Val ItemVal<T>(T v, IType t)
+    {
+      if(v is Val val) return val.Clone();
+      if(t == Types.String) return Val.NewStr((string)(object)v);
+      if(t == Types.Bool) return Val.NewBool((bool)(object)v);
+      if(t == Types.Float) return Val.NewFlt(System.Convert.ToDouble(v));
+      if(t == Types.Int || t is EnumSymbol) return Val.NewInt(System.Convert.ToInt64(v));
+      return Val.NewObj(v, t);
+    }
 
     //NOTE: a native struct travels in a holder rather than boxed in the Val, and bindings go
     //      through the holder's own accessors rather than casting Val.obj - so this does too
