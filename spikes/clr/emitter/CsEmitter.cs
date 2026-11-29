@@ -2225,6 +2225,15 @@ public class CsEmitter : AST_Visitor
       args[i] = Pop();
 
     string call = Pop() + "(" + string.Join(", ", args) + ")";
+
+    //NOTE: a pointer held in a field is still a pointer - calling a coro through one hands
+    //      back a frame to step, not the value
+    if(sig.attribs.HasFlag(FuncSignatureAttrib.Coro))
+    {
+      EmitDriveCoro(call, sig.return_type.Get());
+      return;
+    }
+
     if(sig.return_type.Get() == Types.Void)
       Line(call + ";");
     else
@@ -2593,7 +2602,9 @@ public class CsEmitter : AST_Visitor
   {
     switch(ast.type)
     {
-      case ConstType.INT:  Push(((long)ast.nval).ToString()); break;
+      //NOTE: with an L, because a BHL int is a long and C# would do the arithmetic of a
+      //      constant expression in int and overflow
+      case ConstType.INT:  Push(((long)ast.nval).ToString() + "L", Types.Int); break;
       case ConstType.FLT:  Push(ast.nval.ToString(System.Globalization.CultureInfo.InvariantCulture) + "d"); break;
       case ConstType.BOOL: Push(ast.nval == 1 ? "true" : "false"); break;
       //NOTE: a BHL string may hold newlines and backslashes, which can't go into the source
