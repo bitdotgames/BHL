@@ -419,12 +419,26 @@ public sealed class Paral : Node
   }
 }
 
-//NOTE: one cleanup, for when that is all there is
+//NOTE: one cleanup, for when that is all there is. The lambda captures, which is an
+//      allocation every time the block is entered - see Defer.On for the one that doesn't
 public readonly struct Defer : IDisposable
 {
   readonly Action _act;
   public Defer(Action act) { _act = act; }
   public void Dispose() { _act(); }
+
+  //NOTE: 'using(Defer.On(ui, static x => x.Hide()))' - the state travels beside the action
+  //      instead of inside it, so the lambda captures nothing and the compiler caches it.
+  //      A factory because a constructor cannot infer its type argument
+  public static Defer<T> On<T>(T state, Action<T> act) { return new Defer<T>(state, act); }
+}
+
+public readonly struct Defer<T> : IDisposable
+{
+  readonly T _state;
+  readonly Action<T> _act;
+  public Defer(T state, Action<T> act) { _state = state; _act = act; }
+  public void Dispose() { _act(_state); }
 }
 
 // A plain func defers too, and it has no coro to hang them on - so it makes a scope. One

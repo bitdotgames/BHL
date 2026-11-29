@@ -309,7 +309,7 @@ class Probe
   {
     for(int i = 0; i < n; ++i)
     {
-      using(new Defer(() => log.Add("end")))
+      using(Defer.On(log, static l => l.Add("end")))
       {
         log.Add("start");
         await Coro.Yield();
@@ -434,6 +434,19 @@ class Probe
     Assert.Equal(new[] { "show hint", "timed out", "hide hint", "step done" }, timed_out);
   }
 
+  //NOTE: the same loop as PerIteration, with the lambda capturing instead
+  static async Coro BlockCapturing(List<string> log, int n)
+  {
+    for(int i = 0; i < n; ++i)
+    {
+      using(new Defer(() => log.Add("end")))
+      {
+        log.Add("start");
+        await Coro.Yield();
+      }
+    }
+  }
+
   static async Coro CapturingDefer(List<string> log, string tag)
   {
     Coro.Defer(() => log.Add(tag));
@@ -481,10 +494,14 @@ class Probe
     var log = new List<string>();
     long closure_bytes = Bytes(() => { log.Clear(); Drive(CapturingDefer(log, "x")); });
     long stateful_bytes = Bytes(() => { log.Clear(); Drive(StatefulDefer(log)); });
+    long block_cap_bytes = Bytes(() => { log.Clear(); Drive(BlockCapturing(log, 3)); });
+    long block_st_bytes = Bytes(() => { log.Clear(); Drive(PerIteration(log, 3)); });
 
     _o.WriteLine($"C# async, driven by hand");
     _o.WriteLine($"  defer, capturing  {closure_bytes,8} bytes/run");
     _o.WriteLine($"  defer, by state   {stateful_bytes,8} bytes/run");
+    _o.WriteLine($"  block x3, capturing {block_cap_bytes,6} bytes/run");
+    _o.WriteLine($"  block x3, by state  {block_st_bytes,6} bytes/run");
     _o.WriteLine($"  fib({N}) coro      {fib_ms * 1000,8:F1} us   {fib_bytes,8} bytes/run");
     _o.WriteLine($"  {FIBERS} fibers x {FRAMES}  {fibers_ms * 1000,8:F1} us   {fibers_bytes,8} bytes/run" +
       $"   {fibers_ms * 1000 / FRAMES,6:F1} us/frame");
