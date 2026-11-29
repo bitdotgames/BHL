@@ -1499,7 +1499,9 @@ public class CsEmitter : AST_Visitor
 
     if(f.scope is ClassSymbolNative)
       return EntryOf(f)?.member ?? f.name;
-    return f.scope is ArrayTypeSymbol ? f.name : "v_" + Ident(f.name);
+    //NOTE: a map's Count is C#'s too, like an array's
+    return f.scope is ArrayTypeSymbol || f.scope is MapTypeSymbol
+      ? f.name : "v_" + Ident(f.name);
   }
 
   //NOTE: and back: what the C# member hands over isn't what BHL calls it either
@@ -1935,6 +1937,20 @@ public class CsEmitter : AST_Visitor
       _exprs.Push(call);
   }
 
+  //NOTE: a native takes its instance off the stack like an argument, pushed first
+  void PushSelfAndArgs(FuncSymbolNative nfs, string inst, string[] args)
+  {
+    Line(RT + ".Natives.PushObj(" + inst + ", " + TypeRef((IType)nfs.scope) + ");");
+    for(int i = 0; i < args.Length; ++i)
+    {
+      var at = nfs.TryGetArg(i).type.Get();
+      string push = PushOf(at);
+      Line(push != null
+        ? RT + ".Natives." + push + "(" + args[i] + ");"
+        : RT + ".Natives.PushObj(" + args[i] + ", " + TypeRef(at) + ");");
+    }
+  }
+
   //NOTE: a coro native has no frame class of its own - the VM's coroutine is ticked through
   //      the borrowed ExecState and leaves its result on the stack like any other native
   void EmitNativeCoro(FuncSymbolNative nfs, uint cargs_bits)
@@ -2051,17 +2067,7 @@ public class CsEmitter : AST_Visitor
 
     if(fs.attribs.HasFlag(FuncAttrib.Coro) && fs is FuncSymbolNative nco)
     {
-      //NOTE: a native takes its instance off the stack like an argument, pushed first
-      Line(RT + ".Natives.PushObj(" + inst + ", " + TypeRef((IType)nco.scope) + ");");
-      for(int i = 0; i < args.Length; ++i)
-      {
-        var at = nco.TryGetArg(i).type.Get();
-        string push = PushOf(at);
-        Line(push != null
-          ? RT + ".Natives." + push + "(" + args[i] + ");"
-          : RT + ".Natives.PushObj(" + args[i] + ", " + TypeRef(at) + ");");
-      }
-
+      PushSelfAndArgs(nco, inst, args);
       EmitNativeCoro(nco, ast.cargs_bits);
 
       if(nco.GetReturnType() != Types.Void)
@@ -2109,6 +2115,32 @@ public class CsEmitter : AST_Visitor
        (fs.name == "RemoveAt" || fs.name == "Insert"))
       args[0] = "(int)(" + args[0] + ")";
 
+    //NOTE: a native method the manifest says nothing about may be bound to anything the
+    //      host wrote - it goes through the stack, where the binding runs as written
+    if(fs is FuncSymbolNative plain_nat && e == null &&
+       !(fs.scope is ArrayTypeSymbol) && !(fs.scope is MapTypeSymbol) &&
+       !(fs.scope is StringSymbol) && MapKV(fs.scope as IType) == null &&
+       fs.scope != Types.Type && fs.scope is IType)
+    {
+      PushSelfAndArgs(plain_nat, inst, args);
+      Line(RT + ".Natives.Call(" + NativeField(plain_nat) + ", " + ast.cargs_bits + "u);");
+
+      var nrt = plain_nat.GetReturnType();
+      if(nrt == Types.Void)
+        return;
+      if(nrt is TupleType ntup)
+      {
+        var vals = new List<string>();
+        for(int i = 0; i < ntup.Count; ++i)
+          vals.Add(ReadNativeValue(ntup[i].Get()));
+        for(int i = ntup.Count; i-- > 0;)
+          _exprs.Push(vals[i]);
+        return;
+      }
+      _exprs.Push(ReadNativeValue(nrt));
+      return;
+    }
+
     //NOTE: and the pair C#'s Current hands back is not a tuple
     if(fs.name == "Current" && MapKV(fs.scope as IType) is TupleType ckv)
     {
@@ -2119,6 +2151,31 @@ public class CsEmitter : AST_Visitor
       Line((_sm != null ? "" : pt + " ") + pv + " = " + inst + ".Current;");
       _exprs.Push(pv + ".Value");
       _exprs.Push(pv + ".Key");
+      return;
+    }
+
+    //NOTE: BHL's own containers are named for BHL - these are the members C# spells its own
+    //      way, the rest carry the same name
+    if(fs.scope is MapTypeSymbol && args.Length == 1 && fs.name == "Contains")
+    {
+      _exprs.Push("(" + inst + ".ContainsKey(" + args[0] + "))");
+      return;
+    }
+    if(fs.scope is MapTypeSymbol && args.Length == 1 && fs.name == "TryGet")
+    {
+      PushTuple(RT + ".TryGet(" + inst + ", " + args[0] + ")",
+        (TupleType)fs.GetReturnType());
+      return;
+    }
+    if(fs.scope is MapTypeSymbol && args.Length == 2 && fs.name == "Add")
+    {
+      //NOTE: BHL's Add takes the last value for a key it already has, C#'s Add throws
+      Line(inst + "[" + args[0] + "] = " + args[1] + ";");
+      return;
+    }
+    if(fs.scope is ArrayTypeSymbol && args.Length == 1 && fs.name == "At")
+    {
+      _exprs.Push(inst + "[(int)(" + args[0] + ")]");
       return;
     }
 

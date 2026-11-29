@@ -164,6 +164,14 @@ public static class BhlRt
   //NOTE: BHL's (string) cast, which C#'s Convert doesn't match for a bool - BHL says 1 and 0.
   //      Overloads rather than one object version, so the right one is picked at compile time
   //NOTE: widening into an 'any'
+  //NOTE: BHL's TryGet hands back both the flag and the value, where C# takes an out param
+  public static (bool, V) TryGet<K, V>(System.Collections.Generic.Dictionary<K, V> d, K k)
+  {
+    V v;
+    bool ok = d.TryGetValue(k, out v);
+    return (ok, v);
+  }
+
   //NOTE: what an 'any' holds is a question only the Val can answer, and the VM answers it
   //      the same way for its own 'is'
   public static bool Is(Val v, IType t) { return Types.Is(v, t); }

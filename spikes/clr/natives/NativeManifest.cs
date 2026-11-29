@@ -151,6 +151,18 @@ public class NativeManifest
 
   //NOTE: the symbol says the member is a BHL float, never whether the C# one is a float or a
   //      double, so the narrowing can only come from the type itself
+  static bool HasMember(Type host, Symbol member)
+  {
+    if(member is FieldSymbol)
+      return host.GetField(member.name, ANY) != null || host.GetProperty(member.name, ANY) != null;
+
+    int args = (member as FuncSymbol)?.GetTotalArgsNum() ?? 0;
+    foreach(var mi in host.GetMethods(ANY))
+      if(mi.Name == member.name && mi.GetParameters().Length == args)
+        return true;
+    return false;
+  }
+
   static string[] CastsOf(Type host, Symbol member, out string ret)
   {
     ret = null;
@@ -214,11 +226,17 @@ public class NativeManifest
       //          would have to correct - the symbol doesn't record what it renamed
       foreach(var member in cl)
       {
-        if(member is FuncSymbolNative || member is FieldSymbol)
-        {
-          var casts = CastsOf(cl.GetNativeType(), member, out var ret);
-          m.Add(path + "." + member.name, Kind.Member, null, member.name, casts, ret);
-        }
+        if(!(member is FuncSymbolNative || member is FieldSymbol))
+          continue;
+
+        //NOTE: a binding may be named after nothing in particular - its body can be anything
+        //      the host wrote. Claiming a C# member that isn't there turns a call that would
+        //      have gone through the stack into one that doesn't compile
+        if(!HasMember(cl.GetNativeType(), member))
+          continue;
+
+        var casts = CastsOf(cl.GetNativeType(), member, out var ret);
+        m.Add(path + "." + member.name, Kind.Member, null, member.name, casts, ret);
       }
     }
   }
