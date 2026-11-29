@@ -151,7 +151,7 @@ public class CsEmitter : AST_Visitor
 
   const string RT = "bhl.spike.clr.BhlRt";
 
-  public static string Emit(AST_Module ast, string class_name = "Gen", Namespace ns = null,
+  public static string Emit(AST_Module ast, string class_name = "BhlScript", Namespace ns = null,
     NativeManifest manifest = null)
   {
     return Emit(new[] { (ast, ns) }, class_name, manifest);
@@ -160,7 +160,7 @@ public class CsEmitter : AST_Visitor
   //shortcut: every module lands in one class, so imports need no qualification but two modules
   //          may not share a name, upgrade to a class per module when they must
   public static string Emit(IEnumerable<(AST_Module ast, Namespace ns)> modules,
-    string class_name = "Gen", NativeManifest manifest = null)
+    string class_name = "BhlScript", NativeManifest manifest = null)
   {
     var e = new CsEmitter();
     e._manifest = manifest;
@@ -2261,6 +2261,12 @@ public class CsEmitter : AST_Visitor
     VisitChildren(ast);
     var v = Pop();
     var t = TypeOf(ast.type);
+    //NOTE: 'base.m()' lowers to a forced cast of 'this' to the super class, and a C# call on
+    //      it would dispatch virtually right back to the override. A plain method could say
+    //      'base.m()', but a coro one has its body in a frame class that isn't the class at
+    //      all, so there is nothing there to say it with yet
+    if(ast.force_type && ast.type is ClassSymbol && v == ThisRef())
+      throw new NotSupported("a base call");
     //NOTE: BHL's (string) converts, C#'s cast from a number doesn't compile
     //NOTE: widening into an 'any' is a conversion, not a cast
     _exprs.Push(

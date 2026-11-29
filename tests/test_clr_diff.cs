@@ -1,0 +1,200 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using bhl;
+using bhl.spike.clr;
+
+// Runs the whole test suite's BHL through the emitter as well as the VM. Every test that
+// builds a VM from source is a program with a known meaning, which makes the suite a corpus
+// far wider than any one game's code - so each one is emitted, compiled and, where the entry
+// point allows, run and compared.
+//
+// Opt in with BHL_CLR_DIFF=<file>, which is where the outcomes are tallied. Off, the hooks
+// cost one null check.
+public static class ClrDiff
+{
+  public static string log_path = Environment.GetEnvironmentVariable("BHL_CLR_DIFF");
+  public static bool on { get { return log_path != null; } }
+
+  //NOTE: running the generated code means running its natives too, and a test's trace writes
+  //      into the very buffer the test is about to assert on - so comparing results is a mode
+  //      of its own, where a test asserting on a side effect is expected to fail
+  public static bool run =
+    Environment.GetEnvironmentVariable("BHL_CLR_DIFF_RUN") != null;
+
+  //NOTE: what the last MakeVM produced, for the Execute that follows it
+  static Type _gen;
+  static Types _ts;
+  static string _why;
+  //NOTE: enough of the program to find it again among a few thousand tests
+  static string _what;
+
+  static void Note(string outcome, string detail = null)
+  {
+    File.AppendAllText(log_path, outcome + (detail == null ? "" : "\t" + detail) + "\n");
+  }
+
+  //NOTE: never throws into the test - a program the emitter can't do yet is an outcome, not
+  //      a failure of the test that happened to carry it
+  public static void Emitted(string bhl, Action<Types> ts_fn)
+  {
+    _gen = null;
+    _why = null;
+    _what = Short(string.Join(" ", bhl.Split('\n')
+      .Select(l => l.Trim()).Where(l => l.Length > 0).Take(3)));
+
+    string src = null;
+    try
+    {
+      var ts = new Types();
+      ts_fn?.Invoke(ts);
+      _ts = ts;
+
+      var res = new BHL_TestBase().Parse(bhl, ts).result;
+      if(res.errors.Count > 0)
+      {
+        Note("parse_errors");
+        return;
+      }
+
+      src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns, NativeManifest.FromTypes(ts));
+    }
+    catch(CsEmitter.NotSupported e)
+    {
+      Note("not_supported", e.Message);
+      return;
+    }
+    catch(Exception e)
+    {
+      Note("emit_threw", e.GetType().Name + ": " + Short(e.Message));
+      return;
+    }
+
+    try
+    {
+      _gen = TestCLREmitter.CompileCs(src).GetType("BhlScript");
+      //NOTE: the generated code looks its natives up once, the way a host would
+      TestCLREmitter.BindNatives(_gen, _ts);
+      BhlRt.Natives.exec = new VM.ExecState();
+      Note("compiled");
+    }
+    catch(Exception e)
+    {
+      _gen = null;
+      _why = Short(e.Message);
+      Note("cs_errors", _why);
+    }
+  }
+
+  //NOTE: the same entry point the VM just ran, with the same arguments
+  public static void Ran(string fn_name, Val[] args, VM.Fiber fb)
+  {
+    if(_gen == null || !run)
+      return;
+
+    var m = _gen.GetMethod(fn_name);
+    if(m == null)
+    {
+      Note("no_entry", fn_name);
+      return;
+    }
+
+    var ps = m.GetParameters();
+    //NOTE: a coro takes a Ret, and only its own arguments can be filled from here
+    bool coro = ps.Length > 0 && ps[ps.Length - 1].ParameterType == typeof(BhlRt.Ret);
+    int want = ps.Length - (coro ? 1 : 0);
+    if(want != (args?.Length ?? 0))
+    {
+      Note("args_differ", fn_name);
+      return;
+    }
+
+    object[] boxed;
+    try
+    {
+      boxed = new object[ps.Length];
+      for(int i = 0; i < want; ++i)
+        boxed[i] = Convert.ChangeType(ValOf(args[i]), ps[i].ParameterType);
+      if(coro)
+        boxed[ps.Length - 1] = new BhlRt.Ret();
+    }
+    catch(Exception)
+    {
+      Note("args_unmappable", fn_name);
+      return;
+    }
+
+    //NOTE: a tuple leaves several values behind and a Ret carries only a number, so those
+    //      two are out of this harness's reach rather than disagreements
+    if(fb.Stack.sp > 1)
+    {
+      Note("multi_value", fn_name);
+      return;
+    }
+    if(coro && fb.Stack.sp > 0 && fb.Stack.Peek().type == Types.String)
+    {
+      Note("coro_string", fn_name);
+      return;
+    }
+
+    string vm_res = fb.Stack.sp > 0 ? Str(fb.Stack.Peek()) : "";
+
+    try
+    {
+      object got = m.Invoke(null, boxed);
+      string cs_res;
+      if(coro)
+      {
+        var ret = (BhlRt.Ret)boxed[ps.Length - 1];
+        BhlRt.Run((System.Collections.Generic.IEnumerator<BhlRt.Tick>)got, ret);
+        cs_res = m.ReturnType == typeof(System.Collections.Generic.IEnumerator<BhlRt.Tick>) &&
+          fb.Stack.sp == 0 ? "" : Num(ret.val);
+      }
+      else
+        cs_res = got == null ? "" : Str(got);
+
+      Note(vm_res == cs_res ? "same" : "differs",
+        fn_name + " vm=" + vm_res + " cs=" + cs_res + "\t" + _what);
+    }
+    catch(Exception e)
+    {
+      Note("run_threw", fn_name + " " + Short((e.InnerException ?? e).Message));
+    }
+  }
+
+  static object ValOf(Val v)
+  {
+    if(v.type == Types.String) return v.str;
+    if(v.type == Types.Bool) return v.bval;
+    return v.num;
+  }
+
+  //NOTE: one spelling for both sides - a bool reads as a number, which is what a Ret can
+  //      carry back from a coro
+  static string Str(Val v)
+  {
+    if(v.type == Types.String) return "s:" + Short(v.str);
+    if(v.type == Types.Bool) return Num(v.bval ? 1 : 0);
+    return Num(v.num);
+  }
+
+  static string Str(object o)
+  {
+    if(o is string s) return "s:" + Short(s);
+    if(o is bool b) return Num(b ? 1 : 0);
+    try { return Num(Convert.ToDouble(o)); } catch(Exception) { return "?:" + o.GetType().Name; }
+  }
+
+  static string Num(double d)
+  {
+    return d.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+  }
+
+  static string Short(string s)
+  {
+    s = (s ?? "").Replace("\n", " ").Replace("\t", " ");
+    return s.Length > 160 ? s.Substring(0, 160) : s;
+  }
+}

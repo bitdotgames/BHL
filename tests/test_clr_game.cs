@@ -283,7 +283,7 @@ public class TestCLRGame : BHL_TestBase
 
     //NOTE: the guard is that every module emits at all - the error count below is a measure,
     //      not a threshold, since it depends on the game checked out
-    var src = CsEmitter.Emit(ok, "Gen", manifest);
+    var src = CsEmitter.Emit(ok, "BhlScript", manifest);
     Assert.NotEmpty(src);
     _o.WriteLine($"modules: {ok.Count}/{files.Count}");
     var tree = CSharpSyntaxTree.ParseText(src);

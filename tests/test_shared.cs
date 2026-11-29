@@ -707,6 +707,11 @@ public class BHL_TestBase
     HashSet<string> defines = null
   )
   {
+    //NOTE: every test that builds a VM from source carries a program with a known meaning -
+    //      with BHL_CLR_DIFF set it goes through the emitter as well, see ClrDiff
+    if(ClrDiff.on)
+      ClrDiff.Emitted(bhl, ts_fn);
+
     return MakeVM(
       Compile(
         bhl,
@@ -791,7 +796,11 @@ public class BHL_TestBase
     for(; c < LIMIT; ++c)
     {
       if(!vm.Tick())
+      {
+        if(ClrDiff.on)
+          ClrDiff.Ran(fn_name, args, fb);
         return fb;
+      }
     }
     throw new Exception("Too many iterations: " + c);
   }

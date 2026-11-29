@@ -93,14 +93,14 @@ public class TestCLRNativeTypes : BHL_TestBase
     Assert.Equal(new[] { "float" }, manifest.Find("SamplePoint.x").casts);
 
     var res = Parse(script, ts, throw_errors: true).result;
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns, manifest);
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns, manifest);
     Assert.Contains("(float)", src);
 
     var vm = MakeVM(script, t => bhl.test_cs_bindings.SampleCsBindings.Register(t));
     double vm_res = Execute(vm, "test", Val.NewFlt(0.25)).Stack.Pop().num;
     CommonChecks(vm);
 
-    var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
+    var gen = TestCLREmitter.CompileCs(src).GetType("BhlScript");
     TestCLREmitter.BindNatives(gen, ts);
     double cs_res = Convert.ToDouble(gen.GetMethod("test").Invoke(null, new object[] { 0.25 }));
 
@@ -203,13 +203,13 @@ public class TestCLRNativeTypes : BHL_TestBase
     Assert.Equal("TestCLRNativeTypes.Gear", manifest.Find("Gearbox.Shift").ret);
 
     var res = Parse(script, ts, throw_errors: true).result;
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns, manifest);
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns, manifest);
 
     var vm = MakeVM(script, t => BindGearbox(t));
     double vm_res = Execute(vm, "test", Val.NewInt(2)).Stack.Pop().num;
     CommonChecks(vm);
 
-    var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
+    var gen = TestCLREmitter.CompileCs(src).GetType("BhlScript");
     TestCLREmitter.BindNatives(gen, ts);
     double cs_res = Convert.ToDouble(gen.GetMethod("test").Invoke(null, new object[] { 2L }));
 
@@ -256,7 +256,7 @@ public class TestCLRNativeTypes : BHL_TestBase
     var ts = new Types();
     BindAny(ts);
     var res = Parse(bhl, ts, throw_errors: true).result;
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns);
 
     //NOTE: held as the Val, not unpacked into anything the generated code has to name
     Assert.Contains("bhl.Val v_boxed", src);
@@ -265,7 +265,7 @@ public class TestCLRNativeTypes : BHL_TestBase
     double vm_res = Execute(vm, "test", Val.NewInt(5)).Stack.Pop().num;
     CommonChecks(vm);
 
-    var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
+    var gen = TestCLREmitter.CompileCs(src).GetType("BhlScript");
     TestCLREmitter.BindNatives(gen, ts);
     double cs_res = Convert.ToDouble(gen.GetMethod("test").Invoke(null, new object[] { 5L }));
 
@@ -286,13 +286,13 @@ public class TestCLRNativeTypes : BHL_TestBase
     var ts = new Types();
     BindAny(ts);
     var res = Parse(bhl, ts, throw_errors: true).result;
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns);
 
     var vm = MakeVM(bhl, t => BindAny(t));
     double vm_res = Execute(vm, "test", Val.NewInt(4)).Stack.Pop().num;
     CommonChecks(vm);
 
-    var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
+    var gen = TestCLREmitter.CompileCs(src).GetType("BhlScript");
     TestCLREmitter.BindNatives(gen, ts);
     Assert.Equal(5, vm_res);
     Assert.Equal(vm_res, Convert.ToDouble(gen.GetMethod("test").Invoke(null, new object[] { 4L })));
@@ -379,14 +379,14 @@ public class TestCLRNativeTypes : BHL_TestBase
     var ts = new Types();
     BindCoroNatives(ts);
     var res = Parse(script, ts, throw_errors: true).result;
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns);
 
     var vm = MakeVM(script, t => BindCoroNatives(t));
     double vm_res = Execute(vm, "test").Stack.Pop().num;
     CommonChecks(vm);
 
     //NOTE: the bindings reach for the VM to pool their coroutines, the way a host's do
-    var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
+    var gen = TestCLREmitter.CompileCs(src).GetType("BhlScript");
     TestCLREmitter.BindNatives(gen, ts);
     BhlRt.Natives.vm = vm;
 
@@ -445,7 +445,7 @@ public class TestCLRNativeTypes : BHL_TestBase
     var ts = new Types();
     var manifest = BindCounter(ts);
     var res = Parse(script, ts, throw_errors: true).result;
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns, manifest);
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns, manifest);
 
     Assert.Contains("Bump(3)", src);
 
@@ -453,7 +453,7 @@ public class TestCLRNativeTypes : BHL_TestBase
     double vm_res = Execute(vm, "test").Stack.Pop().num;
     CommonChecks(vm);
 
-    var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
+    var gen = TestCLREmitter.CompileCs(src).GetType("BhlScript");
     TestCLREmitter.BindNatives(gen, ts);
 
     Assert.Equal(16, vm_res);
@@ -506,12 +506,12 @@ public class TestCLRNativeTypes : BHL_TestBase
     var ts = new Types();
     BindSlot(ts);
     var res = Parse(script, ts, throw_errors: true).result;
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns, NativeManifest.FromTypes(ts));
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns, NativeManifest.FromTypes(ts));
 
     Assert.Contains("= default;", src);
 
     //NOTE: it has to compile, which a 'null' into a struct does not
-    var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
+    var gen = TestCLREmitter.CompileCs(src).GetType("BhlScript");
     TestCLREmitter.BindNatives(gen, ts);
     Assert.Equal(0L, Convert.ToInt64(gen.GetMethod("test").Invoke(null, null)));
   }
@@ -541,10 +541,10 @@ public class TestCLRNativeTypes : BHL_TestBase
     var manifest = NativeManifest.FromTypes(ts);
     Assert.True(manifest.Find("Slot").val_type);
 
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns, manifest);
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns, manifest);
     Assert.Contains(".Equals(default(", src);
 
-    var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
+    var gen = TestCLREmitter.CompileCs(src).GetType("BhlScript");
     TestCLREmitter.BindNatives(gen, ts);
     Assert.Equal(3L, Convert.ToInt64(gen.GetMethod("test").Invoke(null, null)));
   }
@@ -564,13 +564,13 @@ public class TestCLRNativeTypes : BHL_TestBase
     var ts = new Types();
     BindNameOfType(ts);
     var res = Parse(script, ts, throw_errors: true).result;
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns);
 
     var vm = MakeVM(script, t => BindNameOfType(t));
     string vm_res = Execute(vm, "test").Stack.Pop().str;
     CommonChecks(vm);
 
-    var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
+    var gen = TestCLREmitter.CompileCs(src).GetType("BhlScript");
     TestCLREmitter.BindNatives(gen, ts);
 
     Assert.Equal("Widget:3", vm_res);
@@ -610,7 +610,7 @@ public class TestCLRNativeTypes : BHL_TestBase
     var ts = new Types();
     BindNameOfType(ts);
     var res = Parse(bhl, ts, throw_errors: true).result;
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns);
 
     Assert.Contains("public static bhl.IType __t0;", src);
     Assert.Contains("ResolveType(ts, \"Widget\")", src);
@@ -619,7 +619,7 @@ public class TestCLRNativeTypes : BHL_TestBase
     string vm_res = Execute(vm, "test").Stack.PopRelease().str;
     CommonChecks(vm);
 
-    var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
+    var gen = TestCLREmitter.CompileCs(src).GetType("BhlScript");
     TestCLREmitter.BindNatives(gen, ts);
     string cs_res = (string)gen.GetMethod("test").Invoke(null, null);
 
@@ -654,7 +654,7 @@ public class TestCLRNativeTypes : BHL_TestBase
     ";
 
     var res = Parse(bhl, ts, throw_errors: true).result;
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns);
 
     var vm = MakeVM(bhl, t => {
       var e2 = new EnumSymbolNative(new Origin(), "Gear", typeof(Gear));
@@ -674,7 +674,7 @@ public class TestCLRNativeTypes : BHL_TestBase
     Assert.Equal(20, Execute(vm, "test").Stack.Pop().num);
     CommonChecks(vm);
 
-    var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
+    var gen = TestCLREmitter.CompileCs(src).GetType("BhlScript");
     TestCLREmitter.BindNatives(gen, ts);
     Assert.Equal(20.0, Convert.ToDouble(gen.GetMethod("test").Invoke(null, null)));
   }
@@ -687,7 +687,7 @@ public class TestCLRNativeTypes : BHL_TestBase
     var res = Parse(BHL, ts, throw_errors: true).result;
 
     //NOTE: the symbol can't say what it is in C#, so the emitter won't guess
-    Assert.Throws<CsEmitter.NotSupported>(() => CsEmitter.Emit(res.ast, "Gen", res.module.ns));
+    Assert.Throws<CsEmitter.NotSupported>(() => CsEmitter.Emit(res.ast, "BhlScript", res.module.ns));
   }
 
   [Fact]
@@ -704,7 +704,7 @@ public class TestCLRNativeTypes : BHL_TestBase
     manifest.Add("Engine.Rev", NativeManifest.Kind.Member, null, "Rev");
 
     var res = Parse(BHL, ts, throw_errors: true).result;
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns,
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns,
       NativeManifest.FromJson(manifest.ToJson()));
 
     Assert.Contains("TestCLRNativeTypes.Engine v_e = new TestCLRNativeTypes.Engine()", src);
@@ -714,7 +714,7 @@ public class TestCLRNativeTypes : BHL_TestBase
     double vm_res = Execute(vm, "test", Val.NewInt(5)).Stack.Pop().num;
     CommonChecks(vm);
 
-    var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
+    var gen = TestCLREmitter.CompileCs(src).GetType("BhlScript");
     TestCLREmitter.BindNatives(gen, ts);
     double cs_res = Convert.ToDouble(gen.GetMethod("test").Invoke(null, new object[] { 5L }));
 

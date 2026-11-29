@@ -46,7 +46,7 @@ public class TestCLRNatives : BHL_TestBase
     var res = Parse(bhl, ts).result;
     //NOTE: round tripped through JSON, which is how BindGen would hand it over
     var manifest = NativeManifest.FromJson(BhlNatives.ManifestOf(ts).ToJson());
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns, manifest);
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns, manifest);
 
     Host.log.Clear();
     var vm = MakeVM(bhl, t => RegisterAll(t));
@@ -74,7 +74,7 @@ public class TestCLRNatives : BHL_TestBase
 
   static Type CompileCs(string src)
   {
-    return TestCLREmitter.CompileCs(src).GetType("Gen");
+    return TestCLREmitter.CompileCs(src).GetType("BhlScript");
   }
 
   void AssertSame(string bhl, string fn, params double[] args)
@@ -131,7 +131,7 @@ public class TestCLRNatives : BHL_TestBase
     ";
 
     var res = Parse(bhl, ts, throw_errors: true).result;
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns, BhlNatives.ManifestOf(ts));
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns, BhlNatives.ManifestOf(ts));
     Assert.Contains("System.Math.Sqrt(", src);
 
     var vm = MakeVM(bhl, t => { BhlNatives.Register(t, typeof(Math)); BhlNatives.Register(t, typeof(Host)); });
@@ -274,7 +274,7 @@ public class TestCLRNatives : BHL_TestBase
     ", ts).result;
 
     Assert.Throws<CsEmitter.NotSupported>(
-      () => CsEmitter.Emit(res.ast, "Gen", res.module.ns, manifest));
+      () => CsEmitter.Emit(res.ast, "BhlScript", res.module.ns, manifest));
   }
 
   //NOTE: the emitter needs nothing but the manifest - no reflection, no symbols, which is how

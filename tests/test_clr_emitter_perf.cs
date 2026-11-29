@@ -63,10 +63,10 @@ public class TestCLREmitterPerf : BHL_TestBase
 
     var parse_ts = new Types();
     var res = Parse(FIB, parse_ts).result;
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns);
     _o.WriteLine(src);
 
-    var m = TestCLREmitter.CompileCs(src).GetType("Gen").GetMethod("fib");
+    var m = TestCLREmitter.CompileCs(src).GetType("BhlScript").GetMethod("fib");
     var gen = (Func<long, long>)m.CreateDelegate(typeof(Func<long, long>));
 
     var vm = MakeVM(FIB);
@@ -141,10 +141,10 @@ public class TestCLREmitterPerf : BHL_TestBase
     var parse_ts = new Types();
     BindAdd(parse_ts);
     var res = Parse(NATIVES, parse_ts).result;
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns);
 
     var gen_type = TestCLREmitter.CompileCs(src);
-    var t = gen_type.GetType("Gen");
+    var t = gen_type.GetType("BhlScript");
     TestCLREmitter.BindNatives(t, parse_ts);
     var gen = (Func<long, double>)t.GetMethod("test").CreateDelegate(typeof(Func<long, double>));
 
@@ -159,8 +159,8 @@ public class TestCLREmitterPerf : BHL_TestBase
     var un_ts = new Types();
     BhlNatives.Register(un_ts, typeof(Unbound));
     var un_res = Parse(NATIVES, un_ts).result;
-    var un_src = CsEmitter.Emit(un_res.ast, "Gen", un_res.module.ns);
-    var un_t = TestCLREmitter.CompileCs(un_src).GetType("Gen");
+    var un_src = CsEmitter.Emit(un_res.ast, "BhlScript", un_res.module.ns);
+    var un_t = TestCLREmitter.CompileCs(un_src).GetType("BhlScript");
     TestCLREmitter.BindNatives(un_t, un_ts);
     var un_gen = (Func<long, double>)un_t.GetMethod("test").CreateDelegate(typeof(Func<long, double>));
 
@@ -224,9 +224,9 @@ public class TestCLREmitterPerf : BHL_TestBase
 
     var parse_ts = new Types();
     var res = Parse(FIBERS, parse_ts).result;
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns);
 
-    var m = TestCLREmitter.CompileCs(src).GetType("Gen").GetMethod("worker");
+    var m = TestCLREmitter.CompileCs(src).GetType("BhlScript").GetMethod("worker");
     var gen = (Func<long, BhlRt.Ret, BhlRt.Coro>)
       m.CreateDelegate(typeof(Func<long, BhlRt.Ret, BhlRt.Coro>));
 
@@ -346,10 +346,10 @@ public class TestCLREmitterPerf : BHL_TestBase
 
     var parse_ts = new Types();
     var res = Parse(PARAL, parse_ts).result;
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns);
     _o.WriteLine(src);
 
-    var m = TestCLREmitter.CompileCs(src).GetType("Gen").GetMethod("test");
+    var m = TestCLREmitter.CompileCs(src).GetType("BhlScript").GetMethod("test");
     var gen = (Func<long, BhlRt.Ret, System.Collections.Generic.IEnumerator<BhlRt.Tick>>)
       m.CreateDelegate(typeof(Func<long, BhlRt.Ret, System.Collections.Generic.IEnumerator<BhlRt.Tick>>));
 
@@ -487,10 +487,10 @@ public class TestCLREmitterPerf : BHL_TestBase
 
     var parse_ts = new Types();
     var res = Parse(FIB_CORO, parse_ts).result;
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns);
     _o.WriteLine(src);
 
-    var m = TestCLREmitter.CompileCs(src).GetType("Gen").GetMethod("fib");
+    var m = TestCLREmitter.CompileCs(src).GetType("BhlScript").GetMethod("fib");
 
     var vm = MakeVM(FIB_CORO);
     vm.TryFindFuncAddr("fib", out var addr);

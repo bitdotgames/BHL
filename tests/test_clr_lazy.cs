@@ -69,13 +69,13 @@ public class TestCLRLazy : BHL_TestBase
     var ts = new Types();
     BhlNatives.EnableLazy(ts, typeof(Game.Fleet.Ship));
     var res = Parse(bhl, ts, throw_errors: true).result;
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns, BhlNatives.ManifestOf(ts));
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns, BhlNatives.ManifestOf(ts));
 
     //NOTE: the generated code names the real C# type, no marshalling anywhere
     Assert.Contains("Game.Fleet.Ship v_s = new Game.Fleet.Ship()", src);
     Assert.Contains("v_s.Hit(", src);
 
-    var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
+    var gen = TestCLREmitter.CompileCs(src).GetType("BhlScript");
     TestCLREmitter.BindNatives(gen, ts);
     double cs_res = Convert.ToDouble(gen.GetMethod("test").Invoke(null, new object[] { 3L }));
 
@@ -104,7 +104,7 @@ public class TestCLRLazy : BHL_TestBase
     var ts = new Types();
     BhlNatives.EnableLazy(ts, typeof(Game.Fleet.Ship));
     var res = Parse(bhl, ts, throw_errors: true).result;
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns, BhlNatives.ManifestOf(ts));
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns, BhlNatives.ManifestOf(ts));
 
     Assert.Contains("new Game.Fleet.Ship()", src);
     Assert.Contains("new Game.Crew.Ship()", src);
@@ -133,7 +133,7 @@ public class TestCLRLazy : BHL_TestBase
     var ts = new Types();
     BhlNatives.EnableLazy(ts, typeof(Game.Fleet.Ship));
     var res = Parse(bhl, ts, throw_errors: true).result;
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns, BhlNatives.ManifestOf(ts));
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns, BhlNatives.ManifestOf(ts));
 
     //NOTE: the script says Ship, the generated code still names the real type
     Assert.Contains("new Game.Fleet.Ship()", src);
@@ -162,7 +162,7 @@ public class TestCLRLazy : BHL_TestBase
     var ts = new Types();
     BhlNatives.EnableLazy(ts, typeof(Game.Fleet.Ship));
     var res = Parse(bhl, ts, throw_errors: true).result;
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns, BhlNatives.ManifestOf(ts));
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns, BhlNatives.ManifestOf(ts));
 
     Assert.Contains("new Game.Fleet.Ship()", src);
     Assert.Contains("new Game.Crew.Ship()", src);
@@ -192,14 +192,14 @@ public class TestCLRLazy : BHL_TestBase
     var ts = new Types();
     BhlNatives.EnableLazy(ts, typeof(Game.Fleet.Ship));
     var res = Parse(bhl, ts, throw_errors: true).result;
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns, BhlNatives.ManifestOf(ts));
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns, BhlNatives.ManifestOf(ts));
 
     //NOTE: the narrowing is visible in the output, both on the call and on the field write
     Assert.Contains("v_t.Aim((float)(", src);
     Assert.Contains("v_t.angle = (float)(", src);
     Assert.Contains("v_t.ammo = (int)(", src);
 
-    var gen = TestCLREmitter.CompileCs(src).GetType("Gen");
+    var gen = TestCLREmitter.CompileCs(src).GetType("BhlScript");
     TestCLREmitter.BindNatives(gen, ts);
     double cs_res = Convert.ToDouble(gen.GetMethod("test").Invoke(null, new object[] { 2L }));
 

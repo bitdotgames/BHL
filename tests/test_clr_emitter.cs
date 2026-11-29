@@ -23,15 +23,26 @@ public class TestCLREmitter : BHL_TestBase
     gen.GetMethod("__BindNatives")?.Invoke(null, new object[] { ts });
   }
 
+  //NOTE: read once - the same set every time, and re-reading it per compile is what makes
+  //      a whole suite run through the emitter fall over
+  static List<MetadataReference> _refs;
+
+  static List<MetadataReference> Refs()
+  {
+    if(_refs == null)
+      _refs = AppDomain.CurrentDomain.GetAssemblies()
+        .Where(a => !a.IsDynamic && !string.IsNullOrEmpty(a.Location))
+        .Select(a => MetadataReference.CreateFromFile(a.Location))
+        .Cast<MetadataReference>()
+        .ToList();
+    return _refs;
+  }
+
   public static Assembly CompileCs(string src)
   {
     var tree = CSharpSyntaxTree.ParseText(src);
 
-    var refs = AppDomain.CurrentDomain.GetAssemblies()
-      .Where(a => !a.IsDynamic && !string.IsNullOrEmpty(a.Location))
-      .Select(a => MetadataReference.CreateFromFile(a.Location))
-      .Cast<MetadataReference>()
-      .ToList();
+    var refs = Refs();
 
     var comp = CSharpCompilation.Create(
       "clr_spike_" + Guid.NewGuid().ToString("N"),
@@ -71,9 +82,9 @@ public class TestCLREmitter : BHL_TestBase
     double vm_res = fb.Stack.sp > 0 ? fb.Stack.Pop().num : 0;
     CommonChecks(vm);
 
-    var src = CsEmitter.Emit(ast, "Gen", ns);
+    var src = CsEmitter.Emit(ast, "BhlScript", ns);
     var asm = CompileCs(src);
-    var gen_type = asm.GetType("Gen");
+    var gen_type = asm.GetType("BhlScript");
     BindNatives(gen_type, parse_ts);
     var m = gen_type.GetMethod(func_name);
 
@@ -134,9 +145,9 @@ public class TestCLREmitter : BHL_TestBase
     CommonChecks(vm);
 
     var mod_ts = new Types();
-    var src = CsEmitter.Emit(ParseModules(files, mod_ts), "Gen");
+    var src = CsEmitter.Emit(ParseModules(files, mod_ts), "BhlScript");
     var asm = CompileCs(src);
-    var gen_type = asm.GetType("Gen");
+    var gen_type = asm.GetType("BhlScript");
     BindNatives(gen_type, mod_ts);
     var m = gen_type.GetMethod(func_name);
 
@@ -318,8 +329,8 @@ public class TestCLREmitter : BHL_TestBase
 
     var parse_ts = new Types();
     var res = Parse(bhl, parse_ts).result;
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
-    var gen_type = CompileCs(src).GetType("Gen");
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns);
+    var gen_type = CompileCs(src).GetType("BhlScript");
     BindNatives(gen_type, parse_ts);
     var m = gen_type.GetMethod("test");
 
@@ -639,7 +650,7 @@ public class TestCLREmitter : BHL_TestBase
     var parse_ts = new Types();
     BindTrace(parse_ts, cs_log);
     var res = Parse(bhl, parse_ts).result;
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns);
 
     var vm_log = new StringBuilder();
     var vm = MakeVM(bhl, ts => BindTrace(ts, vm_log));
@@ -651,7 +662,7 @@ public class TestCLREmitter : BHL_TestBase
       vm_ticks.Add(vm_log.ToString());
     vm_ticks.Add(vm_log.ToString());
 
-    var gen = CompileCs(src).GetType("Gen");
+    var gen = CompileCs(src).GetType("BhlScript");
     BindNatives(gen, parse_ts);
 
     var co = (BhlRt.Coro)gen.GetMethod("test").Invoke(null, new object[] { null });
@@ -1348,7 +1359,7 @@ public class TestCLREmitter : BHL_TestBase
 
     var parse_ts = new Types();
     BindTrace(parse_ts, new StringBuilder());
-    var src = CsEmitter.Emit(Parse(bhl, parse_ts).result.ast, "Gen",
+    var src = CsEmitter.Emit(Parse(bhl, parse_ts).result.ast, "BhlScript",
       Parse(bhl, new Types()).result.module.ns);
     Assert.DoesNotContain("__Cap", src);
 
@@ -1381,7 +1392,7 @@ public class TestCLREmitter : BHL_TestBase
 
     var parse_ts = new Types();
     BindTrace(parse_ts, new StringBuilder());
-    var src = CsEmitter.Emit(Parse(bhl, parse_ts).result.ast, "Gen",
+    var src = CsEmitter.Emit(Parse(bhl, parse_ts).result.ast, "BhlScript",
       Parse(bhl, new Types()).result.module.ns);
     Assert.Contains("__Cap", src);
 
@@ -1786,9 +1797,9 @@ public class TestCLREmitter : BHL_TestBase
     double vm_res = vm_fb.Stack.sp > 0 ? vm_fb.Stack.Pop().num : 0;
     CommonChecks(vm);
 
-    var src = CsEmitter.Emit(ast, "Gen", ns);
+    var src = CsEmitter.Emit(ast, "BhlScript", ns);
     var asm = CompileCs(src);
-    var gen = asm.GetType("Gen");
+    var gen = asm.GetType("BhlScript");
     BindNatives(gen, parse_ts);
 
     var ret = new BhlRt.Ret();
@@ -1912,7 +1923,7 @@ public class TestCLREmitter : BHL_TestBase
     }
     ", ts).result;
 
-    var src = CsEmitter.Emit(res.ast, "Gen", res.module.ns);
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns);
 
     Assert.DoesNotContain("bhl.", src);
     Assert.DoesNotContain("__BindNatives", src);
