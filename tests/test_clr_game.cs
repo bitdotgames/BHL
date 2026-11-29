@@ -73,6 +73,7 @@ public class TestCLRGame : BHL_TestBase
         WalkNs(c);
     }
     WalkNs(probe.GlobalNamespace);
+    _o.WriteLine($"public types reachable in the reference set: {by_name.Count}");
 
     var proj = ProjectConf.ReadFromFile(proj_file);
     //NOTE: every .cs the front end reads as a binding, the included projects' ones too - the
@@ -165,9 +166,11 @@ public class TestCLRGame : BHL_TestBase
 
     //NOTE: the symbol table the front end runs on, built from the declarations alone - no
     //      bindings DLL, no generated registration
+    var sw_build = System.Diagnostics.Stopwatch.StartNew();
     var ts = DeclBindings.Build(decl_files, game_refs, out var db,
       Environment.GetEnvironmentVariable("BHL_GAME_CONF_NS") ?? "BitGames.Autogen");
-    _o.WriteLine($"decl-built Types: {db.unresolved.Count} C# types unresolved," +
+    _o.WriteLine($"decl-built Types: {sw_build.ElapsedMilliseconds} ms, " +
+      $"{db.unresolved.Count} C# types unresolved," +
       $" {db.warnings.Count} warnings");
     foreach(var w in db.warnings)
       _o.WriteLine($"  warning {w}");
