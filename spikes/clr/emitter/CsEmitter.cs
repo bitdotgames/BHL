@@ -49,6 +49,9 @@ public class CsEmitter : AST_Visitor
   //          can stay as it is
   //NOTE: the class being emitted, so a static method of it is called without its own name
   ClassSymbol _cls_sym;
+  //NOTE: the one class every module's funcs end up in, needed to name a global func from
+  //      inside a class whose own member is named the same
+  string _outer_cls = "BhlScript";
   Dictionary<FuncSymbolScript, string> _fn_names =
     new Dictionary<FuncSymbolScript, string>();
   HashSet<string> _fn_taken = new HashSet<string>();
@@ -166,6 +169,7 @@ public class CsEmitter : AST_Visitor
     string class_name = "BhlScript", NativeManifest manifest = null)
   {
     var e = new CsEmitter();
+    e._outer_cls = class_name;
     e._manifest = manifest;
 
     foreach(var m in modules)
@@ -688,6 +692,12 @@ public class CsEmitter : AST_Visitor
     //      call is from inside that very class
     string pfx = fs.IsStatic() && fs.scope is ClassSymbol own && own != _cls_sym
       ? TypeOf(own) + "." : "";
+
+    //NOTE: a global func called from inside a class whose own member is named the same -
+    //      BHL resolved it to the global one, and C# would find the member first
+    if(pfx.Length == 0 && fs.scope is Namespace && _cls_sym != null &&
+       _cls_sym.Resolve(fs.name) != null)
+      pfx = _outer_cls + ".";
 
     string n;
     return pfx + (fs is FuncSymbolScript fss && _fn_names.TryGetValue(fss, out n)
@@ -2607,6 +2617,17 @@ public class CsEmitter : AST_Visitor
   {
     if(n is AST_Interim it && it.children.Count == 1)
       return StaticTypeOf(it.children[0]);
+    if(n is AST_Literal lit)
+    {
+      switch(lit.type)
+      {
+        case ConstType.INT:  return Types.Int;
+        case ConstType.FLT:  return Types.Float;
+        case ConstType.BOOL: return Types.Bool;
+        case ConstType.STR:  return Types.String;
+        default: return null;
+      }
+    }
     if(n is AST_VarRead vr)
       return (vr.symbol as VariableSymbol)?.type.Get();
     if(n is AST_TypeCast tc)
