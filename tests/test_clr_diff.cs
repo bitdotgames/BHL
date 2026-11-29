@@ -93,7 +93,7 @@ public static class ClrDiff
     }
     catch(Exception e)
     {
-      Note("emit_threw", e.GetType().Name + ": " + Short(e.Message));
+      Note("emit_threw", e.GetType().Name + ": " + Short(e.Message) + "\t" + _what);
       return;
     }
 
@@ -130,7 +130,10 @@ public static class ClrDiff
     try
     {
       var host = new BHL_TestBase();
-      fb = host.Execute(host.MakeVM(_src, _ts_fn, defines: _defines), fn_name, args);
+      var vm = host.MakeVM(_src, _ts_fn, defines: _defines);
+      fb = host.Execute(vm, fn_name, args);
+      //NOTE: a binding that pools a coroutine reaches for the VM, the way a host gives it one
+      BhlRt.Natives.vm = vm;
     }
     catch(Exception e)
     {
@@ -223,7 +226,7 @@ public static class ClrDiff
     }
     catch(Exception e)
     {
-      Note("run_threw", fn_name + " " + Short((e.InnerException ?? e).Message));
+      Note("run_threw", fn_name + " " + Short((e.InnerException ?? e).Message) + "\t" + _what);
     }
   }
 

@@ -2575,7 +2575,12 @@ public class CsEmitter : AST_Visitor
       //NOTE: the first branch to finish ends the paral, the rest are disposed below and
       //      their defers run as they unwind. A branch that returned has finished too
       foreach(var f in brs)
+      {
         Line("if(!" + f + ".MoveNext()) goto " + end + ";");
+        //NOTE: a branch that returned or broke ends the paral there and then, before the
+        //      branches after it get their turn - which is what the VM does
+        Line("if(" + Root() + "__req || " + Root() + "__brk) goto " + end + ";");
+      }
       Line("__state = " + st + "; return true;");
     }
     else
@@ -2583,8 +2588,10 @@ public class CsEmitter : AST_Visitor
       //NOTE: a finished branch is disposed and nulled on the spot, the paral ends when the
       //      last one is gone - or sooner, if one of them returned
       foreach(var f in brs)
+      {
         Line("if(" + f + " != null && !" + f + ".MoveNext()) { " + f + ".Dispose(); " + f + " = null; }");
-      Line("if(" + Root() + "__req || " + Root() + "__brk) goto " + end + ";");
+        Line("if(" + Root() + "__req || " + Root() + "__brk) goto " + end + ";");
+      }
       Line("if(" + string.Join(" && ", brs.Select(f => f + " == null")) + ") goto " + end + ";");
       Line("__state = " + st + "; return true;");
     }
@@ -2657,15 +2664,32 @@ public class CsEmitter : AST_Visitor
 
   public override void DoVisit(AST_JsonMap ast)
   {
-    //NOTE: pairs push key then value, a trailing add consumes each
+    //NOTE: a pair pushes its key then its value, and an add marker consumes one pair - the
+    //      last one has no marker of its own
+    int before = _exprs.Count;
+    var map = ast.type as MapTypeSymbol;
     var pairs = new List<string>();
-    foreach(var c in ast.children)
+
+    void Take()
     {
-      Visit(c);
       var v = Pop();
       var k = Pop();
-      pairs.Add("{ " + k + ", " + v + " }");
+      //NOTE: an index initializer rather than an Add, because BHL lets a literal repeat a
+      //      key and takes the last one, where Add would throw
+      pairs.Add("[" + AsAny(map?.key_type.Get(), k) + "] = " +
+        AsAny(map?.val_type.Get(), v));
     }
+
+    foreach(var c in ast.children)
+    {
+      if(c is AST_JsonMapAddItem)
+        Take();
+      else
+        Visit(c);
+    }
+    while(_exprs.Count >= before + 2)
+      Take();
+
     _exprs.Push("new " + TypeOf(ast.type) + "() { " + string.Join(", ", pairs) + " }");
   }
   public override void DoVisit(AST_JsonMapAddItem ast) {}
