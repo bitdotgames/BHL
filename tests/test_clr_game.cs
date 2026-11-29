@@ -54,7 +54,10 @@ public class TestCLRGame : BHL_TestBase
       {
         if(t.DeclaredAccessibility != Accessibility.Public)
           continue;
-        if(t.Arity == 0 && !by_name.ContainsKey(t.Name))
+        //NOTE: a game type and a BCL namesake both answer to 'Vector3' - a binding means the
+        //      game's, so System loses whichever order they are walked in
+        if(t.Arity == 0 && (!by_name.TryGetValue(t.Name, out var had) ||
+           (Bcl(had) && !Bcl(t))))
           by_name[t.Name] = t;
         foreach(var m in t.GetMembers().OfType<IMethodSymbol>())
         {
@@ -160,15 +163,20 @@ public class TestCLRGame : BHL_TestBase
     proj.CollectSourceFiles(files);
     files = BuildUtils.NormalizeFilePaths(files);
 
-    var ts = new Types();
-    proj.LoadBindings()?.Register(ts);
+    //NOTE: the symbol table the front end runs on, built from the declarations alone - no
+    //      bindings DLL, no generated registration
+    var ts = DeclBindings.Build(decl_files, game_refs, out var db,
+      Environment.GetEnvironmentVariable("BHL_GAME_CONF_NS") ?? "BitGames.Autogen");
+    _o.WriteLine($"decl-built Types: {db.unresolved.Count} C# types unresolved," +
+      $" {db.warnings.Count} warnings");
+    foreach(var w in db.warnings)
+      _o.WriteLine($"  warning {w}");
 
-    //NOTE: the same symbol table built from the declarations alone - what the front end would
-    //      have with no bindings DLL at all. Measured against the registered one rather than
-    //      used, until it says the same things
+    //NOTE: the registered one is still built, but only as the thing to measure against -
+    //      nothing downstream uses it. With no DLL to load there is simply nothing to compare
+    var dll_ts = new Types();
+    proj.LoadBindings()?.Register(dll_ts);
     {
-      var dts = DeclBindings.Build(decl_files, game_refs, out var db,
-        Environment.GetEnvironmentVariable("BHL_GAME_CONF_NS") ?? "BitGames.Autogen");
       int want = 0, got = 0, same_sig = 0;
       var missing = new List<string>();
       void Cmp(Namespace a, Namespace b)
@@ -212,59 +220,14 @@ public class TestCLRGame : BHL_TestBase
           }
         }
       }
-      Cmp(ts.ns, dts.ns);
-      _o.WriteLine($"decl-built Types: {got}/{want} symbols, {same_sig} with a matching shape;" +
-        $" {db.unresolved.Count} C# types unresolved, {db.warnings.Count} warnings");
-      foreach(var w in db.warnings)
-        _o.WriteLine($"  warning {w}");
+      Cmp(dll_ts.ns, ts.ns);
+      if(want > 0)
+        _o.WriteLine($"  against the registered one: {got}/{want} symbols," +
+          $" {same_sig} with a matching shape");
       foreach(var g in missing.GroupBy(x => x.Split(' ')[0])
         .OrderByDescending(g => g.Count()))
         _o.WriteLine($"  missing {g.Count(),5} {g.Key}: " +
           string.Join(", ", g.Select(x => x.Split(' ')[1]).Take(8)));
-
-      //NOTE: the only measurement that counts - whether the game's own code type checks
-      //      against a symbol table nothing registered
-      var dhub = CompileErrorsHub.MakeEmpty();
-      var dprocs = new Dictionary<string, ANTLR_Processor>();
-      foreach(var f in files)
-      {
-        FileImports imps;
-        using(var st = File.OpenRead(f))
-          imps = CompilationExecutor.ParseWorker.ParseMaybeImports(proj.inc_path, f, st);
-        var mdl = new bhl.ModuleDeclared(proj.inc_path.FilePath2ModuleName(f, true), f);
-        using(var st = File.OpenRead(f))
-          dprocs[f] = ANTLR_Processor.ParseAndMakeProcessor(mdl, imps, st, dts, dhub, null, out _);
-      }
-      var dbundle = new ProjectCompilationStateBundle(dts);
-      dbundle.file2proc = dprocs;
-      dbundle.file2cached = null;
-      ANTLR_Processor.ProcessAll(dbundle);
-
-      //NOTE: the hub is shared, so a module carries every module's errors - the ones that
-      //      name it are its own
-      int dclean = 0;
-      var dkinds = new List<string>();
-      foreach(var f in files)
-      {
-        var own = dprocs[f].result.errors.Where(e => e.text.StartsWith(f)).ToList();
-        if(own.Count == 0)
-          ++dclean;
-        foreach(var e in own)
-          dkinds.Add(e.text);
-      }
-      //NOTE: an error naming no module would not be counted above, so it is counted here
-      var all_errs = files.SelectMany(f => dprocs[f].result.errors.Select(e => e.text))
-        .Distinct().ToList();
-      var dd = dkinds.Distinct().ToList();
-      _o.WriteLine($"decl-built front end: {all_errs.Count} distinct errors in all");
-      foreach(var e in all_errs.Take(20))
-        _o.WriteLine($"    {e}");
-      _o.WriteLine($"decl-built front end: {dclean}/{files.Count} modules naming no error");
-      foreach(var g in all_errs.GroupBy(x => System.Text.RegularExpressions.Regex
-        .Replace(x, "'[^']*'", "'..'")).OrderByDescending(g => g.Count()).Take(6))
-        _o.WriteLine($"  {g.Count(),5}  {g.Key}");
-      foreach(var e in dd.Where(x => !x.Contains("not resolved")).Take(20))
-        _o.WriteLine($"    {e}");
     }
 
     var hub = CompileErrorsHub.MakeEmpty();
@@ -282,6 +245,14 @@ public class TestCLRGame : BHL_TestBase
     bundle.file2proc = procs;
     bundle.file2cached = null;
     ANTLR_Processor.ProcessAll(bundle);
+
+    //NOTE: the hub is shared, so a module's result carries every module's errors - distinct
+    //      ones are the measure, and an error naming no file would be lost by attribution
+    var front_errs = files.SelectMany(f => procs[f].result.errors.Select(e => e.text))
+      .Distinct().ToList();
+    _o.WriteLine($"front end: {front_errs.Count} distinct errors");
+    foreach(var e in front_errs.Take(15))
+      _o.WriteLine($"    {e}");
 
     Func<IType, INamedTypeSymbol> CsOf = t =>
     {
@@ -305,6 +276,10 @@ public class TestCLRGame : BHL_TestBase
         //      outright - nothing about it has to go through the stack
         if(sym is FuncSymbolNative gf)
         {
+          //NOTE: a coro hands back something that has to be ticked, which a plain call is
+          //      not - it keeps going through the stack
+          if(gf.attribs.HasFlag(FuncAttrib.Coro))
+            continue;
           if(!bound.TryGetValue(gf.name, out var gb))
             continue;
           var gon = probe.GetTypeByMetadataName(gb.type);
@@ -431,17 +406,22 @@ public class TestCLRGame : BHL_TestBase
     Assert.NotEmpty(src);
     _o.WriteLine($"modules: {ok.Count}/{files.Count}");
     var tree = CSharpSyntaxTree.ParseText(src);
+    //NOTE: the generated code belongs in the game assembly, where the internal helpers it
+    //      calls are visible. Compiled outside one, every such call is CS0122 - and Roslyn
+    //      stops at inaccessibility, so a wrong argument count behind it never gets reported.
+    //      Turning the check off is what makes the error count mean anything
     var comp = CSharpCompilation.Create("all", new[] { tree }, game_refs,
-      new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+      IgnoreAccessibility(new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)));
     var all = comp.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
     var errs = all.Where(d => !d.GetMessage().Contains("Missing")).ToList();
 
-    //NOTE: the generated code calls the game's own internal binding helpers, so it belongs in
-    //      the game assembly the way the generated bindings do - here it is compiled outside
-    //      one, and those two are what that costs
+    //NOTE: the generated code belongs in the game assembly the way the generated bindings do.
+    //      Accessibility is turned off above so that being outside one costs nothing, but the
+    //      game's own bhl assembly is still withheld - the test process has its own, and two
+    //      would collide - so every mention of a bhl type reads as a missing reference
     int outside = errs.Count(d => d.Id == "CS0122" || d.Id == "CS0012");
     _o.WriteLine($"lines: {src.Split('\n').Length}, errors: {errs.Count - outside}" +
-      $" (+{outside} from compiling outside the game assembly," +
+      $" (+{outside} from the withheld bhl assembly," +
       $" +{all.Count - errs.Count} from unresolved types)");
     foreach(var g in errs.Where(d => d.Id != "CS0122" && d.Id != "CS0012")
       .GroupBy(d => d.Id + ": " + d.GetMessage())
@@ -466,6 +446,26 @@ public class TestCLRGame : BHL_TestBase
           _o.WriteLine($"  {(i == at ? ">" : " ")}@{i+1}: {lines[i].Trim()}");
       }
     }
+  }
+
+  static bool Bcl(INamedTypeSymbol t)
+  {
+    string ns = t.ContainingNamespace?.ToDisplayString() ?? "";
+    return ns == "System" || ns.StartsWith("System.") || ns.StartsWith("Microsoft.");
+  }
+
+  //NOTE: Roslyn has no public way to say it - the flag is internal, so it is set by hand
+  static CSharpCompilationOptions IgnoreAccessibility(CSharpCompilationOptions o)
+  {
+    var m = typeof(CSharpCompilationOptions).GetMethod("WithTopLevelBinderFlags",
+      System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+    var t = typeof(CSharpCompilation).Assembly
+      .GetType("Microsoft.CodeAnalysis.CSharp.BinderFlags");
+    var f = t?.GetField("IgnoreAccessibility",
+      System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+    if(m == null || f == null)
+      return o;
+    return (CSharpCompilationOptions)m.Invoke(o, new[] { f.GetValue(null) });
   }
 
   static Syn.AttributeSyntax AttrOf(Syn.MemberDeclarationSyntax m, string name)
@@ -574,6 +574,11 @@ public class TestCLRGame : BHL_TestBase
   {
     if(bhl == null || cs == null)
       return false;
+    //NOTE: a BHL array is a List<T> on this side; a binding may hand back any IList<T>, and
+    //      the one it hands back is a List<T> - but only a cast says so
+    if(bhl is ArrayTypeSymbol)
+      return !(cs is INamedTypeSymbol lt &&
+        lt.ConstructedFrom?.ToDisplayString() == "System.Collections.Generic.List<T>");
     if(bhl == Types.Int || bhl is EnumSymbolScript || bhl is EnumSymbolNative)
       return cs.SpecialType != SpecialType.System_Int64;
     if(bhl == Types.Float)
