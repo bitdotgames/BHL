@@ -19,6 +19,15 @@ public interface IParkable
   void Park(Coro c);
 }
 
+//NOTE: thrown into a cancelled coro at the point it was parked, so the finally blocks the
+//      compiler wrote for 'using'/'defer' run on the way out. Abandoning the state machine
+//      instead would skip every one of them
+public sealed class Cancelled : Exception
+{
+  public static readonly Cancelled Instance = new Cancelled();
+  Cancelled() : base("coro cancelled") {}
+}
+
 public abstract class Node
 {
   //NOTE: true while it still has work - the same shape as the emitter's MoveNext
@@ -38,7 +47,13 @@ public readonly struct NodeAwaiter : INotifyCompletion, IParkable
   //NOTE: a coro that ran to the end without yielding is already done when it is awaited, and
   //      awaiting it must not cost a frame - BHL doesn't charge one either
   public bool IsCompleted { get { return _node.Done; } }
-  public void GetResult() { if(_node.Done) _node.Release(); }
+
+  public void GetResult()
+  {
+    Coro.ThrowIfCancelled();
+    if(_node.Done)
+      _node.Release();
+  }
   public void OnCompleted(Action _) {}
   public void Park(Coro c) { c.AwaitNode(_node); }
 }
@@ -52,7 +67,7 @@ public readonly struct YieldAwaitable
 public readonly struct YieldAwaiter : INotifyCompletion, IParkable
 {
   public bool IsCompleted { get { return false; } }
-  public void GetResult() {}
+  public void GetResult() { Coro.ThrowIfCancelled(); }
   public void OnCompleted(Action _) {}
   public void Park(Coro c) { c.Suspend(); }
 }
@@ -103,7 +118,21 @@ public sealed class Coro : Node
   internal Node awaiting;
   internal bool suspend;
   internal bool done;
+  internal bool cancelled;
   internal Exception error;
+
+  //NOTE: set only while a cancelled coro is being resumed, so the awaiter it parked on knows
+  //      to throw instead of returning. A flag rather than the coro itself: every resume on
+  //      the normal path reads it, and that path is the one that has to stay cheap
+  //shortcut: awaiting inside a defer while unwinding would see a stale flag - BHL has no
+  //          such shape either, revisit if one appears
+  static bool _cancelling;
+
+  internal static void ThrowIfCancelled()
+  {
+    if(_cancelling)
+      throw Cancelled.Instance;
+  }
 
   [ThreadStatic] static Coro _free;
   Coro _next;
@@ -118,6 +147,7 @@ public sealed class Coro : Node
     c.awaiting = null;
     c.suspend = false;
     c.done = false;
+    c.cancelled = false;
     c.error = null;
     return c;
   }
@@ -147,10 +177,7 @@ public sealed class Coro : Node
 
     //NOTE: a bare yield costs the frame it was reached in, so the resume is the next tick
     if(suspend)
-    {
       suspend = false;
-      runner.MoveNext();
-    }
     else if(awaiting != null)
     {
       if(awaiting.Tick())
@@ -158,24 +185,35 @@ public sealed class Coro : Node
       var fin = awaiting;
       awaiting = null;
       fin.Release();
-      runner.MoveNext();
     }
-    else
-      runner.MoveNext();
+    runner.MoveNext();
 
     if(done && error != null)
       throw error;
     return !done;
   }
 
-  //NOTE: a branch paral dropped - it never finishes, so its frames just go
+  //NOTE: a branch paral dropped. The child goes first so its defers run innermost first,
+  //      then this one is resumed to throw at the point it was parked
   public override void Cancel()
   {
+    if(done)
+      return;
+
     if(awaiting != null)
     {
       awaiting.Cancel();
       awaiting.Release();
       awaiting = null;
+    }
+
+    cancelled = true;
+    if(runner != null)
+    {
+      bool prev = _cancelling;
+      _cancelling = true;
+      try { runner.MoveNext(); }
+      finally { _cancelling = prev; }
     }
     done = true;
   }
@@ -203,7 +241,13 @@ public struct CoroBuilder
 
   public void SetStateMachine(IAsyncStateMachine sm) {}
   public void SetResult() { _coro.done = true; }
-  public void SetException(Exception e) { _coro.error = e; _coro.done = true; }
+  //NOTE: a cancellation is how the coro was told to stop, not a failure to report
+  public void SetException(Exception e)
+  {
+    if(!(e is Cancelled))
+      _coro.error = e;
+    _coro.done = true;
+  }
 
   //NOTE: constrained to our own awaiters rather than INotifyCompletion - nothing else is
   //      awaitable in a script, and the constraint is what keeps the cast from boxing

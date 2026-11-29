@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using bhl.spike.csharp;
 using Xunit;
 using Xunit.Abstractions;
@@ -44,6 +45,22 @@ public class TestCLRCSharp
       ++seen[0];
       await Coro.Yield();
     }
+  }
+
+  static async Coro Guarded(List<string> log)
+  {
+    using var _ = new Defer(() => log.Add("cleanup"));
+    while(true)
+    {
+      log.Add("tick");
+      await Coro.Yield();
+    }
+  }
+
+  static async Coro GuardedOuter(List<string> log)
+  {
+    using var _ = new Defer(() => log.Add("outer"));
+    await Guarded(log);
   }
 
   static int Drive(Node n)
@@ -96,6 +113,26 @@ public class TestCLRCSharp
   }
 
   [Fact]
+  public void DeferRunsWhenParalCancelsTheBranch()
+  {
+    var log = new List<string>();
+    var fast = new int[1];
+    Drive(new Paral(false, Counts(1, fast), Guarded(log)));
+    Assert.Contains("cleanup", log);
+  }
+
+  //NOTE: the innermost defer runs first, the way unwinding a stack does
+  [Fact]
+  public void DeferRunsAtEveryDepthInnermostFirst()
+  {
+    var log = new List<string>();
+    var fast = new int[1];
+    Drive(new Paral(false, Counts(1, fast), GuardedOuter(log)));
+    Assert.Equal(new[] { "cleanup", "outer" },
+      log.Where(x => x != "tick").ToArray());
+  }
+
+  [Fact]
   public void DeferRunsOnTheWayOut()
   {
     var log = new List<string>();
@@ -132,7 +169,7 @@ public class TestCLRCSharp
       paral.Reset();
       Drive(paral);
     };
-    double fibers_ms = Time(run, 50);
+    double fibers_ms = Time(run, 2000);
     long fibers_bytes = Bytes(run);
 
     _o.WriteLine($"C# async, driven by hand");
