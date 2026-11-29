@@ -191,6 +191,11 @@ public static class BhlRt
     public static void PushVal(Val v) { exec.stack.Push(v); }
     public static Val PopVal() { return exec.stack.Pop(); }
 
+    //NOTE: a BHL array crosses here as whatever the binding put in the Val. A binding over
+    //      a C# method puts a List<T>, which is what generated code has - one written
+    //      against the VM puts a ValList, which it is not, and bridging the two would mean
+    //      copying: the VM aliases, so a script adding to an array a native handed back is
+    //      adding to the native's. That is a binding written for the VM, not for this
     public static void PushObj(object o, IType t) { exec.stack.Push(Val.NewObj(o, t)); }
 
     //NOTE: a native struct travels in a holder rather than boxed in the Val, and bindings go
