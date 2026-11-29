@@ -129,8 +129,13 @@ public class TestCLRGame : BHL_TestBase
     bundle.file2cached = null;
     ANTLR_Processor.ProcessAll(bundle);
 
+    //NOTE: the generated bindings are the generator's own output and say exactly what each
+    //      BHL member is in C#, which is what the manifest wants - no inference at all
+    var bound = ReadGeneratedBindings(Path.Combine(game, "unity/Assets/Code/bhl/autobind_cs"));
+    _o.WriteLine($"bindings read: {bound.Count}");
+
     var manifest = new NativeManifest();
-    int plain = 0, self_arg = 0, unknown = 0;
+    int plain = 0, self_arg = 0, unknown = 0, read = 0;
     void Walk(Namespace ns)
     {
       foreach(var sym in ns)
@@ -157,6 +162,18 @@ public class TestCLRGame : BHL_TestBase
             continue;
 
           int args = (m as FuncSymbol)?.GetTotalArgsNum() ?? 0;
+          if(bound.TryGetValue(sym.name + "." + m.name, out var b))
+          {
+            //NOTE: the shim says which C# member it is, the signature still has to be read
+            var on = b.kind == NativeManifest.Kind.Member ? cs
+              : probe.GetTypeByMetadataName(b.type);
+            int skip = b.kind == NativeManifest.Kind.SelfArg ? 1 : 0;
+            manifest.Add(path + "." + m.name, b.kind, b.type, b.member,
+              on == null ? null : CastsOfMember(on, b.member, args + skip, skip));
+            ++read;
+            continue;
+          }
+
           if(HasMember(cs, m.name, args))
           {
             manifest.Add(path + "." + m.name, NativeManifest.Kind.Member, null, m.name,
@@ -187,7 +204,7 @@ public class TestCLRGame : BHL_TestBase
       }
     }
     Walk(ts.ns);
-    _o.WriteLine($"members: {plain} plain, {self_arg} self-arg, {unknown} unresolved");
+    _o.WriteLine($"members: {read} read, {plain} plain, {self_arg} self-arg, {unknown} guessed");
 
     var ok = new List<(AST_Module, Namespace)>();
     foreach(var ff in files)
@@ -211,7 +228,13 @@ public class TestCLRGame : BHL_TestBase
       new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
     var all = comp.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
     var errs = all.Where(d => !d.GetMessage().Contains("Missing")).ToList();
-    _o.WriteLine($"lines: {src.Split('\n').Length}, errors: {errs.Count} (+{all.Count - errs.Count} from unresolved types)");
+    //NOTE: the generated code calls the game's own internal binding helpers, so it belongs in
+    //      the game assembly the way the generated bindings do - here it is compiled outside
+    //      one, and those two are what that costs
+    int outside = errs.Count(d => d.Id == "CS0122" || d.Id == "CS0012");
+    _o.WriteLine($"lines: {src.Split('\n').Length}, errors: {errs.Count - outside}" +
+      $" (+{outside} from compiling outside the game assembly," +
+      $" +{all.Count - errs.Count} from unresolved types)");
     foreach(var g in errs.GroupBy(d => d.Id).OrderByDescending(g => g.Count()).Take(8))
       _o.WriteLine($"  {g.Count(),5}  {g.Key}: {g.First().GetMessage()}");
 
@@ -223,6 +246,131 @@ public class TestCLRGame : BHL_TestBase
         _o.WriteLine($"  @{d.Location.GetLineSpan().StartLinePosition.Line+1}: " +
           lines[d.Location.GetLineSpan().StartLinePosition.Line].Trim());
     }
+  }
+
+  //NOTE: a shim is a local function next to the symbol it binds, and its one payload call is
+  //      the whole answer: 'Decls.VFX.SetLocalPosition(__self, __value)' is a self_arg,
+  //      '__self.Play(__n)' a member, 'Script.UITutorialClose(__ui)' a static one
+  static Dictionary<string, NativeManifest.Entry> ReadGeneratedBindings(string dir)
+  {
+    var res = new Dictionary<string, NativeManifest.Entry>();
+    if(!Directory.Exists(dir))
+      return res;
+
+    foreach(var file in Directory.GetFiles(dir, "*.cs"))
+    {
+      var root = CSharpSyntaxTree.ParseText(File.ReadAllText(file)).GetRoot();
+      foreach(var neu in root.DescendantNodes()
+        .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.ObjectCreationExpressionSyntax>())
+      {
+        string what = neu.Type.ToString();
+        if(what != "FuncSymbolNative" && what != "FieldSymbol")
+          continue;
+
+        var name = neu.ArgumentList?.Arguments
+          .Select(a => a.Expression as Microsoft.CodeAnalysis.CSharp.Syntax.LiteralExpressionSyntax)
+          .FirstOrDefault(l => l != null && l.Token.Value is string);
+        if(name == null)
+          continue;
+
+        //NOTE: the shim and the symbol are siblings in a block of their own
+        var block = neu.Ancestors()
+          .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax>().FirstOrDefault();
+        if(block == null)
+          continue;
+
+        var shim = block.ChildNodes()
+          .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.LocalFunctionStatementSyntax>()
+          .FirstOrDefault();
+        if(shim?.Body == null)
+          continue;
+
+        var e = PayloadOf(shim.Body) ?? FieldPayloadOf(shim.Body);
+        if(e == null)
+          continue;
+
+        //NOTE: a member's owner is the class the enclosing block builds
+        string owner = OwnerOf(block);
+        res[(owner == null ? "" : owner + ".") + (string)name.Token.Value] = e;
+      }
+    }
+    return res;
+  }
+
+  static string OwnerOf(Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax block)
+  {
+    foreach(var up in block.Ancestors().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax>())
+    {
+      foreach(var neu in up.ChildNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.LocalDeclarationStatementSyntax>()
+        .SelectMany(d => d.Declaration.Variables)
+        .Select(v => v.Initializer?.Value as Microsoft.CodeAnalysis.CSharp.Syntax.ObjectCreationExpressionSyntax)
+        .Where(o => o != null && o.Type.ToString().EndsWith("SymbolNative")))
+      {
+        var lit = neu.ArgumentList?.Arguments
+          .Select(a => a.Expression as Microsoft.CodeAnalysis.CSharp.Syntax.LiteralExpressionSyntax)
+          .FirstOrDefault(l => l != null && l.Token.Value is string);
+        if(lit != null)
+          return (string)lit.Token.Value;
+      }
+    }
+    return null;
+  }
+
+  static readonly string[] PLUMBING = { "exec", "dv", "dv_self", "args_info", "v", "ctx",
+    "CoroutinePool", "types", "cl", "fn", "global::UnityBHL.BindConv", "UnityBHL.BindConv" };
+
+  static NativeManifest.Entry PayloadOf(Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax body)
+  {
+    foreach(var inv in body.DescendantNodes()
+      .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax>())
+    {
+      var ma = inv.Expression as Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax;
+      if(ma == null)
+        continue;
+
+      string recv = ma.Expression.ToString();
+      if(PLUMBING.Any(p => recv == p || recv.StartsWith(p + ".")))
+        continue;
+
+      string member = ma.Name.Identifier.Text;
+      var args = inv.ArgumentList.Arguments;
+
+      if(recv == "__self")
+        return new NativeManifest.Entry() { kind = NativeManifest.Kind.Member, member = member };
+
+      string type = recv.StartsWith("global::") ? recv.Substring(8) : recv;
+      bool self_first = args.Count > 0 && args[0].Expression.ToString() == "__self";
+      return new NativeManifest.Entry() {
+        kind = self_first ? NativeManifest.Kind.SelfArg : NativeManifest.Kind.Func,
+        type = type, member = member };
+    }
+    return null;
+  }
+
+  //NOTE: 'var f = (VFX)ctx.obj; f.dead = v.bval;' - the member is whatever is read off the
+  //      instance the shim cast out of the Val
+  static NativeManifest.Entry FieldPayloadOf(Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax body)
+  {
+    string self = null;
+    foreach(var v in body.DescendantNodes()
+      .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax>())
+    {
+      var cast = v.Initializer?.Value as Microsoft.CodeAnalysis.CSharp.Syntax.CastExpressionSyntax;
+      if(cast != null && cast.Expression.ToString().EndsWith("ctx.obj"))
+        self = v.Identifier.Text;
+    }
+    if(self == null)
+      return null;
+
+    foreach(var ma in body.DescendantNodes()
+      .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax>())
+    {
+      if(ma.Expression.ToString() != self)
+        continue;
+      return new NativeManifest.Entry() { kind = NativeManifest.Kind.Member,
+        member = ma.Name.Identifier.Text };
+    }
+    return null;
   }
 
   static string CastOf(ITypeSymbol t)
@@ -250,14 +398,13 @@ public class TestCLRGame : BHL_TestBase
 
   //NOTE: the BHL symbol's own arity is the only way to tell which overload was bound - a
   //      SetLocalPosition(Vector3) bound as one arg is not the SetLocalPosition(x, y, z)
-  static string[] CastsOfMember(INamedTypeSymbol cs, string name, int args)
+  static string[] CastsOfMember(INamedTypeSymbol cs, string name, int args, int skip = 0)
   {
     ISymbol found = null;
     for(var t = cs; t != null; t = t.BaseType)
     {
       foreach(var m in t.GetMembers(name))
       {
-        if(m.DeclaredAccessibility != Accessibility.Public) continue;
         if(found != null) return null;
         found = m;
       }
@@ -268,7 +415,7 @@ public class TestCLRGame : BHL_TestBase
     if(found is IPropertySymbol pr)
       return CastOf(pr.Type) == null ? null : new[] { CastOf(pr.Type) };
     if(found is IMethodSymbol me)
-      return me.Parameters.Length == args ? CastsOf(me.Parameters) : null;
+      return me.Parameters.Length == args ? CastsOf(me.Parameters.Skip(skip)) : null;
     return null;
   }
 
