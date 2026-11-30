@@ -97,7 +97,7 @@ public class TestCLRCSharp
   {
     var fast = new int[1];
     var slow = new int[1];
-    var p = new Paral(false, Counts(2, fast), Forever(slow));
+    var p = Paral.Any(Counts(2, fast), Forever(slow));
     Drive(p);
 
     Assert.Equal(2, fast[0]);
@@ -110,7 +110,7 @@ public class TestCLRCSharp
   {
     var a = new int[1];
     var b = new int[1];
-    Drive(new Paral(true, Counts(2, a), Counts(5, b)));
+    Drive(Paral.All(Counts(2, a), Counts(5, b)));
 
     Assert.Equal(2, a[0]);
     Assert.Equal(5, b[0]);
@@ -121,7 +121,7 @@ public class TestCLRCSharp
   {
     var log = new List<string>();
     var fast = new int[1];
-    Drive(new Paral(false, Counts(1, fast), Guarded(log)));
+    Drive(Paral.Any(Counts(1, fast), Guarded(log)));
     Assert.Contains("cleanup", log);
   }
 
@@ -131,7 +131,7 @@ public class TestCLRCSharp
   {
     var log = new List<string>();
     var fast = new int[1];
-    Drive(new Paral(false, Counts(1, fast), GuardedOuter(log)));
+    Drive(Paral.Any(Counts(1, fast), GuardedOuter(log)));
     Assert.Equal(new[] { "cleanup", "outer" },
       log.Where(x => x != "tick").ToArray());
   }
@@ -491,7 +491,7 @@ class Probe
         await Coro.Yield();
     };
 
-    Drive(new Paral(false, Counts(2, fast), inline()));
+    Drive(Paral.Any(Counts(2, fast), inline()));
     Assert.Equal(new[] { "inline start", "inline cleanup" }, log);
   }
 
@@ -676,6 +676,19 @@ class Probe
     await Paral.Any(Wait(2), Gated(gate));
   }
 
+  //NOTE: the same shape again, with every branch handed its state instead of capturing it -
+  //      so each lambda is a static the compiler built once
+  static async Coro EggStaticLambdas(object vfx, int[] gate)
+  {
+    await Paral.All(Co.Do(static async () => { await Wait(1); }), Wait(2));
+
+    await Paral.All(
+      Wait(2),
+      Co.Do(vfx, static async v => { await Wait(1); Touch2(v, 0); Touch2(v, 1); }));
+
+    await Paral.All(Wait(2), Co.Do(static async () => { await Wait(1); }));
+  }
+
   //NOTE: the converted shape exactly - defer, three inline branches, three parals - but
   //      every branch finishes, so nothing is ever cancelled
   static async Coro EggFullNoCancel(object vfx, int[] gate)
@@ -711,6 +724,7 @@ class Probe
     long named    = Bytes(() => Drive(EggNamed(vfx, gate)));
     long nocancel = Bytes(() => Drive(EggNoCancel(vfx, gate)));
     long fullnocancel = Bytes(() => Drive(EggFullNoCancel(vfx, gate)));
+    long statics = Bytes(() => Drive(EggStaticLambdas(vfx, gate)));
 
     _o.WriteLine("LM3Egg_FlyToGoalVFXScript shape, bytes per call");
     _o.WriteLine($"  as converted                               {full,6}");
@@ -729,6 +743,7 @@ class Probe
     });
     _o.WriteLine($"  one throw/catch of the cached instance     {bare_throw,6}");
     _o.WriteLine($"  same shape with nothing cancelled          {fullnocancel,6}");
+    _o.WriteLine($"  no cancel, branches handed their state     {statics,6}");
     _o.WriteLine($"    what the two cancellations cost          {full - fullnocancel,6}");
   }
 
@@ -750,13 +765,12 @@ class Probe
     //      being measured is what running 500 fibers costs, not what holding them does
     var seen = new int[1];
     var kids = new Node[FIBERS];
-    var paral = new Paral(true, kids);
     Action run = () =>
     {
       for(int i = 0; i < FIBERS; ++i)
         kids[i] = Counts(FRAMES, seen);
-      paral.Reset();
-      Drive(paral);
+      //NOTE: the paral itself comes from the pool now, the array is the caller's
+      Drive(Paral.All(kids));
     };
     double fibers_ms = Time(run, 2000);
     long fibers_bytes = Bytes(run);

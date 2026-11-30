@@ -380,30 +380,85 @@ public struct CoroBuilder
 
 //NOTE: every branch steps once per frame in order, and the first to finish ends it - the
 //      rest are cancelled where they stand, which is BHL's paral
+// Every branch steps once per frame in order, and the first to finish ends it - the rest are
+// cancelled where they stand, which is BHL's paral.
+//
+//NOTE: pooled, and so is the array of branches - a 'params Node[]' would allocate one per
+//      paral entered, which in a script full of parals is most of what a frame costs
 public sealed class Paral : Node
 {
-  readonly Node[] _kids;
-  public Node[] Kids { get { return _kids; } }
-  readonly bool _all;
-
+  Node[] _kids = new Node[8];
+  int _count;
+  bool _all;
   bool _done;
+  bool _pooled;
 
-  public Paral(bool all, params Node[] kids) { _all = all; _kids = kids; }
+  [ThreadStatic] static Paral _free;
+  Paral _next;
+
+  static Paral Rent(bool all)
+  {
+    var p = _free;
+    if(p == null)
+      p = new Paral();
+    else
+    {
+      _free = p._next;
+      p._next = null;
+    }
+    p._all = all;
+    p._count = 0;
+    p._done = false;
+    p._pooled = false;
+    return p;
+  }
+
+  //NOTE: the array grows with the widest paral this slot has held and stays that size - a
+  //      frame full of fibers pays for it once
+  void Add(Node n)
+  {
+    if(_count == _kids.Length)
+      Array.Resize(ref _kids, _kids.Length * 2);
+    _kids[_count++] = n;
+  }
 
   //NOTE: the branches are already running when they get here - calling a coro starts it, the
-  //      way BHL's paral does. A branch that needs statements of its own is an async lambda
-  public static Paral Any(params Node[] kids) { return new Paral(false, kids); }
-  public static Paral All(params Node[] kids) { return new Paral(true, kids); }
+  //      way BHL's paral does. A branch needing statements of its own is Co.Do
+  public static Paral Any(Node a, Node b) { return Make(false, a, b, null, null); }
+  public static Paral Any(Node a, Node b, Node c) { return Make(false, a, b, c, null); }
+  public static Paral Any(Node a, Node b, Node c, Node d) { return Make(false, a, b, c, d); }
+  public static Paral All(Node a, Node b) { return Make(true, a, b, null, null); }
+  public static Paral All(Node a, Node b, Node c) { return Make(true, a, b, c, null); }
+  public static Paral All(Node a, Node b, Node c, Node d) { return Make(true, a, b, c, d); }
+
+  //NOTE: for a branch count the overloads do not cover - this one allocates the array
+  public static Paral Any(params Node[] kids) { return Make(false, kids); }
+  public static Paral All(params Node[] kids) { return Make(true, kids); }
+
+  static Paral Make(bool all, Node a, Node b, Node c, Node d)
+  {
+    var p = Rent(all);
+    p.Add(a);
+    p.Add(b);
+    if(c != null) p.Add(c);
+    if(d != null) p.Add(d);
+    return p;
+  }
+
+  static Paral Make(bool all, Node[] kids)
+  {
+    var p = Rent(all);
+    for(int i = 0; i < kids.Length; ++i)
+      p.Add(kids[i]);
+    return p;
+  }
 
   public override bool Done { get { return _done; } }
-
-  //NOTE: so a caller can keep the node and its branch array across runs
-  public void Reset() { _done = false; }
 
   public override bool Tick()
   {
     bool any_running = false;
-    for(int i = 0; i < _kids.Length; ++i)
+    for(int i = 0; i < _count; ++i)
     {
       if(_kids[i] == null)
         continue;
@@ -429,7 +484,7 @@ public sealed class Paral : Node
 
   public override void Cancel()
   {
-    for(int i = 0; i < _kids.Length; ++i)
+    for(int i = 0; i < _count; ++i)
     {
       if(_kids[i] == null)
         continue;
@@ -437,6 +492,36 @@ public sealed class Paral : Node
       _kids[i].Release();
       _kids[i] = null;
     }
+    _done = true;
+  }
+
+  public override void Release()
+  {
+    if(!_done || _pooled)
+      return;
+    _pooled = true;
+    for(int i = 0; i < _count; ++i)
+      _kids[i] = null;
+    _count = 0;
+    _next = _free;
+    _free = this;
+  }
+}
+
+// A paral branch that needs statements of its own has to be an expression, and a lambda is
+// the only one C# offers. A capturing lambda is a display class plus a delegate every call;
+// handed its state instead it captures nothing, so the compiler caches the delegate once.
+//
+// Unlike Coro.Defer there is no constraint and no boxing here - the state is passed straight
+// to the delegate rather than stored, so a value type rides as well as a reference.
+public static class Co
+{
+  public static Coro Do(Func<Coro> f) { return f(); }
+  public static Coro Do<T>(T s, Func<T, Coro> f) { return f(s); }
+  public static Coro Do<T1, T2>(T1 a, T2 b, Func<T1, T2, Coro> f) { return f(a, b); }
+  public static Coro Do<T1, T2, T3>(T1 a, T2 b, T3 c, Func<T1, T2, T3, Coro> f)
+  {
+    return f(a, b, c);
   }
 }
 
