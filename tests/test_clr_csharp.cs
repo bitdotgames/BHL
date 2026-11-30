@@ -510,6 +510,159 @@ class Probe
     await Coro.Yield();
   }
 
+  // Where a realistic script's allocations actually go. The shape is LM3VisCauldron's: a
+  // coro with a defer reading locals assigned later, a paral of two branches written inline,
+  // one of which has a defer of its own.
+  static Coro Do(Func<Coro> f) { return f(); }
+
+  static object _sink;
+  static void Touch(object o) { _sink = o; }
+
+  static async Coro ShapeFull(int[] n)
+  {
+    object tail = null, chip = null;
+    Coro.Defer(() => { Touch(tail); Touch(chip); });
+    await Paral.Any(
+      Do(async () =>
+      {
+        Coro.Defer(() => Touch(chip));
+        chip = n;
+        await Coro.Yield();
+      }),
+      Do(async () => { while(true) { Touch(chip); await Coro.Yield(); } }));
+  }
+
+  static async Coro ShapeNoDefers(int[] n)
+  {
+    object chip = null;
+    await Paral.Any(
+      Do(async () => { chip = n; await Coro.Yield(); }),
+      Do(async () => { while(true) { Touch(chip); await Coro.Yield(); } }));
+  }
+
+  static async Coro NamedShort(int[] n) { Touch(n); await Coro.Yield(); }
+  static async Coro NamedForever() { while(true) await Coro.Yield(); }
+
+  static async Coro ShapeNamedBranches(int[] n)
+  {
+    await Paral.Any(NamedShort(n), NamedForever());
+  }
+
+  static async Coro ShapeNoParal(int[] n)
+  {
+    await NamedShort(n);
+  }
+
+  //NOTE: both branches finish, so nothing is cancelled and nothing is thrown
+  static async Coro ShapeParalAllNoCancel(int[] n)
+  {
+    await Paral.All(NamedShort(n), NamedShort(n));
+  }
+
+  [Fact]
+  public void WhereTheAllocationsAre()
+  {
+    var n = new int[1];
+    long full    = Bytes(() => Drive(ShapeFull(n)));
+    long nodefer = Bytes(() => Drive(ShapeNoDefers(n)));
+    long named   = Bytes(() => Drive(ShapeNamedBranches(n)));
+    long noparal = Bytes(() => Drive(ShapeNoParal(n)));
+    long nocancel = Bytes(() => Drive(ShapeParalAllNoCancel(n)));
+
+    _o.WriteLine("one cauldron-shaped coro, bytes/run");
+    _o.WriteLine($"  full (2 defers, 2 inline branches, paral)  {full,6}");
+    _o.WriteLine($"  same without the defers                    {nodefer,6}");
+    _o.WriteLine($"  branches as named methods, no defers       {named,6}");
+    _o.WriteLine($"  no paral at all                            {noparal,6}");
+    _o.WriteLine($"  -> defers        {full - nodefer,6}");
+    _o.WriteLine($"  -> inline lambdas{nodefer - named,6}");
+    _o.WriteLine($"  paral_all, both branches finish            {nocancel,6}");
+    _o.WriteLine($"  -> defers        {full - nodefer,6}");
+    _o.WriteLine($"  -> inline lambdas{nodefer - named,6}");
+    _o.WriteLine($"  -> paral node+array {nocancel,6}");
+    _o.WriteLine($"  -> cancelling a branch {named - noparal - nocancel,6}");
+  }
+
+  // LM3Egg_FlyToGoalVFXScript's shape: a defer over an object and an int, then three parals -
+  // two that cancel a branch and one that lets both finish - with three multi statement
+  // branches written inline. The stand in natives allocate nothing, so what is left is ours.
+  static void Touch2(object o, int i) { _sink = o; _n = i; }
+  static int _n;
+
+  static async Coro Wait(int frames)
+  {
+    for(int i = 0; i < frames; ++i)
+      await Coro.Yield();
+  }
+
+  static async Coro Gated(int[] gate)
+  {
+    while(gate[0] == 0)
+      await Coro.Yield();
+  }
+
+  static async Coro EggFull(object vfx, int[] gate)
+  {
+    int sorting_order = 3;
+    Coro.Defer(() => Touch2(vfx, sorting_order));
+
+    await Paral.Any(Do(async () => { while(gate[0] == 0) await Coro.Yield(); }), Wait(2));
+
+    await Paral.All(
+      Wait(2),
+      Do(async () => { await Wait(1); Touch2(vfx, 0); Touch2(vfx, 1); }));
+
+    await Paral.Any(Wait(2), Do(async () => { while(gate[0] == 0) await Coro.Yield(); }));
+  }
+
+  static async Coro EggNoDefer(object vfx, int[] gate)
+  {
+    await Paral.Any(Do(async () => { while(gate[0] == 0) await Coro.Yield(); }), Wait(2));
+    await Paral.All(
+      Wait(2),
+      Do(async () => { await Wait(1); Touch2(vfx, 0); Touch2(vfx, 1); }));
+    await Paral.Any(Wait(2), Do(async () => { while(gate[0] == 0) await Coro.Yield(); }));
+  }
+
+  static async Coro Tail(object vfx) { await Wait(1); Touch2(vfx, 0); Touch2(vfx, 1); }
+
+  static async Coro EggNamed(object vfx, int[] gate)
+  {
+    await Paral.Any(Gated(gate), Wait(2));
+    await Paral.All(Wait(2), Tail(vfx));
+    await Paral.Any(Wait(2), Gated(gate));
+  }
+
+  //NOTE: the same three parals with nothing to cancel
+  static async Coro EggNoCancel(object vfx, int[] gate)
+  {
+    await Paral.All(Wait(1), Wait(2));
+    await Paral.All(Wait(2), Tail(vfx));
+    await Paral.All(Wait(1), Wait(2));
+  }
+
+  [Fact]
+  public void EggShapeAllocations()
+  {
+    var vfx = new object();
+    var gate = new int[1];
+
+    long full     = Bytes(() => Drive(EggFull(vfx, gate)));
+    long nodefer  = Bytes(() => Drive(EggNoDefer(vfx, gate)));
+    long named    = Bytes(() => Drive(EggNamed(vfx, gate)));
+    long nocancel = Bytes(() => Drive(EggNoCancel(vfx, gate)));
+
+    _o.WriteLine("LM3Egg_FlyToGoalVFXScript shape, bytes per call");
+    _o.WriteLine($"  as converted                               {full,6}");
+    _o.WriteLine($"  without the defer                          {nodefer,6}");
+    _o.WriteLine($"  branches as named methods                  {named,6}");
+    _o.WriteLine($"  three parals, nothing cancelled            {nocancel,6}");
+    _o.WriteLine($"    defer (object + int, captured)           {full - nodefer,6}");
+    _o.WriteLine($"    three inline branches                    {nodefer - named,6}");
+    _o.WriteLine($"    two cancelled branches                   {named - nocancel,6}");
+    _o.WriteLine($"    three paral nodes and arrays             {nocancel,6}");
+  }
+
   //NOTE: run with -v detailed to see the numbers, the asserts only guard correctness
   [Fact]
   public void Perf()
