@@ -154,6 +154,10 @@ public sealed class Coro : Node
   internal bool suspend;
   internal bool done;
   internal bool cancelled;
+  //NOTE: a node can be handed back twice - the parent releases it when its tick says it is
+  //      finished, and the awaiter releases one that finished without ever parking. Landing
+  //      in the free list twice means Rent returns the same object to two callers
+  bool _pooled;
   internal Exception error;
 
   //NOTE: set only while a cancelled coro is being resumed, so the awaiter it parked on knows
@@ -183,14 +187,16 @@ public sealed class Coro : Node
     c.suspend = false;
     c.done = false;
     c.cancelled = false;
+    c._pooled = false;
     c.error = null;
     return c;
   }
 
   public override void Release()
   {
-    if(!done)
+    if(!done || _pooled)
       return;
+    _pooled = true;
     if(runner != null)
     {
       runner.Return();
