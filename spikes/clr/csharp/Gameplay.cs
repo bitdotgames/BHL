@@ -128,23 +128,32 @@ public sealed class Coro : Node
   {
     public object state;
     public object state2;
+    //NOTE: a slot of its own rather than a third object - an int in an object field boxes,
+    //      which is the allocation these forms exist to avoid
+    public int num;
     public object act;
-    public Action<object, object, object> invoke;
+    public Invoke invoke;
   }
+
+  internal delegate void Invoke(object s, object s2, int n, object act);
 
   //NOTE: one per state type, built once - what lets a typed action be stored untyped
   static class Call<T>
   {
-    public static readonly Action<object, object, object> Invoke =
-      (s, _, a) => ((Action<T>)a)((T)s);
+    public static readonly Invoke Fn = (s, _, _, a) => ((Action<T>)a)((T)s);
+  }
+
+  //NOTE: the pair that keeps coming up - an object and a number belonging to it
+  static class CallNum<T>
+  {
+    public static readonly Invoke Fn = (s, _, n, a) => ((Action<T, int>)a)((T)s, n);
   }
 
   //NOTE: two, because 'the object and the thing it needs' is the common pair and a tuple
   //      would be a value type - which boxes, which is the allocation being avoided
   static class Call<T1, T2>
   {
-    public static readonly Action<object, object, object> Invoke =
-      (s, s2, a) => ((Action<T1, T2>)a)((T1)s, (T2)s2);
+    public static readonly Invoke Fn = (s, s2, _, a) => ((Action<T1, T2>)a)((T1)s, (T2)s2);
   }
 
   //NOTE: which coro is being stepped, so Defer knows where to register. One driver, one
@@ -219,13 +228,20 @@ public sealed class Coro : Node
   //      so the lambda is a static the compiler made once
   public static void Defer<T>(T state, Action<T> act) where T : class
   {
-    Add(new DeferEntry() { state = state, act = act, invoke = Call<T>.Invoke });
+    Add(new DeferEntry() { state = state, act = act, invoke = Call<T>.Fn });
+  }
+
+  //NOTE: 'Coro.Defer(vfx, sorting_order, static (v, n) => ..)' - the number rides in a slot
+  //      of its own, so it stays off the heap where a second type argument could not
+  public static void Defer<T>(T state, int n, Action<T, int> act) where T : class
+  {
+    Add(new DeferEntry() { state = state, num = n, act = act, invoke = CallNum<T>.Fn });
   }
 
   public static void Defer<T1, T2>(T1 a, T2 b, Action<T1, T2> act)
     where T1 : class where T2 : class
   {
-    Add(new DeferEntry() { state = a, state2 = b, act = act, invoke = Call<T1, T2>.Invoke });
+    Add(new DeferEntry() { state = a, state2 = b, act = act, invoke = Call<T1, T2>.Fn });
   }
 
   static void Add(DeferEntry e)
@@ -255,7 +271,7 @@ public sealed class Coro : Node
     {
       var e = _defers[i];
       if(e.invoke != null)
-        e.invoke(e.state, e.state2, e.act);
+        e.invoke(e.state, e.state2, e.num, e.act);
       else
         ((Action)e.act)();
     }

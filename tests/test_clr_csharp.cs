@@ -429,6 +429,30 @@ class Probe
   static void Bad() { Inner(); }"));
   }
 
+  //NOTE: the egg script's own defer - an object and the int belonging to it
+  [Fact]
+  public void ADeferHoldingAnObjectAndANumberRunsAndAllocatesNothing()
+  {
+    var log = new List<string>();
+    Func<Coro> body = async () =>
+    {
+      Coro.Defer(log, 7, static (l, n) => l.Add("n=" + n));
+      await Coro.Yield();
+    };
+    Drive(body());
+    Assert.Equal(new[] { "n=7" }, log);
+
+    long bytes = Bytes(() => { log.Clear(); Drive(EggDeferNum(log)); });
+    Assert.Equal(0, bytes);
+  }
+
+  //NOTE: no string building in here - that would be measuring the concat
+  static async Coro EggDeferNum(List<string> log)
+  {
+    Coro.Defer(log, 7, static (l, n) => { _n = n; _sink = l; });
+    await Coro.Yield();
+  }
+
   [Fact]
   public void DeferRunsOnTheWayOut()
   {
@@ -647,15 +671,19 @@ class Probe
   static async Coro EggFull(object vfx, int[] gate)
   {
     int sorting_order = 3;
-    Coro.Defer(() => Touch2(vfx, sorting_order));
+    Coro.Defer(vfx, sorting_order, static (v, n) => Touch2(v, n));
 
-    await Paral.Any(Do(async () => { while(gate[0] == 0) await Coro.Yield(); }), Wait(2));
+    await Paral.Any(
+      Co.Do(gate, static async g => { while(g[0] == 0) await Coro.Yield(); }),
+      Wait(2));
 
     await Paral.All(
       Wait(2),
-      Do(async () => { await Wait(1); Touch2(vfx, 0); Touch2(vfx, 1); }));
+      Co.Do(vfx, static async v => { await Wait(1); Touch2(v, 0); Touch2(v, 1); }));
 
-    await Paral.Any(Wait(2), Do(async () => { while(gate[0] == 0) await Coro.Yield(); }));
+    await Paral.Any(
+      Wait(2),
+      Co.Do(gate, static async g => { while(g[0] == 0) await Coro.Yield(); }));
   }
 
   static async Coro EggNoDefer(object vfx, int[] gate)
@@ -727,7 +755,7 @@ class Probe
     long statics = Bytes(() => Drive(EggStaticLambdas(vfx, gate)));
 
     _o.WriteLine("LM3Egg_FlyToGoalVFXScript shape, bytes per call");
-    _o.WriteLine($"  as converted                               {full,6}");
+    _o.WriteLine($"  as converted, state handed to everything   {full,6}");
     _o.WriteLine($"  without the defer                          {nodefer,6}");
     _o.WriteLine($"  branches as named methods                  {named,6}");
     _o.WriteLine($"  three parals, nothing cancelled            {nocancel,6}");
