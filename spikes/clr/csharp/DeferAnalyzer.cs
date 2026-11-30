@@ -19,6 +19,7 @@ public class DeferAnalyzer : DiagnosticAnalyzer
 {
   public const string ID = "BHL001";
   public const string DROPPED = "BHL002";
+  public const string FOREIGN_AWAIT = "BHL003";
 
   public static readonly DiagnosticDescriptor OutsideCoro = new DiagnosticDescriptor(
     ID,
@@ -41,9 +42,21 @@ public class DeferAnalyzer : DiagnosticAnalyzer
     DiagnosticSeverity.Error,
     isEnabledByDefault: true);
 
+  //NOTE: a coro's awaiter stores no continuation - inside a coro the parent drives the child
+  //      and resumes it directly. An ordinary async method parks on it and is never woken,
+  //      with no error at compile time and nothing at runtime either. It just stops
+  public static readonly DiagnosticDescriptor ForeignAwait = new DiagnosticDescriptor(
+    FOREIGN_AWAIT,
+    "A coro awaited outside a coro",
+    "awaiting '{0}' from '{1}' parks forever - a coro's awaiter is only woken by the coro " +
+      "driving it. Use 'await coros.Await(..)' here",
+    "Usage",
+    DiagnosticSeverity.Error,
+    isEnabledByDefault: true);
+
   public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics
   {
-    get { return ImmutableArray.Create(OutsideCoro, Dropped); }
+    get { return ImmutableArray.Create(OutsideCoro, Dropped, ForeignAwait); }
   }
 
   public override void Initialize(AnalysisContext ctx)
@@ -52,6 +65,7 @@ public class DeferAnalyzer : DiagnosticAnalyzer
     ctx.EnableConcurrentExecution();
     ctx.RegisterSyntaxNodeAction(Check, SyntaxKind.InvocationExpression);
     ctx.RegisterSyntaxNodeAction(CheckDropped, SyntaxKind.InvocationExpression);
+    ctx.RegisterSyntaxNodeAction(CheckForeignAwait, SyntaxKind.AwaitExpression);
   }
 
   static void Check(SyntaxNodeAnalysisContext ctx)
@@ -87,6 +101,32 @@ public class DeferAnalyzer : DiagnosticAnalyzer
       return;
 
     ctx.ReportDiagnostic(Diagnostic.Create(Dropped, call.GetLocation(), target.Name));
+  }
+
+  static void CheckForeignAwait(SyntaxNodeAnalysisContext ctx)
+  {
+    var await_at = (AwaitExpressionSyntax)ctx.Node;
+
+    var t = ctx.SemanticModel.GetTypeInfo(await_at.Expression).Type;
+    if(!IsNode(t))
+      return;
+
+    var owner = Owner(ctx, await_at);
+    if(owner != null && owner.IsAsync &&
+       owner.ReturnType?.ToDisplayString() == "bhl.spike.csharp.Coro")
+      return;
+
+    ctx.ReportDiagnostic(Diagnostic.Create(ForeignAwait, await_at.GetLocation(),
+      t.Name, owner == null ? "here" : owner.Name));
+  }
+
+  //NOTE: Coro and Paral both, and whatever else is driven by a parent ticking it
+  static bool IsNode(ITypeSymbol t)
+  {
+    for(var b = t; b != null; b = b.BaseType)
+      if(b.Name == "Node" && b.ContainingNamespace?.ToDisplayString() == "bhl.spike.csharp")
+        return true;
+    return false;
   }
 
   //NOTE: by name rather than by the full string, so Coro<T> is covered the day it exists

@@ -615,6 +615,72 @@ class Probe
     Assert.Equal(new[] { "resumed" }, log);
   }
 
+  //NOTE: does the compiler stop you awaiting a coro from an ordinary async method? If not,
+  //      it parks on an awaiter that stores no continuation and never wakes
+  [Fact]
+  public void AwaitingACoroFromAnOrdinaryAsyncMethodCompiles()
+  {
+    string src = @"
+using System;
+using System.Threading.Tasks;
+using bhl.spike.csharp;
+class Probe
+{
+  static async Coro Inner() { await Coro.Yield(); }
+  static async Task Bad() { await Inner(); }
+}";
+    var tree = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(src);
+    var refs = AppDomain.CurrentDomain.GetAssemblies()
+      .Where(a => !a.IsDynamic && !string.IsNullOrEmpty(a.Location))
+      .Select(a => Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(a.Location))
+      .Cast<Microsoft.CodeAnalysis.MetadataReference>();
+    var comp = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create("probe",
+      new[] { tree }, refs,
+      new Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(
+        Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary));
+
+    var errs = comp.GetDiagnostics()
+      .Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error)
+      .Select(d => d.Id).ToList();
+    _o.WriteLine("await a coro from async Task: " +
+      (errs.Count == 0 ? "compiles clean" : string.Join(",", errs)));
+    Assert.Empty(errs);
+  }
+
+  [Fact]
+  public void AwaitingACoroFromAnOrdinaryAsyncMethodIsAnError()
+  {
+    Assert.Equal(new[] { DeferAnalyzer.FOREIGN_AWAIT }, Analyze(@"
+  static async Coro Inner() { await Coro.Yield(); }
+  static async System.Threading.Tasks.Task Bad() { await Inner(); }"));
+  }
+
+  [Fact]
+  public void AwaitingACoroFromACoroIsFine()
+  {
+    Assert.Empty(Analyze(@"
+  static async Coro Inner() { await Coro.Yield(); }
+  static async Coro Ok() { await Inner(); }"));
+  }
+
+  //NOTE: a paral is a node too, and awaiting one outside a coro parks just the same
+  [Fact]
+  public void AwaitingAParalFromAnOrdinaryAsyncMethodIsAnError()
+  {
+    Assert.Equal(new[] { DeferAnalyzer.FOREIGN_AWAIT }, Analyze(@"
+  static async Coro Inner() { await Coro.Yield(); }
+  static async System.Threading.Tasks.Task Bad() { await Paral.Any(Inner(), Inner()); }"));
+  }
+
+  //NOTE: the way an ordinary async method is supposed to do it
+  [Fact]
+  public void AwaitingThroughCorosAwaitIsFine()
+  {
+    Assert.Empty(Analyze(@"
+  static async Coro Inner() { await Coro.Yield(); }
+  static async System.Threading.Tasks.Task Ok(Coros c) { await c.Await(Inner()); }"));
+  }
+
   [Fact]
   public void DeferRunsOnTheWayOut()
   {
