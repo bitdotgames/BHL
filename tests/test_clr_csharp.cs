@@ -387,6 +387,49 @@ class Probe
   }
 
   [Fact]
+  public void AnAwaitedCoroCallIsFine()
+  {
+    Assert.Empty(Analyze(@"
+  static async Coro Inner() { await Coro.Yield(); }
+  static async Coro Ok() { await Inner(); }"));
+  }
+
+  [Fact]
+  public void ADroppedCoroCallIsAnError()
+  {
+    Assert.Equal(new[] { DeferAnalyzer.DROPPED }, Analyze(@"
+  static async Coro Inner() { await Coro.Yield(); }
+  static async Coro Bad() { Inner(); await Coro.Yield(); }"));
+  }
+
+  //NOTE: a branch handed to paral is not dropped - that is the whole point of passing it
+  [Fact]
+  public void ACoroPassedToParalIsFine()
+  {
+    Assert.Empty(Analyze(@"
+  static async Coro Inner() { await Coro.Yield(); }
+  static async Coro Ok() { await Paral.Any(Inner(), Inner()); }"));
+  }
+
+  [Fact]
+  public void ACoroHeldInAVariableIsFine()
+  {
+    Assert.Empty(Analyze(@"
+  static async Coro Inner() { await Coro.Yield(); }
+  static async Coro Ok() { var c = Inner(); await c; }"));
+  }
+
+  //NOTE: dropping one from a plain func is the same mistake, and the likelier one - there is
+  //      no 'await' available to forget
+  [Fact]
+  public void ADroppedCoroCallFromAPlainFuncIsAnError()
+  {
+    Assert.Equal(new[] { DeferAnalyzer.DROPPED }, Analyze(@"
+  static async Coro Inner() { await Coro.Yield(); }
+  static void Bad() { Inner(); }"));
+  }
+
+  [Fact]
   public void DeferRunsOnTheWayOut()
   {
     var log = new List<string>();
