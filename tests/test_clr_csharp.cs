@@ -453,6 +453,87 @@ class Probe
     await Coro.Yield();
   }
 
+  //NOTE: the host side - what Update() does, and what starting and stopping look like
+  [Fact]
+  public void TheHostTicksEverythingOncePerFrame()
+  {
+    var coros = new Coros();
+    var a = new int[1];
+    var b = new int[1];
+
+    coros.Start(Counts(3, a));
+    coros.Start(Counts(5, b));
+
+    coros.Tick();
+    Assert.Equal(2, a[0]);
+    Assert.Equal(2, b[0]);
+
+    //NOTE: the shorter one finishes and leaves, the other keeps going
+    coros.Tick();
+    coros.Tick();
+    Assert.Equal(3, a[0]);
+    Assert.Equal(1, coros.Count);
+  }
+
+  [Fact]
+  public void StoppingOneUnwindsItAndLeavesTheRest()
+  {
+    var coros = new Coros();
+    var log = new List<string>();
+    var other = new int[1];
+
+    var h = coros.Start(Guarded(log));
+    coros.Start(Counts(9, other));
+    coros.Tick();
+
+    Assert.True(h.Running);
+    Assert.True(coros.Stop(h));
+    Assert.Contains("cleanup", log);
+    Assert.False(h.Running);
+    Assert.Equal(1, coros.Count);
+  }
+
+  //NOTE: a handle outlives the node, which goes back to the pool and is rented out again -
+  //      stopping through a stale one must not reach whoever holds it now
+  [Fact]
+  public void AStaleHandleNamesNothing()
+  {
+    var coros = new Coros();
+    var seen = new int[1];
+
+    var h = coros.Start(Counts(1, seen));
+    coros.Tick();
+    coros.Tick();
+    Assert.False(h.Running);
+
+    coros.Start(Counts(9, seen));
+    Assert.False(coros.Stop(h));
+    Assert.Equal(1, coros.Count);
+  }
+
+  [Fact]
+  public void OneStartedDuringATickJoinsTheNextFrame()
+  {
+    var coros = new Coros();
+    var late = new int[1];
+    Coros outer = coros;
+
+    coros.Start(Coro.Do(outer, late, static async (c, n) =>
+    {
+      //NOTE: yield first, so the Start below really does happen inside a tick
+      await Coro.Yield();
+      c.Start(Counts(2, n));
+      await Coro.Yield();
+    }));
+
+    coros.Tick();
+    //NOTE: calling it ran it to its first yield, as BHL's does - what Start defers is when
+    //      it gets ticked, not when it begins
+    Assert.Equal(1, late[0]);
+    coros.Tick();
+    Assert.Equal(2, late[0]);
+  }
+
   [Fact]
   public void DeferRunsOnTheWayOut()
   {
@@ -580,7 +661,7 @@ class Probe
   // Where a realistic script's allocations actually go. The shape is LM3VisCauldron's: a
   // coro with a defer reading locals assigned later, a paral of two branches written inline,
   // one of which has a defer of its own.
-  static Coro Do(Func<Coro> f) { return f(); }
+  
 
   static object _sink;
   static void Touch(object o) { _sink = o; }
@@ -590,21 +671,21 @@ class Probe
     object tail = null, chip = null;
     Coro.Defer(() => { Touch(tail); Touch(chip); });
     await Paral.Any(
-      Do(async () =>
+      Coro.Do(async () =>
       {
         Coro.Defer(() => Touch(chip));
         chip = n;
         await Coro.Yield();
       }),
-      Do(async () => { while(true) { Touch(chip); await Coro.Yield(); } }));
+      Coro.Do(async () => { while(true) { Touch(chip); await Coro.Yield(); } }));
   }
 
   static async Coro ShapeNoDefers(int[] n)
   {
     object chip = null;
     await Paral.Any(
-      Do(async () => { chip = n; await Coro.Yield(); }),
-      Do(async () => { while(true) { Touch(chip); await Coro.Yield(); } }));
+      Coro.Do(async () => { chip = n; await Coro.Yield(); }),
+      Coro.Do(async () => { while(true) { Touch(chip); await Coro.Yield(); } }));
   }
 
   static async Coro NamedShort(int[] n) { Touch(n); await Coro.Yield(); }
@@ -674,25 +755,25 @@ class Probe
     Coro.Defer(vfx, sorting_order, static (v, n) => Touch2(v, n));
 
     await Paral.Any(
-      Co.Do(gate, static async g => { while(g[0] == 0) await Coro.Yield(); }),
+      Coro.Do(gate, static async g => { while(g[0] == 0) await Coro.Yield(); }),
       Wait(2));
 
     await Paral.All(
       Wait(2),
-      Co.Do(vfx, static async v => { await Wait(1); Touch2(v, 0); Touch2(v, 1); }));
+      Coro.Do(vfx, static async v => { await Wait(1); Touch2(v, 0); Touch2(v, 1); }));
 
     await Paral.Any(
       Wait(2),
-      Co.Do(gate, static async g => { while(g[0] == 0) await Coro.Yield(); }));
+      Coro.Do(gate, static async g => { while(g[0] == 0) await Coro.Yield(); }));
   }
 
   static async Coro EggNoDefer(object vfx, int[] gate)
   {
-    await Paral.Any(Do(async () => { while(gate[0] == 0) await Coro.Yield(); }), Wait(2));
+    await Paral.Any(Coro.Do(async () => { while(gate[0] == 0) await Coro.Yield(); }), Wait(2));
     await Paral.All(
       Wait(2),
-      Do(async () => { await Wait(1); Touch2(vfx, 0); Touch2(vfx, 1); }));
-    await Paral.Any(Wait(2), Do(async () => { while(gate[0] == 0) await Coro.Yield(); }));
+      Coro.Do(async () => { await Wait(1); Touch2(vfx, 0); Touch2(vfx, 1); }));
+    await Paral.Any(Wait(2), Coro.Do(async () => { while(gate[0] == 0) await Coro.Yield(); }));
   }
 
   static async Coro Tail(object vfx) { await Wait(1); Touch2(vfx, 0); Touch2(vfx, 1); }
@@ -708,13 +789,13 @@ class Probe
   //      so each lambda is a static the compiler built once
   static async Coro EggStaticLambdas(object vfx, int[] gate)
   {
-    await Paral.All(Co.Do(static async () => { await Wait(1); }), Wait(2));
+    await Paral.All(Coro.Do(static async () => { await Wait(1); }), Wait(2));
 
     await Paral.All(
       Wait(2),
-      Co.Do(vfx, static async v => { await Wait(1); Touch2(v, 0); Touch2(v, 1); }));
+      Coro.Do(vfx, static async v => { await Wait(1); Touch2(v, 0); Touch2(v, 1); }));
 
-    await Paral.All(Wait(2), Co.Do(static async () => { await Wait(1); }));
+    await Paral.All(Wait(2), Coro.Do(static async () => { await Wait(1); }));
   }
 
   //NOTE: the converted shape exactly - defer, three inline branches, three parals - but
@@ -724,13 +805,13 @@ class Probe
     int sorting_order = 3;
     Coro.Defer(() => Touch2(vfx, sorting_order));
 
-    await Paral.All(Do(async () => { await Wait(1); }), Wait(2));
+    await Paral.All(Coro.Do(async () => { await Wait(1); }), Wait(2));
 
     await Paral.All(
       Wait(2),
-      Do(async () => { await Wait(1); Touch2(vfx, 0); Touch2(vfx, 1); }));
+      Coro.Do(async () => { await Wait(1); Touch2(vfx, 0); Touch2(vfx, 1); }));
 
-    await Paral.All(Wait(2), Do(async () => { await Wait(1); }));
+    await Paral.All(Wait(2), Coro.Do(async () => { await Wait(1); }));
   }
 
   //NOTE: the same three parals with nothing to cancel

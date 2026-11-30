@@ -34,6 +34,10 @@ public abstract class Node
   //NOTE: true while it still has work - the same shape as the emitter's MoveNext
   public abstract bool Tick();
   public abstract bool Done { get; }
+
+  //NOTE: bumped when the node goes back to the pool - a handle taken before that names a
+  //      node which no longer exists, and must not reach whoever holds it next
+  internal int gen;
   public virtual void Release() {}
   public virtual void Cancel() {}
 
@@ -206,6 +210,7 @@ public sealed class Coro : Node
     if(!done || _pooled)
       return;
     _pooled = true;
+    ++gen;
     if(runner != null)
     {
       runner.Return();
@@ -347,6 +352,20 @@ public sealed class Coro : Node
   }
 
   public static YieldAwaitable Yield() { return default(YieldAwaitable); }
+
+  // A paral branch that needs statements of its own has to be an expression, and a lambda is
+  // the only one C# offers. A capturing lambda is a display class plus a delegate every call;
+  // handed its state instead it captures nothing, so the compiler caches the delegate once.
+  //
+  //NOTE: unlike Defer there is no constraint and no boxing here - the state is passed straight
+  //      to the delegate rather than stored, so a value type rides as well as a reference
+  public static Coro Do(Func<Coro> f) { return f(); }
+  public static Coro Do<T>(T s, Func<T, Coro> f) { return f(s); }
+  public static Coro Do<T1, T2>(T1 a, T2 b, Func<T1, T2, Coro> f) { return f(a, b); }
+  public static Coro Do<T1, T2, T3>(T1 a, T2 b, T3 c, Func<T1, T2, T3, Coro> f)
+  {
+    return f(a, b, c);
+  }
 }
 
 public struct CoroBuilder
@@ -516,6 +535,7 @@ public sealed class Paral : Node
     if(!_done || _pooled)
       return;
     _pooled = true;
+    ++gen;
     for(int i = 0; i < _count; ++i)
       _kids[i] = null;
     _count = 0;
@@ -524,21 +544,99 @@ public sealed class Paral : Node
   }
 }
 
-// A paral branch that needs statements of its own has to be an expression, and a lambda is
-// the only one C# offers. A capturing lambda is a display class plus a delegate every call;
-// handed its state instead it captures nothing, so the compiler caches the delegate once.
-//
-// Unlike Coro.Defer there is no constraint and no boxing here - the state is passed straight
-// to the delegate rather than stored, so a value type rides as well as a reference.
-public static class Co
+// What the host ticks. BHL's VM keeps a list of fibers and steps each one per frame; this is
+// the same list by another name, and the only place a coro is launched from outside one.
+public sealed class Coros
 {
-  public static Coro Do(Func<Coro> f) { return f(); }
-  public static Coro Do<T>(T s, Func<T, Coro> f) { return f(s); }
-  public static Coro Do<T1, T2>(T1 a, T2 b, Func<T1, T2, Coro> f) { return f(a, b); }
-  public static Coro Do<T1, T2, T3>(T1 a, T2 b, T3 c, Func<T1, T2, T3, Coro> f)
+  readonly List<Node> _roots = new List<Node>();
+  //NOTE: one started from inside a tick joins the next frame rather than this one, so the
+  //      list cannot grow while it is being walked
+  readonly List<Node> _pending = new List<Node>();
+  bool _ticking;
+
+  public int Count { get { return _roots.Count + _pending.Count; } }
+
+  public Handle Start(Node n)
   {
-    return f(a, b, c);
+    if(n == null)
+      throw new ArgumentNullException("n");
+    (_ticking ? _pending : _roots).Add(n);
+    return new Handle(n);
   }
+
+  //NOTE: one frame for everything running
+  public void Tick()
+  {
+    _ticking = true;
+    try
+    {
+      int w = 0;
+      for(int i = 0; i < _roots.Count; ++i)
+      {
+        var n = _roots[i];
+        if(n.Tick())
+        {
+          _roots[w++] = n;
+          continue;
+        }
+        //NOTE: nobody above a root hands it back, so this is where it happens
+        n.Release();
+      }
+      _roots.RemoveRange(w, _roots.Count - w);
+    }
+    finally
+    {
+      _ticking = false;
+    }
+
+    for(int i = 0; i < _pending.Count; ++i)
+      _roots.Add(_pending[i]);
+    _pending.Clear();
+  }
+
+  //NOTE: the same unwinding a losing paral branch gets - defers run
+  public bool Stop(Handle h)
+  {
+    var n = h.Node;
+    if(n == null)
+      return false;
+    if(!_roots.Remove(n) && !_pending.Remove(n))
+      return false;
+    n.Cancel();
+    n.Release();
+    return true;
+  }
+
+  public void StopAll()
+  {
+    for(int i = 0; i < _roots.Count; ++i)
+    {
+      _roots[i].Cancel();
+      _roots[i].Release();
+    }
+    _roots.Clear();
+    for(int i = 0; i < _pending.Count; ++i)
+    {
+      _pending[i].Cancel();
+      _pending[i].Release();
+    }
+    _pending.Clear();
+  }
+}
+
+//NOTE: a name for something that is running, which survives the node going back to the pool -
+//      holding the node itself would name whoever rents it next
+public readonly struct Handle
+{
+  readonly Node _n;
+  readonly int _gen;
+
+  internal Handle(Node n) { _n = n; _gen = n.gen; }
+
+  //NOTE: null once the node has been handed back, so Stop on a finished coro does nothing
+  internal Node Node { get { return _n != null && _n.gen == _gen ? _n : null; } }
+
+  public bool Running { get { return Node != null && !_n.Done; } }
 }
 
 //NOTE: one cleanup, for when that is all there is. The lambda captures, which is an
