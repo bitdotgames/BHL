@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Threading.Tasks;
 using Microsoft.CodeAnalysis.Diagnostics;
 using bhl.spike.csharp;
 using Xunit;
@@ -532,6 +533,86 @@ class Probe
     Assert.Equal(1, late[0]);
     coros.Tick();
     Assert.Equal(2, late[0]);
+  }
+
+  //NOTE: a Task here stands in for a UniTask - same lowering, same awaiter protocol, and
+  //      this repo has no Unity in it
+  static async Task<string> OrdinaryAsyncAwaitingACoro(Coros coros, List<string> log)
+  {
+    log.Add("before");
+    await coros.Await(Counts(3, new int[1]));
+    log.Add("after");
+    return "done";
+  }
+
+  [Fact]
+  public void AnOrdinaryAsyncMethodCanAwaitACoro()
+  {
+    var coros = new Coros();
+    var log = new List<string>();
+
+    var task = OrdinaryAsyncAwaitingACoro(coros, log);
+
+    //NOTE: it got as far as the await and parked - nothing drives a coro but Tick
+    Assert.Equal(new[] { "before" }, log);
+    Assert.False(task.IsCompleted);
+
+    for(int i = 0; i < 4; ++i)
+      coros.Tick();
+
+    Assert.Equal(new[] { "before", "after" }, log);
+    Assert.True(task.IsCompleted);
+    Assert.Equal("done", task.Result);
+  }
+
+  [Fact]
+  public void StoppingACoroLetsItsAwaiterGo()
+  {
+    var coros = new Coros();
+    var log = new List<string>();
+    var seen = new int[1];
+
+    CoroAwaiter awaiter = null;
+    var h = default(Handle);
+    var task = Task.Run(() => { });
+
+    var inner = Counts(99, seen);
+    h = coros.Start(inner);
+    coros.Stop(h);
+    Assert.False(h.Running);
+
+    //NOTE: and through Await, the waiter is released rather than left parked forever
+    var n2 = Counts(99, seen);
+    var a2 = coros.Await(n2);
+    var h2 = default(Handle);
+    Assert.False(a2.IsCompleted);
+    coros.StopAll();
+    Assert.True(a2.IsCompleted);
+  }
+
+  //NOTE: the reverse - a coro waiting on something that is not a coro at all
+  [Fact]
+  public void ACoroCanWaitOnAnythingThatSaysWhenItIsDone()
+  {
+    var flag = new bool[1];
+    var log = new List<string>();
+
+    Func<Coro> body = async () =>
+    {
+      await Coro.Until(() => flag[0]);
+      log.Add("resumed");
+    };
+
+    var coros = new Coros();
+    coros.Start(body());
+    coros.Tick();
+    coros.Tick();
+    Assert.Empty(log);
+
+    flag[0] = true;
+    coros.Tick();
+    coros.Tick();
+    Assert.Equal(new[] { "resumed" }, log);
   }
 
   [Fact]

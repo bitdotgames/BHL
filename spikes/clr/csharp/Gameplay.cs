@@ -359,6 +359,10 @@ public sealed class Coro : Node
   //
   //NOTE: unlike Defer there is no constraint and no boxing here - the state is passed straight
   //      to the delegate rather than stored, so a value type rides as well as a reference
+  //NOTE: the other direction - a coro waiting on something that is not one. A UniTask, a
+  //      Task, an AsyncOperation: anything that can say whether it is finished yet
+  public static Node Until(Func<bool> done) { return new UntilNode(done); }
+
   public static Coro Do(Func<Coro> f) { return f(); }
   public static Coro Do<T>(T s, Func<T, Coro> f) { return f(s); }
   public static Coro Do<T1, T2>(T1 a, T2 b, Func<T1, T2, Coro> f) { return f(a, b); }
@@ -366,6 +370,29 @@ public sealed class Coro : Node
   {
     return f(a, b, c);
   }
+}
+
+//NOTE: polled rather than subscribed, so it needs nothing of whatever it is waiting on
+sealed class UntilNode : Node
+{
+  readonly Func<bool> _done;
+  bool _finished;
+
+  public UntilNode(Func<bool> done) { _done = done; }
+
+  public override bool Done { get { return _finished; } }
+
+  public override bool Tick()
+  {
+    if(_finished || _done())
+    {
+      _finished = true;
+      return false;
+    }
+    return true;
+  }
+
+  public override void Cancel() { _finished = true; }
 }
 
 public struct CoroBuilder
@@ -548,20 +575,40 @@ public sealed class Paral : Node
 // the same list by another name, and the only place a coro is launched from outside one.
 public sealed class Coros
 {
-  readonly List<Node> _roots = new List<Node>();
+  struct Root
+  {
+    public Node node;
+    //NOTE: what to call when it ends, which is how an ordinary async method waits on one
+    public Action done;
+  }
+
+  readonly List<Root> _roots = new List<Root>();
   //NOTE: one started from inside a tick joins the next frame rather than this one, so the
   //      list cannot grow while it is being walked
-  readonly List<Node> _pending = new List<Node>();
+  readonly List<Root> _pending = new List<Root>();
   bool _ticking;
 
   public int Count { get { return _roots.Count + _pending.Count; } }
 
-  public Handle Start(Node n)
+  public Handle Start(Node n) { return Start(n, null); }
+
+  public Handle Start(Node n, Action on_done)
   {
     if(n == null)
       throw new ArgumentNullException("n");
-    (_ticking ? _pending : _roots).Add(n);
+    var r = new Root() { node = n, done = on_done };
+    (_ticking ? _pending : _roots).Add(r);
     return new Handle(n);
+  }
+
+  //NOTE: how a plain async method - a UniTask, a Task, anything the compiler lowers - waits
+  //      on a coro. The coro is ticked here; finishing invokes the continuation that method
+  //      left behind. Without this its awaiter would park and nobody would ever wake it
+  public CoroAwaiter Await(Node n)
+  {
+    var a = new CoroAwaiter();
+    Start(n, a.Finish);
+    return a;
   }
 
   //NOTE: one frame for everything running
@@ -573,14 +620,16 @@ public sealed class Coros
       int w = 0;
       for(int i = 0; i < _roots.Count; ++i)
       {
-        var n = _roots[i];
-        if(n.Tick())
+        var r = _roots[i];
+        if(r.node.Tick())
         {
-          _roots[w++] = n;
+          _roots[w++] = r;
           continue;
         }
         //NOTE: nobody above a root hands it back, so this is where it happens
-        n.Release();
+        r.node.Release();
+        if(r.done != null)
+          r.done();
       }
       _roots.RemoveRange(w, _roots.Count - w);
     }
@@ -600,27 +649,85 @@ public sealed class Coros
     var n = h.Node;
     if(n == null)
       return false;
-    if(!_roots.Remove(n) && !_pending.Remove(n))
+
+    int at = IndexOf(_roots, n);
+    var list = _roots;
+    if(at < 0)
+    {
+      at = IndexOf(_pending, n);
+      list = _pending;
+    }
+    if(at < 0)
       return false;
+
+    var done = list[at].done;
+    list.RemoveAt(at);
     n.Cancel();
     n.Release();
+    //NOTE: whoever was waiting on it is let go - a stopped coro is still a finished one
+    if(done != null)
+      done();
     return true;
+  }
+
+  static int IndexOf(List<Root> l, Node n)
+  {
+    for(int i = 0; i < l.Count; ++i)
+      if(l[i].node == n)
+        return i;
+    return -1;
   }
 
   public void StopAll()
   {
-    for(int i = 0; i < _roots.Count; ++i)
+    Drop(_roots);
+    Drop(_pending);
+  }
+
+  static void Drop(List<Root> l)
+  {
+    for(int i = 0; i < l.Count; ++i)
     {
-      _roots[i].Cancel();
-      _roots[i].Release();
+      l[i].node.Cancel();
+      l[i].node.Release();
+      if(l[i].done != null)
+        l[i].done();
     }
-    _roots.Clear();
-    for(int i = 0; i < _pending.Count; ++i)
-    {
-      _pending[i].Cancel();
-      _pending[i].Release();
-    }
-    _pending.Clear();
+    l.Clear();
+  }
+}
+
+// What an ordinary async method awaits. Unlike the awaiter a coro uses on another coro, this
+// one really does store a continuation and really does invoke it - the coro is driven by the
+// Coros it was handed to, and completing wakes whoever was waiting.
+//
+//NOTE: cancellation does not flow the other way - cancelling the awaiting UniTask leaves the
+//      coro running, and it has to be stopped through its handle
+public sealed class CoroAwaiter : INotifyCompletion
+{
+  Action _cont;
+  bool _done;
+
+  public CoroAwaiter GetAwaiter() { return this; }
+
+  public bool IsCompleted { get { return _done; } }
+  public void GetResult() {}
+
+  public void OnCompleted(Action c)
+  {
+    if(_done)
+      c();
+    else
+      _cont = c;
+  }
+
+  internal void Finish()
+  {
+    _done = true;
+    var c = _cont;
+    _cont = null;
+    if(c != null)
+      c();
   }
 }
 
