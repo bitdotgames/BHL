@@ -775,6 +775,34 @@ class Probe
     _o.WriteLine($"    what the two cancellations cost          {full - fullnocancel,6}");
   }
 
+  //NOTE: a chain of coros each awaiting the next, the innermost parked forever. Cancelling
+  //      the head has to resume and throw at every level, so the cost should track the depth
+  static async Coro Deep(int n, int[] gate)
+  {
+    if(n == 0)
+    {
+      while(gate[0] == 0)
+        await Coro.Yield();
+      return;
+    }
+    await Deep(n - 1, gate);
+  }
+
+  [Fact]
+  public void CancellationCostTracksTheDepthUnwound()
+  {
+    var gate = new int[1];
+    _o.WriteLine("cancelling one branch, by how deep it was parked");
+    long prev = 0;
+    foreach(int depth in new[] { 0, 1, 2, 4, 8 })
+    {
+      int d = depth;
+      long bytes = Bytes(() => Drive(Paral.Any(Wait(1), Deep(d, gate))));
+      _o.WriteLine($"  depth {d,2}  {bytes,6} bytes   {(d == 0 ? 0 : bytes - prev),6} more");
+      prev = bytes;
+    }
+  }
+
   //NOTE: run with -v detailed to see the numbers, the asserts only guard correctness
   [Fact]
   public void Perf()
