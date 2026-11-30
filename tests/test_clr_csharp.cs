@@ -676,6 +676,22 @@ class Probe
     await Paral.Any(Wait(2), Gated(gate));
   }
 
+  //NOTE: the converted shape exactly - defer, three inline branches, three parals - but
+  //      every branch finishes, so nothing is ever cancelled
+  static async Coro EggFullNoCancel(object vfx, int[] gate)
+  {
+    int sorting_order = 3;
+    Coro.Defer(() => Touch2(vfx, sorting_order));
+
+    await Paral.All(Do(async () => { await Wait(1); }), Wait(2));
+
+    await Paral.All(
+      Wait(2),
+      Do(async () => { await Wait(1); Touch2(vfx, 0); Touch2(vfx, 1); }));
+
+    await Paral.All(Wait(2), Do(async () => { await Wait(1); }));
+  }
+
   //NOTE: the same three parals with nothing to cancel
   static async Coro EggNoCancel(object vfx, int[] gate)
   {
@@ -694,6 +710,7 @@ class Probe
     long nodefer  = Bytes(() => Drive(EggNoDefer(vfx, gate)));
     long named    = Bytes(() => Drive(EggNamed(vfx, gate)));
     long nocancel = Bytes(() => Drive(EggNoCancel(vfx, gate)));
+    long fullnocancel = Bytes(() => Drive(EggFullNoCancel(vfx, gate)));
 
     _o.WriteLine("LM3Egg_FlyToGoalVFXScript shape, bytes per call");
     _o.WriteLine($"  as converted                               {full,6}");
@@ -704,6 +721,15 @@ class Probe
     _o.WriteLine($"    three inline branches                    {nodefer - named,6}");
     _o.WriteLine($"    two cancelled branches                   {named - nocancel,6}");
     _o.WriteLine($"    three paral nodes and arrays             {nocancel,6}");
+    //NOTE: the mechanism, on its own - a cached exception instance thrown and caught
+    long bare_throw = Bytes(() =>
+    {
+      try { throw Cancelled.Instance; }
+      catch(Cancelled) {}
+    });
+    _o.WriteLine($"  one throw/catch of the cached instance     {bare_throw,6}");
+    _o.WriteLine($"  same shape with nothing cancelled          {fullnocancel,6}");
+    _o.WriteLine($"    what the two cancellations cost          {full - fullnocancel,6}");
   }
 
   //NOTE: run with -v detailed to see the numbers, the asserts only guard correctness
@@ -768,12 +794,19 @@ class Probe
     return sw.Elapsed.TotalMilliseconds / iters;
   }
 
+  //NOTE: every distinct async method has a pool of its own, keyed on its state machine type,
+  //      and a nested shape rents several at once - two warmup passes do not fill them all,
+  //      which reads as allocation that a steady state would not pay
   static long Bytes(Action a)
   {
-    a();
-    a();
+    const int WARM = 100;
+    const int N = 50;
+    for(int i = 0; i < WARM; ++i)
+      a();
+
     long before = GC.GetAllocatedBytesForCurrentThread();
-    a();
-    return GC.GetAllocatedBytesForCurrentThread() - before;
+    for(int i = 0; i < N; ++i)
+      a();
+    return (GC.GetAllocatedBytesForCurrentThread() - before) / N;
   }
 }
