@@ -504,6 +504,10 @@ public class TestCLREmitterPerf : BHL_TestBase
     _o.WriteLine(src);
 
     var m = TestCLREmitter.CompileCs(src).GetType("BhlScript").GetMethod("fib");
+    //NOTE: a delegate, not MethodInfo.Invoke - reflection per iteration was being counted
+    //      against the generated code
+    var gen_fib = (Func<long, BhlRuntime.Ret, System.Collections.Generic.IEnumerator<BhlRuntime.Tick>>)
+      m.CreateDelegate(typeof(Func<long, BhlRuntime.Ret, System.Collections.Generic.IEnumerator<BhlRuntime.Tick>>));
 
     var vm = MakeVM(FIB_CORO);
     vm.TryFindFuncAddr("fib", out var addr);
@@ -511,7 +515,7 @@ public class TestCLREmitterPerf : BHL_TestBase
 
     {
       var r0 = new BhlRuntime.Ret();
-      var c0 = (System.Collections.Generic.IEnumerator<BhlRuntime.Tick>)m.Invoke(null, new object[] { (long)N, r0 });
+      var c0 = gen_fib(N, r0);
       BhlRuntime.Run(c0, r0);
       Assert.Equal(6765, r0.val);
       Assert.Equal(6765, vm.Execute(fs, N).Pop().num);
@@ -520,8 +524,7 @@ public class TestCLREmitterPerf : BHL_TestBase
     double t_vm = Time(() => vm.Execute(fs, N), ITERS);
     double t_gen = Time(() => {
       var ret = new BhlRuntime.Ret();
-      var co = (System.Collections.Generic.IEnumerator<BhlRuntime.Tick>)m.Invoke(null, new object[] { (long)N, ret });
-      BhlRuntime.Run(co, ret);
+      BhlRuntime.Run(gen_fib(N, ret), ret);
     }, ITERS);
 
     _o.WriteLine($"coro fib({N}) x{ITERS}");
