@@ -456,6 +456,42 @@ public class TestFuncOverloads : BHL_TestBase
     Assert.Empty(addrs);
   }
 
+  //the point of handing back several: the caller tells them apart and runs the one it wanted
+  [Fact]
+  public void TestFuncAddrCarriesItsSignature()
+  {
+    string bhl = @"
+    func int twice(int v) {
+      return v * 2
+    }
+
+    func string twice(string v) {
+      return v + v
+    }
+    ";
+
+    var vm = MakeVM(bhl);
+
+    var addrs = new System.Collections.Generic.List<VM.FuncAddr>();
+    Assert.True(vm.TryFindFuncAddrs(new NamePath("twice"), addrs));
+
+    VM.FuncAddr? taking_str = null;
+    foreach(var a in addrs)
+    {
+      var sig = a.symbol.signature;
+      Assert.Single(sig.arg_types);
+      if(sig.arg_types[0].Get() == Types.String)
+        taking_str = a;
+    }
+
+    Assert.True(taking_str.HasValue);
+    Assert.Equal(Types.String, taking_str.Value.symbol.signature.return_type.Get());
+
+    var fb = vm.Start(taking_str.Value.fs, new StackList<Val>(Val.NewStr("ab")));
+    while(vm.Tick()) {}
+    Assert.Equal("abab", fb.Stack.Pop().str);
+  }
+
   [Fact]
   public void TestCallMatchingNoOverloadReports()
   {

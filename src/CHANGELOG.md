@@ -19,7 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   'already defined' for a method now points at its name rather than at the start of its
   declaration
 - `VM.TryFindFuncAddrs(path, addrs)`: every func under a name, for a host calling a script
-  func by name. `TryFindFuncAddr` still answers with one of them, so nothing has to change A name
+  func by name. The caller tells them apart through `FuncAddr.symbol.signature` and starts the
+  one it meant. `TryFindFuncAddr` still answers with one of them, so nothing has to change A name
   carrying a `virtual` or an `override` can't be overloaded: an override looks its base up by
   name and would get whichever came first
 
