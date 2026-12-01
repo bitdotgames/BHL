@@ -153,6 +153,82 @@ public class TestCLRValSeam : BHL_TestBase
     Assert.Equal(6, arr_type.ArrGetAt(res, 2).num);
   }
 
+  //drives a coro seam the way ExecuteCoroutine does: status optimistic, tick, RUNNING means
+  //come back next frame
+  static int DriveToEnd(Coroutine coro, VM.ExecState exec, int limit = 20)
+  {
+    int ticks = 0;
+    while(true)
+    {
+      exec.status = BHS.SUCCESS;
+      coro.Tick(exec);
+      ++ticks;
+      if(exec.status != BHS.RUNNING)
+        return ticks;
+      Assert.True(ticks < limit, "coro never finished");
+    }
+  }
+
+  [Fact]
+  public void TestACoroCrossesAndYieldsPerTick()
+  {
+    string bhl = @"
+    coro func int count(int n) {
+      int acc = 0
+      while(acc < n) {
+        acc = acc + 1
+        yield()
+      }
+      return acc
+    }
+    ";
+
+    var seam = Seam(bhl, "count");
+    Assert.NotNull(seam);
+
+    var vm = new VM(_ts, null);
+    var exec = new VM.ExecState(1, 1, 16) { vm = vm };
+    exec.stack.Push(Val.NewInt(3));
+
+    //a coro seam hands back something to drive rather than finishing outright
+    var coro = seam.Invoke(null, new object[] { exec, new FuncArgsInfo(1) }) as Coroutine;
+    Assert.NotNull(coro);
+
+    int ticks = DriveToEnd(coro, exec);
+    //one tick per yield, plus the one that runs to the end
+    Assert.Equal(4, ticks);
+    Assert.Equal(3, exec.stack.Pop().num);
+
+    coro.Destruct(exec);
+  }
+
+  [Fact]
+  public void TestACoroReturningNothingLeavesNothing()
+  {
+    string bhl = @"
+    coro func spin(int n) {
+      int acc = 0
+      while(acc < n) {
+        acc = acc + 1
+        yield()
+      }
+    }
+    ";
+
+    var seam = Seam(bhl, "spin");
+    Assert.NotNull(seam);
+
+    var vm = new VM(_ts, null);
+    var exec = new VM.ExecState(1, 1, 16) { vm = vm };
+    exec.stack.Push(Val.NewInt(2));
+
+    var coro = seam.Invoke(null, new object[] { exec, new FuncArgsInfo(1) }) as Coroutine;
+    DriveToEnd(coro, exec);
+    Assert.Equal(0, exec.stack.sp);
+
+    coro.Destruct(exec);
+  }
+
   public class Marker
   {
     public long n;
@@ -193,6 +269,22 @@ public class TestCLRValSeam : BHL_TestBase
     var got = exec.stack.Pop();
     Assert.Same(sent, got.obj);
     Assert.Equal(7, ((Marker)got.obj).n);
+  }
+
+  //NOTE: a seam is for global funcs - the way a host or the VM reaches into a module. A
+  //      method is reached through its object, which is a different piece
+  [Fact]
+  public void TestAMethodGetsNoSeam()
+  {
+    string bhl = @"
+    class Foo {
+      func int twice(int v) {
+        return v * 2
+      }
+    }
+    ";
+
+    Assert.Null(Seam(bhl, "twice"));
   }
 
   //a script class is still out: the body holds a generated C# class while the VM wants its

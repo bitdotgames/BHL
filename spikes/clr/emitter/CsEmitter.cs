@@ -1044,6 +1044,7 @@ public class CsEmitter : AST_Visitor
 
       EmitCoroSM(ast, fs, args, sm_cls, mods);
       _in_coro = was_coro;
+      EmitCoroValSeam(fs);
       return;
     }
 
@@ -2747,6 +2748,97 @@ public class CsEmitter : AST_Visitor
     return t is ClassSymbolNative || t is InterfaceSymbolNative;
   }
 
+  //NOTE: the names the body is called with, read off the VM's stack. Args were pushed left
+  //      to right, so they come back the other way
+  List<string> EmitSeamArgs(FuncSymbol fs)
+  {
+    var names = new List<string>();
+    for(int i = fs.GetTotalArgsNum() - 1; i >= 0; --i)
+    {
+      string nm = "__a" + i;
+      names.Insert(0, nm);
+      Line(SeamPop(fs.TryGetArg(i).type.Get(), nm));
+    }
+    return names;
+  }
+
+  bool SeamCrossable(FuncSymbol fs)
+  {
+    if(!_vm_seam || _in_method)
+      return false;
+
+    var ret = fs.GetReturnType();
+    if(ret != Types.Void && !CanCrossSeam(ret))
+      return false;
+
+    for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
+    {
+      var a = fs.TryGetArg(i);
+      if(a.is_ref || !CanCrossSeam(a.type.Get()))
+        return false;
+    }
+
+    return !fs.signature.attribs.HasFlag(FuncSignatureAttrib.VariadicArgs);
+  }
+
+  //NOTE: a coro the VM can drive: it steps the generated state machine one MoveNext per tick
+  //      and says RUNNING while there is more, which is the whole of ICoroutine's protocol.
+  //      The result leaves through the frame rather than the stack, so it is pushed at the end
+  void EmitCoroValSeam(FuncSymbol fs)
+  {
+    if(!SeamCrossable(fs))
+      return;
+
+    var ret = fs.GetReturnType();
+    string cls = "__vm_sm_" + FnName(fs);
+
+    Line("");
+    Line("class " + cls + " : bhl.Coroutine");
+    Line("{");
+    ++_indent;
+    Line("public " + RT + ".Coro __sm;");
+    Line("");
+    Line("public override void Tick(bhl.VM.ExecState exec)");
+    Line("{");
+    ++_indent;
+    Line("if(__sm.MoveNext())");
+    ++_indent;
+    Line("exec.status = bhl.BHS.RUNNING;");
+    --_indent;
+    if(ret != Types.Void)
+    {
+      Line("else");
+      ++_indent;
+      Line(SeamPush(ret, CoroResult(ret, "__sm", false)));
+      --_indent;
+    }
+    --_indent;
+    Line("}");
+    Line("");
+    Line("public override void Destruct(bhl.VM.ExecState exec)");
+    Line("{");
+    ++_indent;
+    Line("__sm.Dispose();");
+    Line("__sm = null;");
+    --_indent;
+    Line("}");
+    --_indent;
+    Line("}");
+
+    Line("");
+    Line("public static bhl.Coroutine " + "__vm_" + FnName(fs) +
+         "(bhl.VM.ExecState exec, bhl.FuncArgsInfo args_info)");
+    Line("{");
+    ++_indent;
+    var names = EmitSeamArgs(fs);
+    Line("var __c = new " + cls + "();");
+    Line("__c.__sm = " + FnName(fs) + "(" +
+         string.Join(", ", names.Concat(new string[] { "__ret: null" })) + ");");
+    Line("return __c;");
+    --_indent;
+    Line("}");
+  }
+
   //reads one argument off the VM's stack into what the body expects
   string SeamPop(IType t, string nm)
   {
@@ -2802,21 +2894,10 @@ public class CsEmitter : AST_Visitor
 
   void EmitValSeam(FuncSymbol fs)
   {
-    if(!_vm_seam || _in_method || _in_coro)
+    if(_in_coro || !SeamCrossable(fs))
       return;
 
     var ret = fs.GetReturnType();
-    if(ret != Types.Void && !CanCrossSeam(ret))
-      return;
-
-    for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
-    {
-      var a = fs.TryGetArg(i);
-      if(a.is_ref || !CanCrossSeam(a.type.Get()))
-        return;
-    }
-    if(fs.signature.attribs.HasFlag(FuncSignatureAttrib.VariadicArgs))
-      return;
 
     Line("");
     Line("public static bhl.Coroutine " + "__vm_" + FnName(fs) +
@@ -2824,15 +2905,7 @@ public class CsEmitter : AST_Visitor
     Line("{");
     ++_indent;
 
-    //NOTE: args were pushed left to right, so they come back the other way
-    var names = new List<string>();
-    for(int i = fs.GetTotalArgsNum() - 1; i >= 0; --i)
-    {
-      var a = fs.TryGetArg(i);
-      string nm = "__a" + i;
-      names.Insert(0, nm);
-      Line(SeamPop(a.type.Get(), nm));
-    }
+    var names = EmitSeamArgs(fs);
 
     string call = FnName(fs) + "(" + string.Join(", ", names) + ")";
     if(ret == Types.Void)
