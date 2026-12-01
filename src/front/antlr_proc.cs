@@ -314,6 +314,8 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
       found = ns.members.FindAll(name);
     else if(resolved.scope is ClassSymbol cs)
       found = cs.ResolveAll(name);
+    else if(resolved.scope is InterfaceSymbol ifs)
+      found = ifs.ResolveAll(name);
 
     if(found != null)
     {

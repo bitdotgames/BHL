@@ -40,6 +40,17 @@ public abstract class InterfaceSymbol : Symbol, IInstantiable, IEnumerable<Symbo
     members.Add(sym);
   }
 
+  //NOTE: every symbol under this name, this interface's own ahead of the ones it inherits
+  public List<Symbol> ResolveAll(string name)
+  {
+    var res = members.FindAll(name);
+
+    for(int i = 0; i < inherits.Count; ++i)
+      res.AddRange(inherits[i].ResolveAll(name));
+
+    return res;
+  }
+
   public Symbol Resolve(string name)
   {
     var sym =  members.Find(name);

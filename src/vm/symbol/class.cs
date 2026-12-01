@@ -262,8 +262,18 @@ public abstract class ClassSymbol : Symbol, IInstantiable, IEnumerable<Symbol>
       for (int i = 0; i < item_if.members.Count; ++i)
       {
         var m = (FuncSymbol)item_if.members[i];
-        var func_symb = Resolve(m.name) as FuncSymbol;
-        if (func_symb == null || !Types.Is(func_symb.signature, m.signature))
+        //NOTE: a name may carry several signatures, and each of them wants its own
+        //      implementation - the first one under that name will not do
+        FuncSymbol func_symb = null;
+        foreach (var cand in ResolveAll(m.name))
+        {
+          if (cand is FuncSymbol cfs && Types.Is(cfs.signature, m.signature))
+          {
+            func_symb = cfs;
+            break;
+          }
+        }
+        if (func_symb == null)
           throw new SymbolError(this,
             "class '" + name + "' doesn't implement interface '" + iface.name + "' method '" + m + "'");
       }

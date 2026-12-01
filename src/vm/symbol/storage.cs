@@ -72,12 +72,11 @@ public class SymbolsStorage : marshall.IMarshallable, IEnumerable<Symbol>
       AddOverload(s.name, list.Count - 1);
   }
 
-  //NOTE: natives in a namespace or a class for now - a script func still owns its name
-  //      outright, and an interface resolves a member by name alone. A signature already taken
-  //      is still a redefinition, whatever it is declared next to
+  //NOTE: natives for now - a script func still owns its name outright. A signature already
+  //      taken is still a redefinition, whatever it is declared next to
   public bool CanOverload(Symbol next)
   {
-    if(!(scope is Namespace) && !(scope is ClassSymbol))
+    if(!(scope is Namespace) && !(scope is ClassSymbol) && !(scope is InterfaceSymbol))
       return false;
 
     if(!(next is FuncSymbolNative nf))

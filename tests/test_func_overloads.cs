@@ -108,6 +108,18 @@ public class TestFuncOverloads : BHL_TestBase
     );
   }
 
+  static void BindIFoo(Types ts)
+  {
+    var ifs = new InterfaceSymbolNative(new Origin(), "IFoo", null,
+      new FuncSymbolNative(new Origin(), "Bar", ts.T("int"), null,
+        new FuncArgSymbol("v", ts.T("int"))),
+      new FuncSymbolNative(new Origin(), "Bar", ts.T("string"), null,
+        new FuncArgSymbol("v", ts.T("string")))
+    );
+    ifs.Setup();
+    ts.ns.Define(ifs);
+  }
+
   static void BindFoo(Types ts)
   {
     var cl = new ClassSymbolNative(new Origin(), "Foo",
@@ -161,24 +173,56 @@ public class TestFuncOverloads : BHL_TestBase
     CommonChecks(vm);
   }
 
-  //NOTE: an override looks its base up by name, so a name carrying several signatures would
-  //      hand it whichever came first
+  static ClassSymbolNative MakeFooImpl(Types ts, bool both)
+  {
+    var cl = new ClassSymbolNative(new Origin(), "Foo",
+      delegate(VM.ExecState exec, ref Val v, IType type) { v.SetObj(new object(), type); }
+    );
+
+    cl.Define(new FuncSymbolNative(new Origin(), "Bar", ts.T("int"),
+      delegate(VM.ExecState exec, FuncArgsInfo args_info) { return null; },
+      new FuncArgSymbol("v", ts.T("int"))
+    ));
+
+    if(both)
+    {
+      cl.Define(new FuncSymbolNative(new Origin(), "Bar", ts.T("string"),
+        delegate(VM.ExecState exec, FuncArgsInfo args_info) { return null; },
+        new FuncArgSymbol("v", ts.T("string"))
+      ));
+    }
+
+    cl.SetSuperClassAndInterfaces(null, new InterfaceSymbol[] {
+      (InterfaceSymbol)ts.ns.Resolve("IFoo")
+    });
+    return cl;
+  }
+
+  //NOTE: an interface may carry several signatures under one name, and a class satisfies it
+  //      only by implementing each of them - the first method under that name will not do
   [Fact]
-  public void TestInterfacesDoNotOverloadYet()
+  public void TestInterfaceCarriesOverloads()
+  {
+    var ts = new Types();
+    BindIFoo(ts);
+
+    var ifs = (InterfaceSymbol)ts.ns.Resolve("IFoo");
+    Assert.Equal(2, ifs.ResolveAll("Bar").Count);
+
+    //implementing both signatures is accepted
+    MakeFooImpl(ts, both: true).Setup();
+  }
+
+  [Fact]
+  public void TestImplementingOnlyOneOverloadIsAnError()
   {
     AssertError<SymbolError>(
       delegate() {
         var ts = new Types();
-        var ifs = new InterfaceSymbolNative(new Origin(), "IFoo", null,
-          new FuncSymbolNative(new Origin(), "Bar", ts.T("int"), null,
-            new FuncArgSymbol("v", ts.T("int"))),
-          new FuncSymbolNative(new Origin(), "Bar", ts.T("float"), null,
-            new FuncArgSymbol("v", ts.T("float")))
-        );
-        ifs.Setup();
-        ts.ns.Define(ifs);
+        BindIFoo(ts);
+        MakeFooImpl(ts, both: false).Setup();
       },
-      "already defined symbol 'Bar'"
+      "doesn't implement interface 'IFoo'"
     );
   }
 
