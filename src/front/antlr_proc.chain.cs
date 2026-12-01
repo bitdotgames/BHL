@@ -425,21 +425,49 @@ public partial class ANTLR_Processor
           else if(func_symb != null)
           {
             bool is_method = _scope is IInstantiable && !func_symb.attribs.HasFlag(FuncAttrib.Static);
-            AST_Invoke call;
-            if(is_method)
+
+            //NOTE: a name carrying several signatures is tried one at a time and the first that
+            //      takes these arguments wins. Candidates are natives, so there is no ordering
+            //      subtlety to speak of; anything richer than 'it fits' waits for promotion rules
+            var candidates = _proc.FindOverloads(_scope, nameText, func_symb);
+
+            AST_Invoke call = null;
+            for(int ci = 0; ci < candidates.Count; ++ci)
             {
-              var mcall = new AST_CallMethod(line, func_symb, 0, _curr_name);
-              //NOTE: attach receiver variable for proper method dispatch
-              if(prev_symb is VariableSymbol var_symbol)
-                mcall.ctx_var = var_symbol;
-              call = mcall;
+              var cand = candidates[ci];
+              bool last = ci == candidates.Count - 1;
+
+              AST_Invoke attempt;
+              if(is_method)
+              {
+                var mcall = new AST_CallMethod(line, cand, 0, _curr_name);
+                //NOTE: attach receiver variable for proper method dispatch
+                if(prev_symb is VariableSymbol var_symbol)
+                  mcall.ctx_var = var_symbol;
+                attempt = mcall;
+              }
+              else
+                attempt = new AST_CallFunc(line, cand, 0, _curr_name);
+
+              int errors_before = _proc.ErrorsCount;
+              _proc.AddCallArgs(cand, cargs, attempt);
+
+              //NOTE: the last one reports its errors, so a call matching nothing says why
+              if(_proc.ErrorsCount == errors_before || last)
+              {
+                func_symb = cand;
+                call = attempt;
+                break;
+              }
+
+              _proc.TruncateErrors(errors_before);
             }
-            else
-              call = new AST_CallFunc(line, func_symb, 0, _curr_name);
+
             ast = call;
+            _curr_symb = func_symb;
+            _proc.LSP_SetSymbol(_curr_name, func_symb);
             _proc.LSP_AddSemanticToken(_curr_name,
               func_symb is FuncSymbolNative ? SemanticToken.Parameter : SemanticToken.Function);
-            _proc.AddCallArgs(func_symb, cargs, call);
             _curr_type = func_symb.GetReturnType();
           }
           else

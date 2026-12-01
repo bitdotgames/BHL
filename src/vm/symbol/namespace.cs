@@ -170,7 +170,7 @@ public class Namespace : Symbol, IScope,
       else if(this_symb != null)
       {
         //NOTE: let's ignore other local module symbols
-        if(!other_symb.IsModuleLocal())
+        if(!other_symb.IsModuleLocal() && !IsFreeOverload(other_symb))
           return new LinkConflict(this_symb, other_symb);
       }
     }
@@ -178,6 +178,21 @@ public class Namespace : Symbol, IScope,
     links.Add(other);
 
     return default(LinkConflict);
+  }
+
+  //NOTE: a name may carry several signatures, so one arriving through a link clashes only
+  //      when it repeats a signature already visible here
+  bool IsFreeOverload(Symbol other)
+  {
+    if(!(other is FuncSymbol ofs))
+      return false;
+
+    foreach(var s in ResolveAll(other.name))
+    {
+      if(!(s is FuncSymbol fs) || SymbolsStorage.SameSignature(fs, ofs))
+        return false;
+    }
+    return true;
   }
 
   //NOTE: a namespace reached through an import is a local shadow holding no members of its
@@ -396,6 +411,28 @@ public class Namespace : Symbol, IScope,
     return null;
   }
 
+  //NOTE: every symbol under this name, ours and the linked namespaces' - the same reach as
+  //      _Resolve, so an overload set split across an import is seen whole
+  public List<Symbol> ResolveAll(string name)
+  {
+    var res = members.FindAll(name);
+
+    foreach(var lnk in links)
+    {
+      foreach(var s in lnk.members.FindAll(name))
+      {
+        //NOTE: another module's local symbol is invisible here, as TryLink has it
+        if(s.IsModuleLocal())
+          continue;
+
+        if(!(s is Namespace ns && ns.is_alias))
+          res.Add(s);
+      }
+    }
+
+    return res;
+  }
+
   Symbol _Resolve(string name)
   {
     var s = members.Find(name);
@@ -414,7 +451,9 @@ public class Namespace : Symbol, IScope,
 
   public virtual void Define(Symbol sym)
   {
-    if(Resolve(sym.name) != null)
+    //NOTE: members.Add makes the same check and knows about overloads, so a name already taken
+    //      here is only an error when it can't take another signature
+    if(Resolve(sym.name) != null && !members.CanOverload(sym))
       throw new SymbolError(sym, "already defined symbol '" + sym.name + "'");
 
     if(sym is FuncSymbolNative fsn)

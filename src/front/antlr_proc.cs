@@ -290,6 +290,45 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     return path.TrimEnd('.');
   }
 
+  internal int ErrorsCount
+  {
+    get { return errors.Count; }
+  }
+
+  //NOTE: drops what a rejected overload candidate had to say about these arguments
+  internal void TruncateErrors(int count)
+  {
+    if(errors.Count > count)
+      errors.RemoveRange(count, errors.Count - count);
+  }
+
+  //NOTE: 'resolved' first, so a name that isn't overloaded costs a single element list and
+  //      behaves exactly as before
+  internal List<FuncSymbol> FindOverloads(IScope scope, string name, FuncSymbol resolved)
+  {
+    var res = new List<FuncSymbol>();
+    res.Add(resolved);
+
+    List<Symbol> found = null;
+    if(resolved.scope is Namespace ns)
+      found = ns.ResolveAll(name);
+    else if(resolved.scope is ClassSymbol cs)
+      found = cs.ResolveAll(name);
+    else if(resolved.scope is InterfaceSymbol ifs)
+      found = ifs.ResolveAll(name);
+
+    if(found != null)
+    {
+      for(int i = 0; i < found.Count; ++i)
+      {
+        if(found[i] is FuncSymbol fs && fs != resolved)
+          res.Add(fs);
+      }
+    }
+
+    return res;
+  }
+
   void PushAST(AST_Tree ast)
   {
     ast_stack.Push(ast);
