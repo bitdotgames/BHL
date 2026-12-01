@@ -379,8 +379,20 @@ public abstract class ClassSymbol : Symbol, IInstantiable, IEnumerable<Symbol>
       var methods = new FuncSymbol[ifs.members.Count];
       for (int midx = 0; midx < ifs.members.Count; ++midx)
       {
-        var m = ifs.members[midx];
-        var symb = Resolve(m.name) as FuncSymbol;
+        var m = (FuncSymbol)ifs.members[midx];
+
+        //NOTE: a name may carry several signatures, and each interface slot wants the method
+        //      implementing its own - the first one under that name would answer them all
+        FuncSymbol symb = null;
+        foreach (var cand in ResolveAll(m.name))
+        {
+          if (cand is FuncSymbol cfs && Types.Is(cfs.signature, m.signature))
+          {
+            symb = cfs;
+            break;
+          }
+        }
+
         if (symb == null)
           throw new Exception("No such method '" + m.name + "' in class '" + this.name + "'");
         methods[midx] = symb;

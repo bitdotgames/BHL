@@ -81,10 +81,11 @@ public class SymbolsStorage : marshall.IMarshallable, IEnumerable<Symbol>
     if(!(next is FuncSymbol nf))
       return false;
 
-    //NOTE: a script func is defined before its signature is parsed, so there is nothing to
-    //      compare yet and nothing it could usefully refuse - ANTLR_Processor checks it once
-    //      the signature is known (CheckSignatureIsFree)
-    bool defer = nf is FuncSymbolScript;
+    //NOTE: a script func reaches a namespace or a class before its signature is parsed, so
+    //      there is nothing to compare yet and nothing this could usefully refuse -
+    //      ANTLR_Processor checks it once the signature is known (CheckSignatureIsFree). An
+    //      interface method parses its signature first, so it is decided right here
+    bool defer = nf is FuncSymbolScript && !(scope is InterfaceSymbol);
 
     foreach(var other in FindAll(next.name))
     {

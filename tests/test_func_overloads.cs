@@ -345,6 +345,80 @@ public class TestFuncOverloads : BHL_TestBase
   }
 
   [Fact]
+  public void TestScriptInterfaceMethodsOverload()
+  {
+    string bhl = @"
+    interface IFoo {
+      func int twice(int v)
+      func string twice(string v)
+    }
+
+    class Foo : IFoo {
+      func int twice(int v) {
+        return v * 2
+      }
+
+      func string twice(string v) {
+        return v + v
+      }
+    }
+
+    func int test_int() {
+      IFoo f = new Foo
+      return f.twice(21)
+    }
+
+    func string test_str() {
+      IFoo f = new Foo
+      return f.twice(""ab"")
+    }
+    ";
+
+    var vm = MakeVM(bhl);
+    Assert.Equal(42, Execute(vm, "test_int").Stack.Pop().num);
+    Assert.Equal("abab", Execute(vm, "test_str").Stack.Pop().str);
+    CommonChecks(vm);
+  }
+
+  [Fact]
+  public void TestScriptClassMustImplementEveryInterfaceOverload()
+  {
+    string bhl = @"
+    interface IFoo {
+      func int twice(int v)
+      func string twice(string v)
+    }
+
+    class Foo : IFoo {
+      func int twice(int v) {
+        return v * 2
+      }
+    }
+    ";
+
+    AssertError<System.Exception>(
+      delegate() { Compile(bhl); },
+      "doesn't implement interface 'IFoo'"
+    );
+  }
+
+  [Fact]
+  public void TestScriptInterfaceSameSignatureTwiceIsAnError()
+  {
+    string bhl = @"
+    interface IFoo {
+      func int twice(int v)
+      func int twice(int other)
+    }
+    ";
+
+    AssertError<System.Exception>(
+      delegate() { Compile(bhl); },
+      "already defined symbol 'twice'"
+    );
+  }
+
+  [Fact]
   public void TestCallMatchingNoOverloadReports()
   {
     string bhl = @"
