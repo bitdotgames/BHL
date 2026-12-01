@@ -5,6 +5,32 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0-beta35]
+
+### Added
+- Native funcs may share a name when their signatures differ: `Abs(int)` and `Abs(float)` can
+  both be defined, and a call takes the one its arguments fit. Matching is by exact argument
+  types for now - an `int` is not offered to a `float` parameter, so a promotion added later can
+  only accept more programs, never reject one that compiles today. Native methods of a class
+  overload the same way, inherited ones included, and so do an interface's - a class then
+  satisfies it only by implementing each signature rather than the first method under that
+  name. Script funcs overload too - at namespace level, as class methods and as interface
+  members, including over a native one. A signature already taken is still a redefinition, and
+  'already defined' for a method now points at its name rather than at the start of its
+  declaration
+- `VM.TryFindFuncAddrs(path, addrs)`: every func under a name, for a host calling a script
+  func by name. The caller tells them apart through `FuncAddr.symbol.signature` and starts the
+  one it meant. `TryFindFuncAddr` still answers with one of them, so nothing has to change A name
+  carrying a `virtual` or an `override` can't be overloaded: an override looks its base up by
+  name and would get whichever came first
+
+## [3.0.0-beta34]
+
+### Added
+- `BindingsRegistry.RegisterRequiredBindings` is back as an `[Obsolete]` forwarder to
+  `EnsureRequiredBindings`, which beta32 renamed without one. A host stays compilable across the
+  bump instead of moving in lockstep with it; the forwarder goes at the next major
+
 ## [3.0.0-beta33]
 
 ### Added
@@ -39,10 +65,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scan materializes metadata that is never released
 
 ### Changed
-- `BindingsRegistry.RegisterRequiredBindings` is now `EnsureRequiredBindings`: whatever `Types`
-  already carries is only version checked, and the registry is consulted only for what's left.
-  A host registering all of its bindings explicitly never triggers the scan; drivers with no
-  compile-time knowledge of the binding classes keep working as before
+- **Breaking for hosts calling it directly:** `BindingsRegistry.RegisterRequiredBindings` is now
+  `EnsureRequiredBindings`: whatever `Types` already carries is only version checked, and the
+  registry is consulted only for what's left. A host registering all of its bindings explicitly
+  never triggers the scan; drivers with no compile-time knowledge of the binding classes keep
+  working as before
 
 ## [3.0.0-beta31]
 

@@ -169,6 +169,35 @@ public static class ScopeExtensions
     return null;
   }
 
+  //NOTE: every symbol the path names, which is one unless the last item is an overloaded func.
+  //      The walk down to the owning scope is the same as ResolveSymbolByPath's
+  public static void ResolveSymbolsByPath(this IScope scope, NamePath path, List<Symbol> result)
+  {
+    for(int i = 0; i < path.Count - 1; ++i)
+    {
+      var step = i == 0 ? scope.ResolveWithFallback(path[i]) : scope.ResolveRelatedOnly(path[i]);
+
+      scope = step as IScope;
+      if(scope == null)
+        return;
+    }
+
+    string last = path[path.Count - 1];
+
+    if(scope is Namespace ns)
+      result.AddRange(ns.ResolveAll(last));
+    else if(scope is ClassSymbol cs)
+      result.AddRange(cs.ResolveAll(last));
+    else if(scope is InterfaceSymbol ifs)
+      result.AddRange(ifs.ResolveAll(last));
+    else
+    {
+      var one = path.Count == 1 ? scope.ResolveWithFallback(last) : scope.ResolveRelatedOnly(last);
+      if(one != null)
+        result.Add(one);
+    }
+  }
+
   public static Symbol ResolveWithFallback(this IScope scope, string name, int level = 0)
   {
     var s = scope.Resolve(name);

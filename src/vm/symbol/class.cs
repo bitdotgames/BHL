@@ -204,6 +204,18 @@ public abstract class ClassSymbol : Symbol, IInstantiable, IEnumerable<Symbol>
     return sym;
   }
 
+  //NOTE: every symbol under this name, this class's own ahead of the ones it inherits. A name
+  //      that isn't overloaded gives a single element list, as Resolve would
+  public List<Symbol> ResolveAll(string name)
+  {
+    var res = members.FindAll(name);
+
+    if(super_class != null)
+      res.AddRange(super_class.ResolveAll(name));
+
+    return res;
+  }
+
   Symbol DoResolve(string name)
   {
     var sym = members.Find(name);
@@ -235,6 +247,24 @@ public abstract class ClassSymbol : Symbol, IInstantiable, IEnumerable<Symbol>
     SetupVirtTables();
   }
 
+  //NOTE: the method implementing an interface's. A name may carry several signatures and each
+  //      slot wants its own, so resolving by name alone would answer them all with the first.
+  //      The ordinary case resolves once and matches, and only an overloaded name collects
+  //      candidates
+  FuncSymbol FindImpl(FuncSymbol m)
+  {
+    if (Resolve(m.name) is FuncSymbol one && Types.Is(one.signature, m.signature))
+      return one;
+
+    foreach (var cand in ResolveAll(m.name))
+    {
+      if (cand is FuncSymbol cfs && Types.Is(cfs.signature, m.signature))
+        return cfs;
+    }
+
+    return null;
+  }
+
   void ValidateInterfaces()
   {
     for (int i = 0; i < implements.Count; ++i)
@@ -250,8 +280,8 @@ public abstract class ClassSymbol : Symbol, IInstantiable, IEnumerable<Symbol>
       for (int i = 0; i < item_if.members.Count; ++i)
       {
         var m = (FuncSymbol)item_if.members[i];
-        var func_symb = Resolve(m.name) as FuncSymbol;
-        if (func_symb == null || !Types.Is(func_symb.signature, m.signature))
+        var func_symb = FindImpl(m);
+        if (func_symb == null)
           throw new SymbolError(this,
             "class '" + name + "' doesn't implement interface '" + iface.name + "' method '" + m + "'");
       }
@@ -357,8 +387,8 @@ public abstract class ClassSymbol : Symbol, IInstantiable, IEnumerable<Symbol>
       var methods = new FuncSymbol[ifs.members.Count];
       for (int midx = 0; midx < ifs.members.Count; ++midx)
       {
-        var m = ifs.members[midx];
-        var symb = Resolve(m.name) as FuncSymbol;
+        var m = (FuncSymbol)ifs.members[midx];
+        var symb = FindImpl(m);
         if (symb == null)
           throw new Exception("No such method '" + m.name + "' in class '" + this.name + "'");
         methods[midx] = symb;
