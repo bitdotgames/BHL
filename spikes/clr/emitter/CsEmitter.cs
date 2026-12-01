@@ -2727,25 +2727,69 @@ public class CsEmitter : AST_Visitor
 
   public override void DoVisit(AST_JsonArrAddItem ast) {}
 
-  //NOTE: the Val the VM speaks at the seam, for a type the generated body holds plainly.
-  //      null for one that needs a type symbol at runtime - an object, an array - which is
-  //      the next piece rather than this one
-  static string ValToPlain(IType t)
+  //NOTE: a scalar rides the Val itself, anything else needs the BHL type symbol to tag or
+  //      read it - the same runtime ref typeof() uses. A script class is still out: the body
+  //      holds a generated C# class and the VM wants its own ValList, which is a module
+  //      registering itself as a binding rather than a crossing
+  static bool SeamScalar(IType t)
   {
-    if(t == Types.Int) return "(long)$.num";
-    if(t == Types.Float) return "$.num";
-    if(t == Types.Bool) return "$.bval";
-    if(t == Types.String) return "$.str";
-    return null;
+    return t == Types.Int || t == Types.Float || t == Types.Bool || t == Types.String ||
+           t is EnumSymbolNative || t is EnumSymbolScript;
   }
 
-  static string PlainToVal(IType t)
+  bool CanCrossSeam(IType t)
   {
-    if(t == Types.Int) return "bhl.Val.NewInt($)";
-    if(t == Types.Float) return "bhl.Val.NewFlt($)";
-    if(t == Types.Bool) return "bhl.Val.NewBool($)";
-    if(t == Types.String) return "bhl.Val.NewStr($)";
-    return null;
+    if(t == Types.Any || SeamScalar(t))
+      return true;
+    if(t is ArrayTypeSymbol arr)
+      return SeamScalar(arr.item_type.Get()) || arr.item_type.Get() == Types.Any;
+    //NOTE: a native class is the real C# type on both sides, so the Val just carries it
+    return t is ClassSymbolNative || t is InterfaceSymbolNative;
+  }
+
+  //reads one argument off the VM's stack into what the body expects
+  string SeamPop(IType t, string nm)
+  {
+    if(t == Types.Any)
+      return "var " + nm + " = exec.stack.Pop();";
+
+    if(t == Types.Int || t is EnumSymbolNative || t is EnumSymbolScript)
+      return "var " + nm + " = (long)exec.stack.PopRelease().num;";
+    if(t == Types.Float)
+      return "var " + nm + " = exec.stack.PopRelease().num;";
+    if(t == Types.Bool)
+      return "var " + nm + " = exec.stack.PopRelease().bval;";
+    if(t == Types.String)
+      return "var " + nm + " = exec.stack.PopRelease().str;";
+
+    if(t is ArrayTypeSymbol)
+      return "var " + nm + " = " + RT + ".Natives.PopListFrom<" +
+        TypeOf(((ArrayTypeSymbol)t).item_type.Get()) + ">(exec, " + TypeRef(t) + ");";
+
+    //NOTE: the Val is released after the object is taken out of it, as a binding does
+    return "var " + nm + "__v = exec.stack.Pop(); var " + nm + " = (" + TypeOf(t) + ")" +
+      nm + "__v.obj; " + nm + "__v._refc?.Release();";
+  }
+
+  //leaves what the body returned where the VM expects it
+  string SeamPush(IType t, string expr)
+  {
+    if(t == Types.Any)
+      return "exec.stack.Push(" + expr + ");";
+
+    if(t == Types.Int || t is EnumSymbolNative || t is EnumSymbolScript)
+      return "exec.stack.Push(bhl.Val.NewInt(" + expr + "));";
+    if(t == Types.Float)
+      return "exec.stack.Push(bhl.Val.NewFlt(" + expr + "));";
+    if(t == Types.Bool)
+      return "exec.stack.Push(bhl.Val.NewBool(" + expr + "));";
+    if(t == Types.String)
+      return "exec.stack.Push(bhl.Val.NewStr(" + expr + "));";
+
+    if(t is ArrayTypeSymbol)
+      return RT + ".Natives.PushListTo(exec, " + expr + ", " + TypeRef(t) + ");";
+
+    return "exec.stack.Push(bhl.Val.NewObj(" + expr + ", " + TypeRef(t) + "));";
   }
 
   //NOTE: what lets the VM call a compiled func: it speaks a Val stack, the body speaks plain
@@ -2762,13 +2806,13 @@ public class CsEmitter : AST_Visitor
       return;
 
     var ret = fs.GetReturnType();
-    if(ret != Types.Void && PlainToVal(ret) == null)
+    if(ret != Types.Void && !CanCrossSeam(ret))
       return;
 
     for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
     {
       var a = fs.TryGetArg(i);
-      if(a.is_ref || ValToPlain(a.type.Get()) == null)
+      if(a.is_ref || !CanCrossSeam(a.type.Get()))
         return;
     }
     if(fs.signature.attribs.HasFlag(FuncSignatureAttrib.VariadicArgs))
@@ -2787,14 +2831,14 @@ public class CsEmitter : AST_Visitor
       var a = fs.TryGetArg(i);
       string nm = "__a" + i;
       names.Insert(0, nm);
-      Line("var " + nm + " = " + ValToPlain(a.type.Get()).Replace("$", "exec.stack.PopRelease()") + ";");
+      Line(SeamPop(a.type.Get(), nm));
     }
 
     string call = FnName(fs) + "(" + string.Join(", ", names) + ")";
     if(ret == Types.Void)
       Line(call + ";");
     else
-      Line("exec.stack.Push(" + PlainToVal(ret).Replace("$", call) + ");");
+      Line(SeamPush(ret, call));
 
     Line("return null;");
     --_indent;

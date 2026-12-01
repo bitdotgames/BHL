@@ -198,9 +198,16 @@ public static class BhlRuntime
     //      which, so the crossing goes through its element accessors
     public static void PushList<T>(System.Collections.Generic.List<T> l, IType t)
     {
+      PushListTo(exec, l, t);
+    }
+
+    //NOTE: the same crossing onto a stack that isn't this side's own - the VM calling in
+    //      brings its own ExecState rather than borrowing ours
+    public static void PushListTo<T>(VM.ExecState exec, System.Collections.Generic.List<T> l, IType t)
+    {
       var arr = (ArrayTypeSymbol)t;
       var v = new Val();
-      arr.ArrCreate(vm, ref v);
+      arr.ArrCreate(exec.vm, ref v);
       //NOTE: the list this side holds is already the one a binding over a C# method wants
       if(v.obj is System.Collections.Generic.IList<T> && l != null)
       {
@@ -222,6 +229,11 @@ public static class BhlRuntime
     }
 
     public static System.Collections.Generic.List<T> PopList<T>(IType t)
+    {
+      return PopListFrom<T>(exec, t);
+    }
+
+    public static System.Collections.Generic.List<T> PopListFrom<T>(VM.ExecState exec, IType t)
     {
       var v = exec.stack.Pop();
       //NOTE: the binding kept a list of the very type this side has - no crossing to do, and

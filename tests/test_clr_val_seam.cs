@@ -9,12 +9,17 @@ using Xunit;
 //shape a native binding has. A compiled module can then register itself as one
 public class TestCLRValSeam : BHL_TestBase
 {
-  MethodInfo Seam(string bhl, string fn)
+  Types _ts;
+
+  MethodInfo Seam(string bhl, string fn, Action<Types> ts_fn = null)
   {
-    var ts = new Types();
-    var res = Parse(bhl, ts, throw_errors: true).result;
+    _ts = new Types();
+    ts_fn?.Invoke(_ts);
+    var res = Parse(bhl, _ts, throw_errors: true).result;
     var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns, vm_seam: true);
     var t = TestCLREmitter.CompileCs(src).GetType("BhlScript");
+    //NOTE: an array or an object seam names a runtime type ref, resolved here
+    TestCLREmitter.BindNatives(t, _ts, res.module.ns);
     return t.GetMethod("__vm_" + fn, BindingFlags.Public | BindingFlags.Static);
   }
 
@@ -111,11 +116,97 @@ public class TestCLRValSeam : BHL_TestBase
   //a signature that can't cross yet keeps its plain entry point and gains no seam, rather
   //than getting one which marshals something wrongly
   [Fact]
-  public void TestASignatureThatCannotCrossGetsNoSeam()
+  public void TestAnArrayCrossesTheSeam()
   {
     string bhl = @"
-    func []int make() {
-      return [1, 2]
+    func []int twice([]int src) {
+      []int res = []
+      foreach(var v in src) {
+        res.Add(v * 2)
+      }
+      return res
+    }
+    ";
+
+    var seam = Seam(bhl, "twice");
+    Assert.NotNull(seam);
+
+    var vm = new VM(_ts, null);
+    var exec = new VM.ExecState(1, 1, 16) { vm = vm };
+
+    var arr = new Val();
+    var arr_type = (ArrayTypeSymbol)_ts.T("[]int").Get();
+    arr_type.ArrCreate(vm, ref arr);
+    foreach(var n in new long[] { 1, 2, 3 })
+    {
+      var iv = Val.NewInt(n);
+      arr_type.ArrAdd(arr, iv);
+      iv._refc?.Release();
+    }
+    exec.stack.Push(arr);
+
+    Assert.Null(seam.Invoke(null, new object[] { exec, new FuncArgsInfo(1) }));
+
+    var res = exec.stack.Pop();
+    Assert.Equal(3, arr_type.ArrCount(res));
+    Assert.Equal(2, arr_type.ArrGetAt(res, 0).num);
+    Assert.Equal(6, arr_type.ArrGetAt(res, 2).num);
+  }
+
+  public class Marker
+  {
+    public long n;
+  }
+
+  static void BindMarker(Types ts)
+  {
+    var cl = new ClassSymbolNative(new Origin(), "Marker",
+      delegate(VM.ExecState exec, ref Val v, IType type) { v.SetObj(new Marker(), type); },
+      typeof(Marker)
+    );
+    cl.Setup();
+    ts.ns.Define(cl);
+  }
+
+  //a native class is the same C# type on both sides, so the Val carries the very instance -
+  //no copy, and identity survives the crossing
+  [Fact]
+  public void TestANativeObjectCrossesByReference()
+  {
+    string bhl = @"
+    func Marker pass(Marker m) {
+      return m
+    }
+    ";
+
+    var seam = Seam(bhl, "pass", BindMarker);
+    Assert.NotNull(seam);
+
+    var vm = new VM(_ts, null);
+    var exec = new VM.ExecState(1, 1, 16) { vm = vm };
+
+    var sent = new Marker() { n = 7 };
+    exec.stack.Push(Val.NewObj(sent, _ts.T("Marker").Get()));
+
+    Assert.Null(seam.Invoke(null, new object[] { exec, new FuncArgsInfo(1) }));
+
+    var got = exec.stack.Pop();
+    Assert.Same(sent, got.obj);
+    Assert.Equal(7, ((Marker)got.obj).n);
+  }
+
+  //a script class is still out: the body holds a generated C# class while the VM wants its
+  //own ValList, which is a module registering itself rather than a crossing
+  [Fact]
+  public void TestAScriptClassStillGetsNoSeam()
+  {
+    string bhl = @"
+    class Foo {
+      int n
+    }
+
+    func Foo make() {
+      return new Foo
     }
     ";
 
