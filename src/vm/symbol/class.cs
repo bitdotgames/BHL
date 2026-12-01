@@ -501,6 +501,11 @@ public class ClassSymbolNative : ClassSymbol, INativeType
   Func<Val, object> native_object_getter;
   IEqualityComparer<Val> native_comparer;
 
+  //NOTE: opt in for a native class standing for a value - a Vector3 or a Color is never
+  //      absent, so comparing one with null or reaching through it with '?.' is a mistake
+  //      rather than a check, and the compiler says so instead of answering at runtime
+  public bool is_value_type;
+
   public ClassSymbolNative(
     Origin origin,
     string name,

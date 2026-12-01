@@ -121,6 +121,116 @@ public class TestNullCond : BHL_TestBase
     CommonChecks(vm);
   }
 
+  //a native class standing for a value: never null, so the compiler refuses the question
+  static void BindVec(Types ts)
+  {
+    var cl = new ClassSymbolNative(new Origin(), "Vec",
+      delegate(VM.ExecState exec, ref Val v, IType type) { v.SetObj(new object(), type); }
+    );
+    cl.is_value_type = true;
+
+    cl.Define(new FuncSymbolNative(new Origin(), "Len", ts.T("int"),
+      delegate(VM.ExecState exec, FuncArgsInfo args_info)
+      {
+        exec.stack.PopRelease();
+        exec.stack.Push(Val.NewInt(1));
+        return null;
+      }
+    ));
+
+    cl.Setup();
+    ts.ns.Define(cl);
+  }
+
+  [Fact]
+  public void TestValueTypeComparedWithNullIsAnError()
+  {
+    string bhl = @"
+    func test() {
+      Vec v = new Vec
+      if(v == null) {
+      }
+    }
+    ";
+
+    AssertError<System.Exception>(
+      delegate() { Compile(bhl, BindVec); },
+      "'Vec' is a value type, it is never null"
+    );
+  }
+
+  [Fact]
+  public void TestValueTypeComparedWithNullTheOtherWayIsAnError()
+  {
+    string bhl = @"
+    func test() {
+      Vec v = new Vec
+      if(null != v) {
+      }
+    }
+    ";
+
+    AssertError<System.Exception>(
+      delegate() { Compile(bhl, BindVec); },
+      "'Vec' is a value type, it is never null"
+    );
+  }
+
+  [Fact]
+  public void TestValueTypeAssignedNullIsAnError()
+  {
+    string bhl = @"
+    func test() {
+      Vec v = null
+    }
+    ";
+
+    AssertError<System.Exception>(
+      delegate() { Compile(bhl, BindVec); },
+      "incompatible types"
+    );
+  }
+
+  [Fact]
+  public void TestNullCondOnAValueTypeIsAnError()
+  {
+    string bhl = @"
+    func test() {
+      Vec v = new Vec
+      v?.Len()
+    }
+    ";
+
+    AssertError<System.Exception>(
+      delegate() { Compile(bhl, BindVec); },
+      "'Vec' is a value type, it is never null"
+    );
+  }
+
+  //an ordinary native class is unaffected
+  [Fact]
+  public void TestANativeClassIsStillNullableByDefault()
+  {
+    string bhl = @"
+    func bool test() {
+      Foo f = null
+      return f == null
+    }
+    ";
+
+    var ts_fn = new System.Action<Types>((ts) => {
+      var cl = new ClassSymbolNative(new Origin(), "Foo",
+        delegate(VM.ExecState exec, ref Val v, IType type) { v.SetObj(new object(), type); }
+      );
+      cl.Setup();
+      ts.ns.Define(cl);
+    });
+
+    var vm = MakeVM(bhl, ts_fn);
+    Assert.True(Execute(vm, "test").Stack.Pop().bval);
+    CommonChecks(vm);
+  }
+
   [Fact]
   public void TestNotAllowedInAnExpression()
   {

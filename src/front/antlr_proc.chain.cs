@@ -268,6 +268,12 @@ public partial class ANTLR_Processor
               _proc.AddError(macc, "'?.' is only allowed in a call statement");
               return false;
             }
+            if(Types.IsValueType(_curr_type))
+            {
+              _proc.AddError(macc,
+                $"'{_curr_type.GetName()}' is a value type, it is never null");
+              return false;
+            }
             _proc.PeekAST().AddChild(new AST_NullCondJump(macc.Start.Line));
           }
 

@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   anywhere else the chain would have to produce a value when it short circuits, and there is
   no honest one for `int` or `bool`, so `int x = foo?.Count()` and `take(foo?.Get())` are
   errors rather than a made up zero
+- `ClassSymbolNative.is_value_type`: a native class standing for a value - a `Vector3`, a
+  `Color` - is never absent, so comparing one with `null`, assigning `null` to it or reaching
+  through it with `?.` is now a compile error naming the type instead of a check that is always
+  false. Opt in, so an ordinary native class is nullable as before
 
 ## [3.0.0-beta35]
 
