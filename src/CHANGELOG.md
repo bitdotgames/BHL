@@ -11,8 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Native funcs may share a name when their signatures differ: `Abs(int)` and `Abs(float)` can
   both be defined, and a call takes the one its arguments fit. Matching is by exact argument
   types for now - an `int` is not offered to a `float` parameter, so a promotion added later can
-  only accept more programs, never reject one that compiles today. Script funcs still own their
-  name outright, and a signature already taken is still a redefinition
+  only accept more programs, never reject one that compiles today. Native methods of a class
+  overload the same way, inherited ones included. Script funcs still own their name outright,
+  interfaces don't overload yet, and a signature already taken is still a redefinition. A name
+  carrying a `virtual` or an `override` can't be overloaded: an override looks its base up by
+  name and would get whichever came first
 
 ## [3.0.0-beta34]
 

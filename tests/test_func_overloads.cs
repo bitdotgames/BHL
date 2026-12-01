@@ -108,25 +108,75 @@ public class TestFuncOverloads : BHL_TestBase
     );
   }
 
-  //NOTE: a class resolves a member by name alone, so until that changes an overloaded method
-  //      would silently hand every call the first one - better refused than wrong
+  static void BindFoo(Types ts)
+  {
+    var cl = new ClassSymbolNative(new Origin(), "Foo",
+      delegate(VM.ExecState exec, ref Val v, IType type) { v.SetObj(new object(), type); }
+    );
+
+    cl.Define(new FuncSymbolNative(new Origin(), "Twice", ts.T("int"),
+      delegate(VM.ExecState exec, FuncArgsInfo args_info)
+      {
+        var v = exec.stack.PopRelease().num;
+        exec.stack.PopRelease();
+        exec.stack.Push(Val.NewInt(v * 2));
+        return null;
+      },
+      new FuncArgSymbol("v", ts.T("int"))
+    ));
+
+    cl.Define(new FuncSymbolNative(new Origin(), "Twice", ts.T("string"),
+      delegate(VM.ExecState exec, FuncArgsInfo args_info)
+      {
+        var v = exec.stack.PopRelease().str;
+        exec.stack.PopRelease();
+        exec.stack.Push(Val.NewStr(v + v));
+        return null;
+      },
+      new FuncArgSymbol("v", ts.T("string"))
+    ));
+
+    cl.Setup();
+    ts.ns.Define(cl);
+  }
+
   [Fact]
-  public void TestClassMethodsDoNotOverloadYet()
+  public void TestClassMethodsOverload()
+  {
+    string bhl = @"
+    func int test_int() {
+      Foo f = new Foo
+      return f.Twice(21)
+    }
+
+    func string test_str() {
+      Foo f = new Foo
+      return f.Twice(""ab"")
+    }
+    ";
+
+    var vm = MakeVM(bhl, BindFoo);
+    Assert.Equal(42, Execute(vm, "test_int").Stack.Pop().num);
+    Assert.Equal("abab", Execute(vm, "test_str").Stack.Pop().str);
+    CommonChecks(vm);
+  }
+
+  //NOTE: an override looks its base up by name, so a name carrying several signatures would
+  //      hand it whichever came first
+  [Fact]
+  public void TestInterfacesDoNotOverloadYet()
   {
     AssertError<SymbolError>(
       delegate() {
         var ts = new Types();
-        var cl = new ClassSymbolNative(new Origin(), "Foo");
-        ts.ns.Define(cl);
-
-        cl.Define(new FuncSymbolNative(new Origin(), "Bar", ts.T("int"),
-          delegate(VM.ExecState exec, FuncArgsInfo args_info) { return null; },
-          new FuncArgSymbol("v", ts.T("int"))
-        ));
-        cl.Define(new FuncSymbolNative(new Origin(), "Bar", ts.T("float"),
-          delegate(VM.ExecState exec, FuncArgsInfo args_info) { return null; },
-          new FuncArgSymbol("v", ts.T("float"))
-        ));
+        var ifs = new InterfaceSymbolNative(new Origin(), "IFoo", null,
+          new FuncSymbolNative(new Origin(), "Bar", ts.T("int"), null,
+            new FuncArgSymbol("v", ts.T("int"))),
+          new FuncSymbolNative(new Origin(), "Bar", ts.T("float"), null,
+            new FuncArgSymbol("v", ts.T("float")))
+        );
+        ifs.Setup();
+        ts.ns.Define(ifs);
       },
       "already defined symbol 'Bar'"
     );

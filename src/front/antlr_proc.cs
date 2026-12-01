@@ -309,11 +309,17 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     var res = new List<FuncSymbol>();
     res.Add(resolved);
 
+    List<Symbol> found = null;
     if(resolved.scope is Namespace ns)
+      found = ns.members.FindAll(name);
+    else if(resolved.scope is ClassSymbol cs)
+      found = cs.ResolveAll(name);
+
+    if(found != null)
     {
-      foreach(var other in ns.members.FindAll(name))
+      for(int i = 0; i < found.Count; ++i)
       {
-        if(other is FuncSymbol fs && fs != resolved)
+        if(found[i] is FuncSymbol fs && fs != resolved)
           res.Add(fs);
       }
     }

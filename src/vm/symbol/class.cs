@@ -204,6 +204,18 @@ public abstract class ClassSymbol : Symbol, IInstantiable, IEnumerable<Symbol>
     return sym;
   }
 
+  //NOTE: every symbol under this name, this class's own ahead of the ones it inherits. A name
+  //      that isn't overloaded gives a single element list, as Resolve would
+  public List<Symbol> ResolveAll(string name)
+  {
+    var res = members.FindAll(name);
+
+    if(super_class != null)
+      res.AddRange(super_class.ResolveAll(name));
+
+    return res;
+  }
+
   Symbol DoResolve(string name)
   {
     var sym = members.Find(name);
