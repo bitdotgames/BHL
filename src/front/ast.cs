@@ -45,6 +45,8 @@ public abstract class AST_Visitor
   public abstract void DoVisit(AST_Yield ast);
   public abstract void DoVisit(AST_PopValue ast);
   public abstract void DoVisit(AST_Literal ast);
+  public abstract void DoVisit(AST_NullCondJump ast);
+  public abstract void DoVisit(AST_NullCondChain ast);
   public abstract void DoVisit(AST_BinaryOpExp ast);
   public abstract void DoVisit(AST_UnaryOpExp ast);
   public abstract void DoVisit(AST_New ast);
@@ -401,6 +403,34 @@ public class AST_VarRead : AST_VarAccess
   public AST_VarRead(int line_num, Symbol symbol, ITerminalNode node = null, bool pass_as_ref = false)
     : base(line_num, symbol, node, pass_as_ref)
   {}
+}
+
+//the '?.' of a chain: tests the receiver already on the stack and, when it holds nothing,
+//drops it and skips the rest of the statement. Emitted before the member it guards
+public class AST_NullCondJump : AST_Tree
+{
+  public int line_num;
+
+  public override void Accept(AST_Visitor v) => v.DoVisit(this);
+
+  public AST_NullCondJump(int line_num)
+  {
+    this.line_num = line_num;
+  }
+}
+
+//a call statement holding at least one '?.' - where the links that found null jump to, which
+//is past the whole statement including the pop of a result it doesn't consume
+public class AST_NullCondChain : AST_Tree
+{
+  public int line_num;
+
+  public override void Accept(AST_Visitor v) => v.DoVisit(this);
+
+  public AST_NullCondChain(int line_num)
+  {
+    this.line_num = line_num;
+  }
 }
 
 //writes a name: 'x' in 'x = 1'; is_decl also declares it, as a 'ref' does
@@ -896,6 +926,20 @@ public class AST_Dumper : AST_Visitor
   public override void DoVisit(AST_PopValue node)
   {
     writer.Write("(POP)");
+  }
+
+  public override void DoVisit(AST_NullCondJump node)
+  {
+    writer.Write("(?. ");
+    VisitChildren(node);
+    writer.Write(")");
+  }
+
+  public override void DoVisit(AST_NullCondChain node)
+  {
+    writer.Write("(?.CHAIN ");
+    VisitChildren(node);
+    writer.Write(")");
   }
 
   public override void DoVisit(AST_Literal node)
