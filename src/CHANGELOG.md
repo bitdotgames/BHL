@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `?.` in a call statement: `foo?.bar?.Hey()` runs the rest of the chain only while the links
+  hold something, and drops the statement the moment one is null. A call statement only -
+  anywhere else the chain would have to produce a value when it short circuits, and there is
+  no honest one for `int` or `bool`, so `int x = foo?.Count()` and `take(foo?.Get())` are
+  errors rather than a made up zero
+- `ClassSymbolNative.is_value_type`: a native class standing for a value - a `Vector3`, a
+  `Color` - is never absent, so comparing one with `null`, assigning `null` to it or reaching
+  through it with `?.` is now a compile error naming the type instead of a check that is always
+  false. Opt in, so an ordinary native class is nullable as before
+
 ### Fixed
 - `CoroutinePool.Del` no longer throws on a coroutine it never handed out. A binding returning
   its own `Coroutine` instead of `CoroutinePool.New<T>()` has a null pool, and the release path
@@ -25,12 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name. Script funcs overload too - at namespace level, as class methods and as interface
   members, including over a native one. A signature already taken is still a redefinition, and
   'already defined' for a method now points at its name rather than at the start of its
-  declaration
+  declaration. A name carrying a `virtual` or an `override` can't be overloaded: an override
+  looks its base up by name and would get whichever came first
 - `VM.TryFindFuncAddrs(path, addrs)`: every func under a name, for a host calling a script
   func by name. The caller tells them apart through `FuncAddr.symbol.signature` and starts the
-  one it meant. `TryFindFuncAddr` still answers with one of them, so nothing has to change A name
-  carrying a `virtual` or an `override` can't be overloaded: an override looks its base up by
-  name and would get whichever came first
+  one it meant. `TryFindFuncAddr` still answers with one of them, so nothing has to change
 
 ## [3.0.0-beta34]
 

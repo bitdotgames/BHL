@@ -68,7 +68,7 @@ public partial class Types : INamedResolver, IProxyTypeCache
            lhs == Any ||
            (lhs == Types.Int && rhs is EnumSymbol) ||
            (is_subset_of.Contains(new Tuple<IType, IType>(rhs, lhs))) ||
-           (lhs is IInstantiable && rhs == Null) ||
+           (lhs is IInstantiable && !IsValueType(lhs) && rhs == Null) ||
            (lhs is FuncSignature && rhs == Null) ||
            Is(rhs, lhs)
       ;
@@ -184,15 +184,36 @@ public partial class Types : INamedResolver, IProxyTypeCache
     return Bool;
   }
 
+  //NOTE: a native class that opted out of ever being null (ClassSymbolNative.is_value_type)
+  static public bool IsValueType(IType type)
+  {
+    return type is ClassSymbolNative cn && cn.is_value_type;
+  }
+
   public IType CheckEqBinOp(AnnotatedParseTree lhs, AnnotatedParseTree rhs, CompileErrors errors)
   {
+    //NOTE: ahead of everything else - 'null' is a ClassSymbol itself, so the class against
+    //      class case below would answer for it first
+    if(lhs.eval_type == Null && IsValueType(rhs.eval_type))
+    {
+      errors.Add(new ParseError(rhs,
+        $"'{rhs.eval_type.GetName()}' is a value type, it is never null"));
+      return Bool;
+    }
+
+    if(rhs.eval_type == Null && IsValueType(lhs.eval_type))
+    {
+      errors.Add(new ParseError(lhs,
+        $"'{lhs.eval_type.GetName()}' is a value type, it is never null"));
+      return Bool;
+    }
+
     if(lhs.eval_type == rhs.eval_type)
       return Bool;
 
     if(lhs.eval_type is ClassSymbol && rhs.eval_type is ClassSymbol)
       return Bool;
 
-    //TODO: add INullableType?
     if(((lhs.eval_type is ClassSymbol || lhs.eval_type is InterfaceSymbol || lhs.eval_type is FuncSignature) &&
         rhs.eval_type == Null) ||
        ((rhs.eval_type is ClassSymbol || rhs.eval_type is InterfaceSymbol || rhs.eval_type is FuncSignature) &&

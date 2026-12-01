@@ -74,6 +74,7 @@ VARIADIC : '...' ;
 ASSIGN : '=' ;
 SEMI : ';' ;
 COLON : ':' ;
+QDOT : '?.' ;
 DOT : '.' ;
 OPEN_BRACKET : '[';
 CLOSE_BRACKET : ']';

@@ -27,6 +27,8 @@ public enum Opcodes
   JumpZ                 = 17,
   JumpPeekZ             = 18,
   JumpPeekNZ            = 19,
+  //jumps when the stack top holds no object, popping it - a '?.' link that found null
+  JumpNullPop           = 89,
 
   Concat                = 20,
 
@@ -118,7 +120,7 @@ public enum Opcodes
   SetRef                = 86,
 
 
-  MAX                   = 89
+  MAX                   = 90
 }
 
 }

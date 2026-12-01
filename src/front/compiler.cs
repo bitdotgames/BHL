@@ -795,6 +795,12 @@ public class ModuleCompiler : AST_Visitor
     );
     DeclareOpcode(
       new Definition(
+        Opcodes.JumpNullPop,
+        2 /*rel.offset*/
+      )
+    );
+    DeclareOpcode(
+      new Definition(
         Opcodes.DefArg,
         1 /*arg idx*/, 1 /*default arg idx*/, 2 /*jump out of def.arg calc pos*/
       )
@@ -1770,6 +1776,31 @@ public class ModuleCompiler : AST_Visitor
   public override void DoVisit(AST_PopValue ast)
   {
     Emit(Opcodes.Pop);
+  }
+
+  //NOTE: the links of the chain being compiled that found null and want out. A chain can't
+  //      nest inside another's statement, so one list is enough
+  List<Instruction> _null_cond_jumps;
+
+  public override void DoVisit(AST_NullCondChain ast)
+  {
+    var prev = _null_cond_jumps;
+    _null_cond_jumps = new List<Instruction>();
+
+    VisitChildren(ast);
+
+    //NOTE: past the statement entirely, the pop of an unconsumed result included, so both ways
+    //      through leave the stack as they found it
+    for(int i = 0; i < _null_cond_jumps.Count; ++i)
+      AddOffsetFromTo(_null_cond_jumps[i], Peek());
+
+    _null_cond_jumps = prev;
+  }
+
+  public override void DoVisit(AST_NullCondJump ast)
+  {
+    var jump_op = Emit(Opcodes.JumpNullPop, new int[] { 0 /*patched later*/}, ast.line_num);
+    _null_cond_jumps?.Add(jump_op);
   }
 
   public override void DoVisit(AST_Literal ast)

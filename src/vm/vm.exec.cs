@@ -678,6 +678,7 @@ public partial class VM
       op_handlers[(int)Opcodes.JumpZ] = OpcodeJumpZ;
       op_handlers[(int)Opcodes.JumpPeekZ] = OpcodeJumpPeekZ;
       op_handlers[(int)Opcodes.JumpPeekNZ] = OpcodeJumpPeekNZ;
+      op_handlers[(int)Opcodes.JumpNullPop] = OpcodeJumpNullPop;
 
       op_handlers[(int)Opcodes.DefArg] = OpcodeDefArg;
 
@@ -792,6 +793,7 @@ public partial class VM
       op_handlers[(int)Opcodes.JumpZ] = &OpcodeJumpZ;
       op_handlers[(int)Opcodes.JumpPeekZ] = &OpcodeJumpPeekZ;
       op_handlers[(int)Opcodes.JumpPeekNZ] = &OpcodeJumpPeekNZ;
+      op_handlers[(int)Opcodes.JumpNullPop] = &OpcodeJumpNullPop;
 
       op_handlers[(int)Opcodes.DefArg] = &OpcodeDefArg;
 
@@ -1276,6 +1278,26 @@ public partial class VM
           int offset = (int)Bytecode.Decode16(bytes, ref exec.ip);
           if(exec.stack.vals[exec.stack.sp - 1].num == 1)
             exec.ip += offset;
+        }
+#if BHL_USE_OPCODE_SWITCH
+          break;
+#endif
+
+#if BHL_USE_OPCODE_SWITCH
+          case Opcodes.JumpNullPop:
+#else
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        unsafe static void OpcodeJumpNullPop(VM vm, ExecState exec, ref Region region, ref Frame frame, byte* bytes)
+#endif
+        {
+          int offset = (int)Bytecode.Decode16(bytes, ref exec.ip);
+          //NOTE: the receiver of a '?.' link - gone when it holds nothing, and with it the rest
+          //      of the chain. The non null case leaves it where the next link expects it
+          if(exec.stack.vals[exec.stack.sp - 1].obj == null)
+          {
+            exec.stack.PopRelease();
+            exec.ip += offset;
+          }
         }
 #if BHL_USE_OPCODE_SWITCH
           break;
