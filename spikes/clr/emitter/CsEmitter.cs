@@ -2723,6 +2723,20 @@ public class CsEmitter : AST_Visitor
 
   public override void DoVisit(AST_JsonArrAddItem ast) {}
 
+  //NOTE: '?.' short circuits out of the middle of a chain, and the emitter builds a chain as
+  //      one C# expression - there is nowhere to jump from. Doing it properly means emitting
+  //      a temp per link and nesting the ifs, which is a chain restructure rather than a case
+  //      here, so the spike says so instead of emitting something that looks right
+  public override void DoVisit(AST_NullCondChain ast)
+  {
+    throw new NotSupported("'?.'");
+  }
+
+  public override void DoVisit(AST_NullCondJump ast)
+  {
+    throw new NotSupported("'?.'");
+  }
+
   //////////////////////////////// expressions
 
   public override void DoVisit(AST_Literal ast)
