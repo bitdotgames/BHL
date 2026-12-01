@@ -141,18 +141,45 @@ public partial class VM : INamedResolver
     if(fs == null)
       return false;
 
+    addr = MakeFuncAddr(fs);
+    return true;
+  }
+
+  //NOTE: a name may carry several signatures and this one resolves by name alone, so it hands
+  //      back every func under it - the caller picks by signature. 'addrs' is appended to
+  public bool TryFindFuncAddrs(NamePath path, List<FuncAddr> addrs)
+  {
+    var found = new List<Symbol>();
+
+    foreach(var kv in modules)
+    {
+      kv.Value.ns.ResolveSymbolsByPath(path, found);
+      if(found.Count > 0)
+        break;
+    }
+
+    int before = addrs.Count;
+    for(int i = 0; i < found.Count; ++i)
+    {
+      if(found[i] is FuncSymbol fs)
+        addrs.Add(MakeFuncAddr(fs));
+    }
+
+    return addrs.Count > before;
+  }
+
+  FuncAddr MakeFuncAddr(FuncSymbol fs)
+  {
     var fss = fs as FuncSymbolScript;
     modules.TryGetValue(((Namespace)fs.scope).module, out var module);
 
-    addr = new FuncAddr()
+    return new FuncAddr()
     {
       module = module,
       fs = fss,
       ip = fss?._ip_addr ?? -1,
       fsn = fss != null ? null : fs as FuncSymbolNative,
     };
-
-    return true;
   }
 
   public bool TryFindVarAddr(NamePath path, out VarAddr addr)

@@ -418,6 +418,44 @@ public class TestFuncOverloads : BHL_TestBase
     );
   }
 
+  //a host calling a script func by name has to be able to see all of them
+  [Fact]
+  public void TestTryFindFuncAddrsReturnsEveryOverload()
+  {
+    string bhl = @"
+    func int twice(int v) {
+      return v * 2
+    }
+
+    func string twice(string v) {
+      return v + v
+    }
+
+    func int once(int v) {
+      return v
+    }
+    ";
+
+    var vm = MakeVM(bhl);
+
+    var addrs = new System.Collections.Generic.List<VM.FuncAddr>();
+    Assert.True(vm.TryFindFuncAddrs(new NamePath("twice"), addrs));
+    Assert.Equal(2, addrs.Count);
+
+    //the plain lookup still answers with one of them
+    Assert.True(vm.TryFindFuncAddr(new NamePath("twice"), out var one));
+    Assert.Equal("twice", one.fs.name);
+
+    //a name carrying a single func gives a single element
+    addrs.Clear();
+    Assert.True(vm.TryFindFuncAddrs(new NamePath("once"), addrs));
+    Assert.Single(addrs);
+
+    addrs.Clear();
+    Assert.False(vm.TryFindFuncAddrs(new NamePath("nope"), addrs));
+    Assert.Empty(addrs);
+  }
+
   [Fact]
   public void TestCallMatchingNoOverloadReports()
   {
