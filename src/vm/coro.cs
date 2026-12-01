@@ -107,6 +107,13 @@ public class CoroutinePool
 
     coro.Destruct(exec);
 
+    //NOTE: one this pool never handed out - a binding which made its own, or a coro from
+    //      another backend pooled by whoever built it. Destructed like any other, then
+    //      dropped: pushing it into a pool it didn't come from is how a free list gets a
+    //      stranger in it
+    if(pool == null)
+      return;
+
     ++coro.vm.coro_pool.dels;
     coro.vm = null;
     coro.pool = null;
