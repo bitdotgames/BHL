@@ -72,19 +72,30 @@ public class SymbolsStorage : marshall.IMarshallable, IEnumerable<Symbol>
       AddOverload(s.name, list.Count - 1);
   }
 
-  //NOTE: natives for now - a script func still owns its name outright. A signature already
-  //      taken is still a redefinition, whatever it is declared next to
+  //NOTE: a signature already taken is still a redefinition, whatever it is declared next to
   public bool CanOverload(Symbol next)
   {
     if(!(scope is Namespace) && !(scope is ClassSymbol) && !(scope is InterfaceSymbol))
       return false;
 
-    if(!(next is FuncSymbolNative nf))
+    if(!(next is FuncSymbol nf))
+      return false;
+
+    //NOTE: a script func is defined before its signature is parsed, so there is nothing to
+    //      compare yet and nothing it could usefully refuse - ANTLR_Processor checks it once
+    //      the signature is known (CheckSignatureIsFree). Only at namespace level: the later
+    //      passes re-find a class member by name, so a second method under one name would
+    //      have its signature written onto the first
+    bool defer = nf is FuncSymbolScript;
+    if(defer && !(scope is Namespace))
       return false;
 
     foreach(var other in FindAll(next.name))
     {
-      if(!(other is FuncSymbolNative of) || SameSignature(of, nf))
+      if(!(other is FuncSymbol of))
+        return false;
+
+      if(!defer && SameSignature(of, nf))
         return false;
 
       //NOTE: an override looks its base up by name, so a name carrying several signatures
@@ -99,14 +110,24 @@ public class SymbolsStorage : marshall.IMarshallable, IEnumerable<Symbol>
     return true;
   }
 
+  //NOTE: off the signature rather than the arg symbols - a script func gets those in a later
+  //      pass, so TryGetArg would compare nulls and call every pair distinct
   public static bool SameSignature(FuncSymbol a, FuncSymbol b)
   {
-    if(a.GetTotalArgsNum() != b.GetTotalArgsNum())
+    var sa = a.signature;
+    var sb = b.signature;
+
+    //NOTE: with a signature missing we can't tell the two apart, and 'indistinguishable' is
+    //      the answer that refuses rather than the one that lets a redefinition through
+    if(sa == null || sb == null)
+      return true;
+
+    if(sa.arg_types.Count != sb.arg_types.Count)
       return false;
 
-    for(int i = 0; i < a.GetTotalArgsNum(); ++i)
+    for(int i = 0; i < sa.arg_types.Count; ++i)
     {
-      if(a.TryGetArg(i)?.type.Get() != b.TryGetArg(i)?.type.Get())
+      if(sa.arg_types[i].Get() != sb.arg_types[i].Get())
         return false;
     }
     return true;

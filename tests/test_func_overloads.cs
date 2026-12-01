@@ -227,6 +227,72 @@ public class TestFuncOverloads : BHL_TestBase
   }
 
   [Fact]
+  public void TestScriptFuncsOverload()
+  {
+    string bhl = @"
+    func int twice(int v) {
+      return v * 2
+    }
+
+    func string twice(string v) {
+      return v + v
+    }
+
+    func int test_int() {
+      return twice(21)
+    }
+
+    func string test_str() {
+      return twice(""ab"")
+    }
+    ";
+
+    var vm = MakeVM(bhl);
+    Assert.Equal(42, Execute(vm, "test_int").Stack.Pop().num);
+    Assert.Equal("abab", Execute(vm, "test_str").Stack.Pop().str);
+    CommonChecks(vm);
+  }
+
+  [Fact]
+  public void TestScriptFuncSameSignatureTwiceIsAnError()
+  {
+    string bhl = @"
+    func int twice(int v) {
+      return v * 2
+    }
+
+    func int twice(int other) {
+      return other
+    }
+    ";
+
+    AssertError<System.Exception>(
+      delegate() { Compile(bhl); },
+      "already defined symbol 'twice'"
+    );
+  }
+
+  //a script func overloading a native one, which is the case that found the bug: a script
+  //func is defined before its signature is parsed
+  [Fact]
+  public void TestScriptFuncOverloadsANative()
+  {
+    string bhl = @"
+    func int Abs(int a, int b) {
+      return a + b
+    }
+
+    func int test() {
+      return Abs(-3) + Abs(1, 2)
+    }
+    ";
+
+    var vm = MakeVM(bhl, BindAbs);
+    Assert.Equal(6, Execute(vm, "test").Stack.Pop().num);
+    CommonChecks(vm);
+  }
+
+  [Fact]
   public void TestCallMatchingNoOverloadReports()
   {
     string bhl = @"

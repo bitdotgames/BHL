@@ -14,8 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only accept more programs, never reject one that compiles today. Native methods of a class
   overload the same way, inherited ones included, and so do an interface's - a class then
   satisfies it only by implementing each signature rather than the first method under that
-  name. Script funcs still own their name outright, so an overloaded interface is only usable
-  between natives for now. A signature already taken is still a redefinition. A name
+  name. Script funcs at namespace level overload too, including over a native one; class
+  methods and interface members stay native only, since the later passes re-find a class
+  member by name and a second method under one name would have its signature written onto the
+  first. A signature already taken is still a redefinition. A name
   carrying a `virtual` or an `override` can't be overloaded: an override looks its base up by
   name and would get whichever came first
 

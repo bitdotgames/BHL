@@ -511,12 +511,56 @@ public partial class ANTLR_Processor
       ParseType(pass.func_ctx.retType()),
       pass.func_ctx.funcParams()
     );
+
+  }
+
+  //NOTE: a script func is defined into its scope before its signature is parsed, so at that
+  //      point a name already taken looks like an overload whatever it really is. Here the
+  //      signature is known, and the ones declared before this have theirs too
+  void CheckSignatureIsFree(FuncSymbol fs, Antlr4.Runtime.Tree.IParseTree name)
+  {
+    //NOTE: an override is meant to repeat its base's signature
+    if(fs.attribs.HasFlag(FuncAttrib.Override))
+      return;
+
+    List<Symbol> all = null;
+    if(fs.scope is Namespace ns)
+      all = ns.ResolveAll(fs.name);
+    else if(fs.scope is ClassSymbol cs)
+      all = cs.ResolveAll(fs.name);
+    else if(fs.scope is InterfaceSymbol ifs)
+      all = ifs.ResolveAll(fs.name);
+
+    if(all == null)
+      return;
+
+    for(int i = 0; i < all.Count; ++i)
+    {
+      if(all[i] == fs || !(all[i] is FuncSymbol other))
+        continue;
+
+      //NOTE: the one declared later reports it, so the error lands where the name was taken
+      //      a second time rather than where it was first used
+      if(other.scope == fs.scope &&
+         other is IScopeIndexed oi && fs is IScopeIndexed fi && oi.scope_idx > fi.scope_idx)
+        continue;
+
+      if(SymbolsStorage.SameSignature(other, fs))
+      {
+        AddError(name, "already defined symbol '" + fs.name + "'");
+        return;
+      }
+    }
   }
 
   void Pass_ParseFuncSignature_2(ParserPass pass)
   {
     if(pass.func_symb == null)
       return;
+
+    //NOTE: in this phase every signature of the previous one is parsed, so a name carrying
+    //      several of them can finally be told from a redefinition
+    CheckSignatureIsFree(pass.func_symb, pass.func_ctx.NAME());
 
     ParseFuncParams(pass.func_ctx, pass.func_ast);
 
