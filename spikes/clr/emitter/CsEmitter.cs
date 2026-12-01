@@ -164,19 +164,20 @@ public class CsEmitter : AST_Visitor
   const string RT = "bhl.spike.clr.BhlRuntime";
 
   public static string Emit(AST_Module ast, string class_name = "BhlScript", Namespace ns = null,
-    NativeManifest manifest = null)
+    NativeManifest manifest = null, bool vm_seam = false)
   {
-    return Emit(new[] { (ast, ns) }, class_name, manifest);
+    return Emit(new[] { (ast, ns) }, class_name, manifest, vm_seam);
   }
 
   //shortcut: every module lands in one class, so imports need no qualification but two modules
   //          may not share a name, upgrade to a class per module when they must
   public static string Emit(IEnumerable<(AST_Module ast, Namespace ns)> modules,
-    string class_name = "BhlScript", NativeManifest manifest = null)
+    string class_name = "BhlScript", NativeManifest manifest = null, bool vm_seam = false)
   {
     var e = new CsEmitter();
     e._outer_cls = class_name;
     e._manifest = manifest;
+    e._vm_seam = vm_seam;
 
     foreach(var m in modules)
       e.PlanCoroSMs(m.ast);
@@ -1066,6 +1067,9 @@ public class CsEmitter : AST_Visitor
     CloseHolder();
     --_indent;
     Line("}");
+
+    EmitValSeam(fs);
+
     //NOTE: a coro lambda made in here is a class of its own, written out next to the func
     FlushPending();
 
@@ -2722,6 +2726,80 @@ public class CsEmitter : AST_Visitor
   }
 
   public override void DoVisit(AST_JsonArrAddItem ast) {}
+
+  //NOTE: the Val the VM speaks at the seam, for a type the generated body holds plainly.
+  //      null for one that needs a type symbol at runtime - an object, an array - which is
+  //      the next piece rather than this one
+  static string ValToPlain(IType t)
+  {
+    if(t == Types.Int) return "(long)$.num";
+    if(t == Types.Float) return "$.num";
+    if(t == Types.Bool) return "$.bval";
+    if(t == Types.String) return "$.str";
+    return null;
+  }
+
+  static string PlainToVal(IType t)
+  {
+    if(t == Types.Int) return "bhl.Val.NewInt($)";
+    if(t == Types.Float) return "bhl.Val.NewFlt($)";
+    if(t == Types.Bool) return "bhl.Val.NewBool($)";
+    if(t == Types.String) return "bhl.Val.NewStr($)";
+    return null;
+  }
+
+  //NOTE: what lets the VM call a compiled func: it speaks a Val stack, the body speaks plain
+  //      C#, and this marshals between them. The shape is a binding's - so a compiled module
+  //      can register itself the way a native one does. Only emitted where every type crosses
+  //      cleanly; the rest keep their plain entry point and nothing else
+  //NOTE: off unless asked for - a seam names bhl.Val and bhl.VM, and emitted code otherwise
+  //      depends on nothing of ours
+  bool _vm_seam;
+
+  void EmitValSeam(FuncSymbol fs)
+  {
+    if(!_vm_seam || _in_method || _in_coro)
+      return;
+
+    var ret = fs.GetReturnType();
+    if(ret != Types.Void && PlainToVal(ret) == null)
+      return;
+
+    for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
+    {
+      var a = fs.TryGetArg(i);
+      if(a.is_ref || ValToPlain(a.type.Get()) == null)
+        return;
+    }
+    if(fs.signature.attribs.HasFlag(FuncSignatureAttrib.VariadicArgs))
+      return;
+
+    Line("");
+    Line("public static bhl.Coroutine " + "__vm_" + FnName(fs) +
+         "(bhl.VM.ExecState exec, bhl.FuncArgsInfo args_info)");
+    Line("{");
+    ++_indent;
+
+    //NOTE: args were pushed left to right, so they come back the other way
+    var names = new List<string>();
+    for(int i = fs.GetTotalArgsNum() - 1; i >= 0; --i)
+    {
+      var a = fs.TryGetArg(i);
+      string nm = "__a" + i;
+      names.Insert(0, nm);
+      Line("var " + nm + " = " + ValToPlain(a.type.Get()).Replace("$", "exec.stack.PopRelease()") + ";");
+    }
+
+    string call = FnName(fs) + "(" + string.Join(", ", names) + ")";
+    if(ret == Types.Void)
+      Line(call + ";");
+    else
+      Line("exec.stack.Push(" + PlainToVal(ret).Replace("$", call) + ");");
+
+    Line("return null;");
+    --_indent;
+    Line("}");
+  }
 
   //NOTE: '?.' short circuits out of the middle of a chain, and the emitter builds a chain as
   //      one C# expression - there is nowhere to jump from. Doing it properly means emitting
