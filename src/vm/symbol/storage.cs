@@ -15,6 +15,11 @@ public class SymbolsStorage : marshall.IMarshallable, IEnumerable<Symbol>
   //NOTE: used for lookup by name
   Dictionary<string, int> name2idx = new Dictionary<string, int>();
 
+  //NOTE: only names carrying more than one symbol are in here, so an ordinary lookup never
+  //      touches it. A func's index into its module is its position in 'list', so overloads
+  //      are plain entries at their own indices and the bytecode is none the wiser
+  Dictionary<string, List<int>> name2overloads;
+
   public int Count
   {
     get { return list.Count; }
@@ -48,7 +53,8 @@ public class SymbolsStorage : marshall.IMarshallable, IEnumerable<Symbol>
 
   public void Add(Symbol s)
   {
-    if(Find(s.name) != null)
+    var prev = Find(s.name);
+    if(prev != null && !CanOverload(s))
       throw new SymbolError(s, "already defined symbol '" + s.name + "'");
 
     //only assingning scope if it's not assigned yet
@@ -59,7 +65,75 @@ public class SymbolsStorage : marshall.IMarshallable, IEnumerable<Symbol>
       si.scope_idx = list.Count;
 
     list.Add(s);
-    name2idx.Add(s.name, list.Count - 1);
+
+    if(prev == null)
+      name2idx.Add(s.name, list.Count - 1);
+    else
+      AddOverload(s.name, list.Count - 1);
+  }
+
+  //NOTE: natives only for now - a script func still owns its name outright. A signature already
+  //      taken is still a redefinition, whatever it is declared next to
+  public bool CanOverload(Symbol next)
+  {
+    if(!(next is FuncSymbolNative nf))
+      return false;
+
+    foreach(var other in FindAll(next.name))
+    {
+      if(!(other is FuncSymbolNative of) || SameSignature(of, nf))
+        return false;
+    }
+    return true;
+  }
+
+  public static bool SameSignature(FuncSymbol a, FuncSymbol b)
+  {
+    if(a.GetTotalArgsNum() != b.GetTotalArgsNum())
+      return false;
+
+    for(int i = 0; i < a.GetTotalArgsNum(); ++i)
+    {
+      if(a.TryGetArg(i)?.type.Get() != b.TryGetArg(i)?.type.Get())
+        return false;
+    }
+    return true;
+  }
+
+  void AddOverload(string name, int idx)
+  {
+    if(name2overloads == null)
+      name2overloads = new Dictionary<string, List<int>>();
+
+    List<int> all;
+    if(!name2overloads.TryGetValue(name, out all))
+    {
+      all = new List<int>();
+      all.Add(name2idx[name]);
+      name2overloads.Add(name, all);
+    }
+    all.Add(idx);
+  }
+
+  //NOTE: every symbol under this name, the only one when it isn't overloaded
+  public List<Symbol> FindAll(string name)
+  {
+    var res = new List<Symbol>();
+
+    List<int> all;
+    if(name2overloads != null && name2overloads.TryGetValue(name, out all))
+    {
+      for(int i = 0; i < all.Count; ++i)
+        res.Add(list[all[i]]);
+    }
+    else
+    {
+      var one = Find(name);
+      if(one != null)
+        res.Add(one);
+    }
+
+    return res;
   }
 
   public void RemoveAt(int index)
@@ -69,6 +143,7 @@ public class SymbolsStorage : marshall.IMarshallable, IEnumerable<Symbol>
       s.scope = null;
     list.RemoveAt(index);
     name2idx.Remove(s.name);
+    name2overloads?.Remove(s.name);
   }
 
   public Symbol TryAt(int index)
@@ -116,6 +191,7 @@ public class SymbolsStorage : marshall.IMarshallable, IEnumerable<Symbol>
 
     list.Clear();
     name2idx.Clear();
+    name2overloads = null;
   }
 
   public void Sync(marshall.SyncContext ctx)
@@ -128,7 +204,10 @@ public class SymbolsStorage : marshall.IMarshallable, IEnumerable<Symbol>
       {
         var tmp = list[idx];
         tmp.scope = scope;
-        name2idx.Add(tmp.name, idx);
+        if(name2idx.ContainsKey(tmp.name))
+          AddOverload(tmp.name, idx);
+        else
+          name2idx.Add(tmp.name, idx);
       }
     }
   }

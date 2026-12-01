@@ -414,7 +414,9 @@ public class Namespace : Symbol, IScope,
 
   public virtual void Define(Symbol sym)
   {
-    if(Resolve(sym.name) != null)
+    //NOTE: members.Add makes the same check and knows about overloads, so a name already taken
+    //      here is only an error when it can't take another signature
+    if(Resolve(sym.name) != null && !members.CanOverload(sym))
       throw new SymbolError(sym, "already defined symbol '" + sym.name + "'");
 
     if(sym is FuncSymbolNative fsn)

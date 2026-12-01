@@ -5,6 +5,15 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Native funcs may share a name when their signatures differ: `Abs(int)` and `Abs(float)` can
+  both be defined, and a call takes the one its arguments fit. Matching is by exact argument
+  types for now - an `int` is not offered to a `float` parameter, so a promotion added later can
+  only accept more programs, never reject one that compiles today. Script funcs still own their
+  name outright, and a signature already taken is still a redefinition
+
 ## [3.0.0-beta34]
 
 ### Added
