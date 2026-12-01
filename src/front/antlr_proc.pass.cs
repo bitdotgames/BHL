@@ -517,6 +517,24 @@ public partial class ANTLR_Processor
   //NOTE: a script func is defined into its scope before its signature is parsed, so at that
   //      point a name already taken looks like an overload whatever it really is. Here the
   //      signature is known, and the ones declared before this have theirs too
+  //NOTE: these loops walk a class's declarations in source order and a name may carry several
+  //      of them, so the nth declaration under a name is the nth symbol under it. Finding one
+  //      by name alone would hand every declaration the first
+  static FuncSymbolScript NthFuncNamed(List<Symbol> all, int nth)
+  {
+    int seen = 0;
+    for(int i = 0; i < all.Count; ++i)
+    {
+      if(all[i] is FuncSymbolScript fs)
+      {
+        if(seen == nth)
+          return fs;
+        ++seen;
+      }
+    }
+    return null;
+  }
+
   void CheckSignatureIsFree(FuncSymbol fs, Antlr4.Runtime.Tree.IParseTree name)
   {
     //NOTE: an override is meant to repeat its base's signature
@@ -829,6 +847,7 @@ public partial class ANTLR_Processor
     pass.class_ast = new AST_ClassDecl(pass.class_symb);
 
     //class members
+    var seen_funcs = new Dictionary<string, int>();
     var class_members = pass.class_ctx.classMember();
     for(int i = 0; i < class_members.Length; ++i)
     {
@@ -963,6 +982,7 @@ public partial class ANTLR_Processor
     pass.class_symb._resolve_only_decl_members = true;
 
     //class members
+    var seen_funcs = new Dictionary<string, int>();
     var class_members = pass.class_ctx.classMember();
     for(int i = 0; i < class_members.Length; ++i)
     {
@@ -986,7 +1006,11 @@ public partial class ANTLR_Processor
       var fd = cm.funcDecl();
       if(fd != null)
       {
-        var func_symb = pass.class_symb.members.Find(fd.NAME().GetText()) as FuncSymbolScript;
+        string fd_name = fd.NAME().GetText();
+        seen_funcs.TryGetValue(fd_name, out int fd_nth);
+        seen_funcs[fd_name] = fd_nth + 1;
+
+        var func_symb = NthFuncNamed(pass.class_symb.members.FindAll(fd_name), fd_nth);
         if(func_symb == null)
           break;
 
@@ -1105,6 +1129,7 @@ public partial class ANTLR_Processor
       return;
 
     //class methods bodies
+    var seen_bodies = new Dictionary<string, int>();
     var class_members = pass.class_ctx.classMember();
     for(int i = 0; i < class_members.Length; ++i)
     {
@@ -1115,9 +1140,16 @@ public partial class ANTLR_Processor
       {
         LSP_AddSemanticToken(fd.FUNC(), SemanticToken.Keyword);
 
-        var func_symb = pass.class_symb.Resolve(fd.NAME().GetText()) as FuncSymbol;
+        string fd_name = fd.NAME().GetText();
+        seen_bodies.TryGetValue(fd_name, out int fd_nth);
+        seen_bodies[fd_name] = fd_nth + 1;
+
+        var func_symb = (FuncSymbol)NthFuncNamed(pass.class_symb.members.FindAll(fd_name), fd_nth);
         if(func_symb == null)
           break;
+
+        //NOTE: by this phase every signature in the class is parsed
+        CheckSignatureIsFree(func_symb, fd.NAME());
 
         var func_ast = pass.class_ast.FindFuncDecl((FuncSymbolScript)func_symb);
         if(func_ast == null)

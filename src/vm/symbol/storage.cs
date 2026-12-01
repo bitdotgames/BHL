@@ -83,12 +83,8 @@ public class SymbolsStorage : marshall.IMarshallable, IEnumerable<Symbol>
 
     //NOTE: a script func is defined before its signature is parsed, so there is nothing to
     //      compare yet and nothing it could usefully refuse - ANTLR_Processor checks it once
-    //      the signature is known (CheckSignatureIsFree). Only at namespace level: the later
-    //      passes re-find a class member by name, so a second method under one name would
-    //      have its signature written onto the first
+    //      the signature is known (CheckSignatureIsFree)
     bool defer = nf is FuncSymbolScript;
-    if(defer && !(scope is Namespace))
-      return false;
 
     foreach(var other in FindAll(next.name))
     {

@@ -2275,7 +2275,7 @@ public class TestClass : BHL_TestBase
       @"already defined symbol 'getA'",
       new PlaceAssert(bhl, @"
       func int getA() {
-------^"
+---------------^"
       )
     );
   }

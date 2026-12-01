@@ -293,6 +293,58 @@ public class TestFuncOverloads : BHL_TestBase
   }
 
   [Fact]
+  public void TestScriptClassMethodsOverload()
+  {
+    string bhl = @"
+    class Foo {
+      func int twice(int v) {
+        return v * 2
+      }
+
+      func string twice(string v) {
+        return v + v
+      }
+    }
+
+    func int test_int() {
+      Foo f = new Foo
+      return f.twice(21)
+    }
+
+    func string test_str() {
+      Foo f = new Foo
+      return f.twice(""ab"")
+    }
+    ";
+
+    var vm = MakeVM(bhl);
+    Assert.Equal(42, Execute(vm, "test_int").Stack.Pop().num);
+    Assert.Equal("abab", Execute(vm, "test_str").Stack.Pop().str);
+    CommonChecks(vm);
+  }
+
+  [Fact]
+  public void TestScriptClassMethodSameSignatureTwiceIsAnError()
+  {
+    string bhl = @"
+    class Foo {
+      func int twice(int v) {
+        return v * 2
+      }
+
+      func int twice(int other) {
+        return other
+      }
+    }
+    ";
+
+    AssertError<System.Exception>(
+      delegate() { Compile(bhl); },
+      "already defined symbol 'twice'"
+    );
+  }
+
+  [Fact]
   public void TestCallMatchingNoOverloadReports()
   {
     string bhl = @"
