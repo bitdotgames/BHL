@@ -234,10 +234,8 @@ public class SymbolsStorage : marshall.IMarshallable, IEnumerable<Symbol>
       {
         var tmp = list[idx];
         tmp.scope = scope;
-        if(name2idx.ContainsKey(tmp.name))
+        if(!name2idx.TryAdd(tmp.name, idx))
           AddOverload(tmp.name, idx);
-        else
-          name2idx.Add(tmp.name, idx);
       }
     }
   }
