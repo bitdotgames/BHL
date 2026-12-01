@@ -160,7 +160,7 @@ arrAccess
   ;
 
 memberAccess
-  : DOT NAME
+  : (DOT | QDOT) NAME
   ;
 
 callArgs

@@ -509,6 +509,21 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     return curr_type;
   }
 
+  //NOTE: '?.' short circuits past the whole statement, so it has nowhere to land unless the
+  //      statement is what the chain is - an expression would need a value we refuse to invent
+  internal bool null_cond_allowed;
+
+  internal static bool HasNullCond(bhlParser.ChainExpContext chain)
+  {
+    var items = chain.chainExpItem();
+    for(int i = 0; i < items.Length; ++i)
+    {
+      if(items[i].memberAccess()?.QDOT() != null)
+        return true;
+    }
+    return false;
+  }
+
   void ProcPopNonConsumed(IType ret_type)
   {
     if(ret_type == null || ret_type == Types.Void)
@@ -524,8 +539,20 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
   {
     if(ctx.modifyOp() == null)
     {
+      bool null_cond = HasNullCond(ctx.chainExp());
+      bool prev_allowed = null_cond_allowed;
+      null_cond_allowed = true;
+
+      if(null_cond)
+        PushAST(new AST_NullCondChain(ctx.Start.Line));
+
       var ret_type = ProcFuncCallExp(ctx, ctx.chainExp());
       ProcPopNonConsumed(ret_type);
+
+      if(null_cond)
+        PopAddOptimizeAST();
+
+      null_cond_allowed = prev_allowed;
     }
     else
     {
@@ -683,7 +710,17 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     public bool variadic;
   }
 
+  //NOTE: an argument is a sub expression of the statement, so a '?.' inside one has nowhere
+  //      to short circuit to - it would skip the call it is an argument of
   void AddCallArgs(FuncSymbol func_symb, bhlParser.CallArgsContext cargs, AST_Invoke call)
+  {
+    bool prev = null_cond_allowed;
+    null_cond_allowed = false;
+    try { AddCallArgsImpl(func_symb, cargs, call); }
+    finally { null_cond_allowed = prev; }
+  }
+
+  void AddCallArgsImpl(FuncSymbol func_symb, bhlParser.CallArgsContext cargs, AST_Invoke call)
   {
     int total_args_num = func_symb.GetTotalArgsNum();
     int default_args_num = func_symb.GetDefaultArgsNum();
@@ -936,6 +973,14 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
   }
 
   void AddCallArgs(FuncSignature func_type, bhlParser.CallArgsContext cargs, AST_Invoke call)
+  {
+    bool prev = null_cond_allowed;
+    null_cond_allowed = false;
+    try { AddCallArgsImpl(func_type, cargs, call); }
+    finally { null_cond_allowed = prev; }
+  }
+
+  void AddCallArgsImpl(FuncSignature func_type, bhlParser.CallArgsContext cargs, AST_Invoke call)
   {
     var func_args = func_type.arg_types;
     var call_args_list = cargs.callArgsList();
