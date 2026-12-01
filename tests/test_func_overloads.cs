@@ -108,6 +108,30 @@ public class TestFuncOverloads : BHL_TestBase
     );
   }
 
+  //NOTE: a class resolves a member by name alone, so until that changes an overloaded method
+  //      would silently hand every call the first one - better refused than wrong
+  [Fact]
+  public void TestClassMethodsDoNotOverloadYet()
+  {
+    AssertError<SymbolError>(
+      delegate() {
+        var ts = new Types();
+        var cl = new ClassSymbolNative(new Origin(), "Foo");
+        ts.ns.Define(cl);
+
+        cl.Define(new FuncSymbolNative(new Origin(), "Bar", ts.T("int"),
+          delegate(VM.ExecState exec, FuncArgsInfo args_info) { return null; },
+          new FuncArgSymbol("v", ts.T("int"))
+        ));
+        cl.Define(new FuncSymbolNative(new Origin(), "Bar", ts.T("float"),
+          delegate(VM.ExecState exec, FuncArgsInfo args_info) { return null; },
+          new FuncArgSymbol("v", ts.T("float"))
+        ));
+      },
+      "already defined symbol 'Bar'"
+    );
+  }
+
   [Fact]
   public void TestCallMatchingNoOverloadReports()
   {
