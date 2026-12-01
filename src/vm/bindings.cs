@@ -223,6 +223,13 @@ public static class BindingsRegistry
     return scratch.TryGetBindingsVersion(name, out version);
   }
 
+  //NOTE: kept for one release so a host doesn't have to move in lockstep with the rename
+  [System.Obsolete("Renamed to EnsureRequiredBindings")]
+  public static void RegisterRequiredBindings(Types ts, ModuleLoader loader)
+  {
+    EnsureRequiredBindings(ts, loader);
+  }
+
   //NOTE: makes sure `ts` carries everything the bytecode declares as required. Anything the
   //      caller already attached itself - via Types.RegisterBindings - is only version checked,
   //      so a host that registers all of its bindings explicitly never reaches the registry and

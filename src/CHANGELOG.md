@@ -5,6 +5,13 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `BindingsRegistry.RegisterRequiredBindings` is back as an `[Obsolete]` forwarder to
+  `EnsureRequiredBindings`, which beta32 renamed without one. A host stays compilable across the
+  bump instead of moving in lockstep with it; the forwarder goes at the next major
+
 ## [3.0.0-beta33]
 
 ### Added
@@ -39,10 +46,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scan materializes metadata that is never released
 
 ### Changed
-- `BindingsRegistry.RegisterRequiredBindings` is now `EnsureRequiredBindings`: whatever `Types`
-  already carries is only version checked, and the registry is consulted only for what's left.
-  A host registering all of its bindings explicitly never triggers the scan; drivers with no
-  compile-time knowledge of the binding classes keep working as before
+- **Breaking for hosts calling it directly:** `BindingsRegistry.RegisterRequiredBindings` is now
+  `EnsureRequiredBindings`: whatever `Types` already carries is only version checked, and the
+  registry is consulted only for what's left. A host registering all of its bindings explicitly
+  never triggers the scan; drivers with no compile-time knowledge of the binding classes keep
+  working as before
 
 ## [3.0.0-beta31]
 
