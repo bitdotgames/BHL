@@ -1,5 +1,8 @@
 #define BHL_STACKTRACE
 //#define ENABLE_IL2CPP
+//BHL_IL2CPP_FUNC_PTR: dispatch through 'delegate*' under IL2CPP as everywhere else, rather
+//than the managed delegate a project pays per opcode. Opt in - it needs an IL2CPP that
+//emits calli, and the build says so outright if it does not
 //#define BHL_USE_OPCODE_SWITCH
 using System;
 using System.Collections.Generic;
@@ -327,7 +330,7 @@ public partial class VM
   //      contains its own ExecState)
   public class ExecState
   {
-#if ENABLE_IL2CPP
+#if ENABLE_IL2CPP && !BHL_IL2CPP_FUNC_PTR
     unsafe delegate void OpHandler(VM vm, ExecState exec, ref Region region, ref Frame frame, byte* bytes);
     static readonly OpHandler[] op_handlers =  new OpHandler[(int)Opcodes.MAX];
 #else
@@ -575,7 +578,7 @@ public partial class VM
     static unsafe void InitOpcodeHandlers()
     {
 #if !BHL_USE_OPCODE_SWITCH
-#if ENABLE_IL2CPP
+#if ENABLE_IL2CPP && !BHL_IL2CPP_FUNC_PTR
       op_handlers[(int)Opcodes.Add] = OpcodeAdd;
       op_handlers[(int)Opcodes.Concat] = OpcodeConcat;
       op_handlers[(int)Opcodes.Sub] = OpcodeSub;
