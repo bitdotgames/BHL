@@ -5,6 +5,13 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0-beta37]
+
+### Added
+- `BHL_IL2CPP_FUNC_PTR`: dispatch opcodes through `delegate*` under IL2CPP instead of a
+  managed delegate per opcode. Off by default - it needs an IL2CPP that emits `calli`, and
+  the build fails outright where it does not, so a project opts in and finds out at once.
+
 ## [3.0.0-beta36]
 
 ### Added
