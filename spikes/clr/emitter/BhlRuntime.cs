@@ -317,8 +317,20 @@ public static class BhlRuntime
       throw new Exception("native not found: '" + path + "'");
     }
 
+    //NOTE: a native pops its own arguments, so a stack too short here was already wrong
+    //      before this call - the name is the one piece the failure inside the shim loses
+    static void Expect(FuncSymbolNative n, uint args_bits)
+    {
+      int want = new FuncArgsInfo(args_bits).CountArgs();
+      if(exec.stack.sp < want)
+        throw new Exception("native '" + n.name + "' wants " + want +
+          " argument(s), the stack holds " + exec.stack.sp +
+          " - something over-popped before it");
+    }
+
     public static void Call(FuncSymbolNative n, uint args_bits)
     {
+      Expect(n, args_bits);
       exec.status = BHS.SUCCESS;
       var co = n.cb(exec, new FuncArgsInfo(args_bits));
       if(co != null)
@@ -328,6 +340,7 @@ public static class BhlRuntime
     //NOTE: the same call, kept so the frame can tick it to the end
     public static Coro MakeCoro(FuncSymbolNative n, uint args_bits)
     {
+      Expect(n, args_bits);
       exec.status = BHS.SUCCESS;
       return NativeCoro.Get(n.cb(exec, new FuncArgsInfo(args_bits)));
     }
