@@ -217,6 +217,22 @@ public class NativeManifest
 
       //NOTE: BHL's own builtins are native classes too, but their BHL names are deliberately
       //      not the C# ones - string.Count is Length - and the emitter knows them already
+      //NOTE: a global [BhlBind] is a public static method of the bindings' own class, in the
+      //      namespace its generated shim lives in. Found by reflection rather than declared,
+      //      the way a coroutine's class is - a rename simply is not found, and the call
+      //      falls back to the stack
+      if(s is FuncSymbolNative gfn && !gfn.attribs.HasFlag(FuncAttrib.Coro))
+      {
+        var mi = FindNativeFunc(gfn);
+        if(mi != null)
+        {
+          string ret_conv = ConvFor(gfn.GetReturnType(), mi.ReturnType);
+          m.Add(gfn.name, Kind.Func, mi.DeclaringType.FullName.Replace("+", "."), mi.Name,
+            CastsFor(mi.GetParameters()), ret_conv);
+        }
+        continue;
+      }
+
       //NOTE: a [BhlCoroutine] native is a C# class named after the BHL func - that is how the
       //      attribute works - and the generated shim sits in the same namespace as the class.
       //      Its declaring type is reachable through the binding's own callback
@@ -264,6 +280,41 @@ public class NativeManifest
         m.Add(path + "." + member.name, Kind.Member, null, member.name, casts, ret);
       }
     }
+  }
+
+  //NOTE: the shim's namespace says where to look; the binding's own arity disambiguates an
+  //      overload, and anything still ambiguous is left to the stack rather than guessed at
+  static MethodInfo FindNativeFunc(FuncSymbolNative fn)
+  {
+    var ns = fn.cb?.Method?.DeclaringType?.Namespace;
+    if(ns == null)
+      return null;
+
+    int want = fn.GetTotalArgsNum();
+
+    MethodInfo found = null;
+    foreach(var asm in AppDomain.CurrentDomain.GetAssemblies())
+    {
+      Type[] types;
+      try { types = asm.GetTypes(); }
+      catch(ReflectionTypeLoadException e) { types = e.Types; }
+
+      foreach(var t in types)
+      {
+        if(t == null || t.Namespace != ns)
+          continue;
+
+        foreach(var m in t.GetMethods(BindingFlags.Public | BindingFlags.Static))
+        {
+          if(m.Name != fn.name || m.IsGenericMethod || m.GetParameters().Length != want)
+            continue;
+          if(found != null)
+            return null;
+          found = m;
+        }
+      }
+    }
+    return found;
   }
 
   //NOTE: by the shim's namespace first, since two assemblies may both have a 'Wait'
