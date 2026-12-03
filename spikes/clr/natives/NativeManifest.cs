@@ -164,14 +164,41 @@ public class NativeManifest
   static bool HasMember(Type host, Symbol member)
   {
     if(member is FieldSymbol)
-      return host.GetField(member.name, ANY) != null || host.GetProperty(member.name, ANY) != null;
+    {
+      var ft = host.GetField(member.name, ANY)?.FieldType ??
+               host.GetProperty(member.name, ANY)?.PropertyType;
+      return ft != null && Representable(ft);
+    }
 
     var fs = member as FuncSymbol;
     int args = fs?.GetTotalArgsNum() ?? 0;
     foreach(var mi in host.GetMethods(ANY))
-      if(mi.Name == member.name && mi.GetParameters().Length == args && Fits(mi.GetParameters(), fs))
+      if(mi.Name == member.name && mi.GetParameters().Length == args &&
+         Fits(mi.GetParameters(), fs) && Shaped(mi))
         return true;
     return false;
+  }
+
+  //NOTE: a cast narrows a value where it stands, never the elements inside a collection - a
+  //      native whose shape needs one deeper than the top level goes through the stack
+  static bool Representable(Type t)
+  {
+    if(t == null || !t.IsGenericType)
+      return true;
+    foreach(var a in t.GetGenericArguments())
+      if(CastFor(a) != null || !Representable(a))
+        return false;
+    return true;
+  }
+
+  static bool Shaped(MethodInfo m)
+  {
+    if(!Representable(m.ReturnType))
+      return false;
+    foreach(var p in m.GetParameters())
+      if(!Representable(p.ParameterType))
+        return false;
+    return true;
   }
 
   //NOTE: a BHL Type argument is an IType at runtime, so a same-named native member taking
@@ -243,7 +270,7 @@ public class NativeManifest
       if(s is FuncSymbolNative gfn && !gfn.attribs.HasFlag(FuncAttrib.Coro))
       {
         var mi = FindNativeFunc(gfn);
-        if(mi != null)
+        if(mi != null && Shaped(mi))
         {
           string ret_conv = ConvFor(gfn.GetReturnType(), mi.ReturnType);
           var ps = mi.GetParameters();
@@ -306,7 +333,7 @@ public class NativeManifest
               FindSelfArg(nat.GetNativeType(), mfs,
               (member as FuncSymbolNative)?.cb?.Method?.DeclaringType?.Namespace,
               path + "." + member.name);
-            if(self != null)
+            if(self != null && Shaped(self))
             {
               var sps = self.GetParameters();
               var snames = new string[sps.Length];
