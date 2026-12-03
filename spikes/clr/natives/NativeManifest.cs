@@ -287,10 +287,33 @@ public class NativeManifest
     return false;
   }
 
+  //NOTE: a RefcList is pooled and the VM owns its life - a binding hands one out inside a Val
+  //      that retains it and returns it to the pool on release. A direct call does neither,
+  //      so the list is recycled while still in use and surfaces somewhere else entirely
+  static bool Pooled(Type t)
+  {
+    if(t == null)
+      return false;
+    if(t.IsGenericType && t.GetGenericTypeDefinition() == typeof(RefcList<>))
+      return true;
+    if(!t.IsGenericType)
+      return false;
+    foreach(var a in t.GetGenericArguments())
+      if(Pooled(a))
+        return true;
+    return false;
+  }
+
   static bool Shaped(MethodInfo m, FuncSymbol fs)
   {
     if(!Representable(m.ReturnType) || !FitsReturn(fs?.GetReturnType(), m.ReturnType))
       return false;
+
+    if(Pooled(m.ReturnType))
+      return false;
+    foreach(var p in m.GetParameters())
+      if(Pooled(p.ParameterType))
+        return false;
 
     //NOTE: a binding's default lives in its shim, so a call leaving the argument out has
     //      nothing to pass unless the C# parameter carries one of its own
