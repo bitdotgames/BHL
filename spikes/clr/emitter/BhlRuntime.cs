@@ -318,7 +318,9 @@ public static class BhlRuntime
     public static T PopStruct<T>() where T : struct
     {
       var v = exec.stack.Pop();
-      T r = ValHolder<T>.Ref(v);
+      //NOTE: a holder is how a struct usually travels, but a binding may box it into the Val
+      //      instead - which it is depends on the binding, not on the type
+      T r = v.obj is T boxed ? boxed : ValHolder<T>.Ref(v);
       v._refc?.Release();
       return r;
     }
