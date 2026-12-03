@@ -210,7 +210,14 @@ public static class BhlRuntime
     public static void PushVal(Val v) { exec.stack.Push(v); }
     public static Val PopVal() { return exec.stack.Pop(); }
 
-    public static void PushObj(object o, IType t) { exec.stack.Push(Val.NewObj(o, t)); }
+    public static void PushObj(object o, IType t)
+    {
+      //NOTE: an array pushed as a plain object skips the conversion a crossing needs
+      if(o != null && t is ArrayTypeSymbol)
+        throw new Exception("array '" + t + "' pushed as a plain object (" +
+          o.GetType().Name + ")");
+      exec.stack.Push(Val.NewObj(o, t));
+    }
 
     //NOTE: a BHL array lives in a Val as whatever its type symbol keeps there - the VM's own
     //      ValList of Vals, or the native list a binding hands over. Only the symbol knows
@@ -230,6 +237,12 @@ public static class BhlRuntime
       //NOTE: the list this side holds is already the one a binding over a C# method wants
       if(v.obj is System.Collections.Generic.IList<T> && l != null)
       {
+        //NOTE: the VM reads an array through the type's own accessors, which know one
+        //      representation - handing it another kind of list corrupts whoever reads it
+        //      next rather than failing here, so it fails here instead
+        if(l.GetType() != v.obj.GetType())
+          throw new Exception("array '" + t + "' is a " + v.obj.GetType().Name +
+            ", this side holds a " + l.GetType().Name);
         v.SetObj(l, t);
         exec.stack.Push(v);
         return;
