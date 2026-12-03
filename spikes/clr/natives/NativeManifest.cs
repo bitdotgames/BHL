@@ -324,7 +324,8 @@ public class NativeManifest
 
       foreach(var t in types)
       {
-        if(t == null || !t.IsClass || !t.IsAbstract || !t.IsSealed)
+        //NOTE: a static class, or a [BhlClass] decl - whose helpers are statics of an interface
+        if(t == null || !((t.IsClass && t.IsAbstract && t.IsSealed) || t.IsInterface))
           continue;
 
         foreach(var m in t.GetMethods(BindingFlags.Public | BindingFlags.Static))
