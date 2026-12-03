@@ -2291,8 +2291,13 @@ public class CsEmitter : AST_Visitor
       names.Add(n);
     }
 
-    Line("async " + CoroTypeOf(fs.GetReturnType()) + " " + name +
-      "(" + string.Join(", ", ps) + ")");
+    //NOTE: written where it is used rather than as a method of its own - an async lambda
+    //      cannot be a Func<Node> directly, since async wants a task like return, and
+    //      Coro.Do is the step that turns the one into the other
+    var saved_out = _out;
+    int saved_indent = _indent;
+    _out = new StringBuilder();
+    Line("CoroLite.Coro.Do(async (" + string.Join(", ", ps) + ") =>");
     Line("{");
     ++_indent;
     //NOTE: a lambda is made now and run later - BHL's fiber runs the body on its first tick,
@@ -2302,7 +2307,10 @@ public class CsEmitter : AST_Visitor
     Visit(ast.children[1]);
     CheckDrained("lambda");
     --_indent;
-    Line("}");
+    Line("})");
+    string body = _out.ToString().TrimEnd('\n');
+    _out = saved_out;
+    _indent = saved_indent;
 
     _exprs = saved_exprs;
     _expr_types = saved_expr_types;
@@ -2312,8 +2320,7 @@ public class CsEmitter : AST_Visitor
     _in_coro = was_coro;
     _ret_type = was_ret;
 
-    Push("(" + string.Join(", ", ps) + ") => " + name +
-      "(" + string.Join(", ", names) + ")", fs.signature);
+    Push("(" + string.Join(", ", ps) + ") => " + body.TrimStart(), fs.signature);
   }
 
   void EmitCoroLambda(AST_LambdaDecl ast)
