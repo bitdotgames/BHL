@@ -2466,7 +2466,16 @@ public class CsEmitter : AST_Visitor
       copied[uv.local] = cp;
     }
 
-    Line(lmb_mods + TypeOf(fs.signature) + " " + name + " = (" +
+    //NOTE: written where it is used, unless it belongs to the class body - a module level
+    //      initializer has no method to sit in
+    bool inline_lmb = _in_body;
+    var saved_out_l = _out;
+    int saved_indent_l = _indent;
+    if(inline_lmb)
+      _out = new StringBuilder();
+
+    Line((inline_lmb ? "((" + TypeOf(fs.signature) + ")((" : lmb_mods +
+      TypeOf(fs.signature) + " " + name + " = (") +
       string.Join(", ", ps) + ") =>");
     Line("{");
     ++_indent;
@@ -2506,6 +2515,17 @@ public class CsEmitter : AST_Visitor
     _ret_type = was_ret;
 
     --_indent;
+
+    if(inline_lmb)
+    {
+      Line("}))");
+      string lbody = _out.ToString().TrimEnd('\n');
+      _out = saved_out_l;
+      _indent = saved_indent_l;
+      Push(lbody.TrimStart(), fs.signature);
+      return;
+    }
+
     Line("};");
 
     Push(name, fs.signature);
