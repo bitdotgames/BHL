@@ -727,4 +727,47 @@ public class TestCLRNativeTypes : BHL_TestBase
     Assert.Equal(105, vm_res);
     Assert.Equal(vm_res, cs_res);
   }
+
+  // drm's shape: UnityEngine.Component.GetComponent(System.Type) matches the binding by name
+  // and arity, but BHL hands a type symbol to a decl taking an IType
+  [Fact]
+  public void TestTypeArgRulesOutNativeMember()
+  {
+    var ts = new Types();
+    bhl.clr_test_ns.WidgetBind.Register(ts);
+
+    var e = NativeManifest.FromTypes(ts).Find("Widget.Find");
+    Assert.Equal(NativeManifest.Kind.SelfArg, e.kind);
+    Assert.Equal(typeof(bhl.clr_test_ns.WidgetDecl).FullName, e.type);
+  }
+}
+
+namespace bhl.clr_test_ns
+{
+
+public class Widget
+{
+  public Widget Find(System.Type t) { return null; }
+}
+
+public static class WidgetDecl
+{
+  public static Widget Find(Widget self, IType t) { return null; }
+}
+
+//NOTE: in a namespace - FindSelfArg goes by the shim's, and a global class has none
+public static class WidgetBind
+{
+  public static void Register(Types ts)
+  {
+    var cl = new ClassSymbolNative(new Origin(), "Widget", typeof(Widget));
+    ts.ns.Define(cl);
+    cl.Define(new FuncSymbolNative(new Origin(), "Find", ts.T("Widget"),
+      (VM.ExecState exec, FuncArgsInfo _) => null,
+      new FuncArgSymbol("t", ts.T("Type"))
+    ));
+    cl.Setup();
+  }
+}
+
 }

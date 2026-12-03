@@ -437,6 +437,9 @@ public class NativeManifest
         {
           if(m.Name != fn.name || m.IsGenericMethod || m.GetParameters().Length != want)
             continue;
+          //NOTE: a declared pairing settles it, whatever else is in scope
+          if(ClrForOf(m) == fn.name)
+            return m;
           if(found != null)
             return null;
           found = m;
