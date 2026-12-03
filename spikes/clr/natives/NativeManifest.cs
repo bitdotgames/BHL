@@ -278,13 +278,69 @@ public class NativeManifest
         //NOTE: a binding may be named after nothing in particular - its body can be anything
         //      the host wrote. Claiming a C# member that isn't there turns a call that would
         //      have gone through the stack into one that doesn't compile
+        //NOTE: not a member of the C# type - the port calls a static taking the instance
         if(!HasMember(nat.GetNativeType(), member))
+        {
+          if(member is FuncSymbol mfs)
+          {
+            var self = FindSelfArg(nat.GetNativeType(), mfs,
+              (member as FuncSymbolNative)?.cb?.Method?.DeclaringType?.Namespace);
+            if(self != null)
+            {
+              var sps = self.GetParameters();
+              var snames = new string[sps.Length];
+              for(int i = 0; i < sps.Length; ++i)
+                snames[i] = sps[i].Name;
+              m.Add(path + "." + member.name, Kind.SelfArg,
+                self.DeclaringType.FullName.Replace("+", "."), self.Name,
+                CastsFor(sps), ConvFor(mfs.GetReturnType(), self.ReturnType), names: snames);
+            }
+          }
           continue;
+        }
 
         var casts = CastsOf(nat.GetNativeType(), member, out var ret);
         m.Add(path + "." + member.name, Kind.Member, null, member.name, casts, ret);
       }
     }
+  }
+
+  //NOTE: a member a generated port calls as a static taking the instance first - an extension
+  //      method, or a decl's own static helper. Reflection again rather than a declaration:
+  //      same name, the owning type first, and the binding's arity after it
+  static MethodInfo FindSelfArg(Type host, FuncSymbol fs, string ns)
+  {
+    if(ns == null)
+      return null;
+
+    int want = fs.GetTotalArgsNum() + 1;
+
+    MethodInfo found = null;
+    foreach(var asm in AppDomain.CurrentDomain.GetAssemblies())
+    {
+      Type[] types;
+      try { types = asm.GetTypes(); }
+      catch(ReflectionTypeLoadException e) { types = e.Types; }
+
+      foreach(var t in types)
+      {
+        if(t == null || !t.IsClass || !t.IsAbstract || !t.IsSealed)
+          continue;
+
+        foreach(var m in t.GetMethods(BindingFlags.Public | BindingFlags.Static))
+        {
+          if(m.Name != fs.name || m.IsGenericMethod)
+            continue;
+          var ps = m.GetParameters();
+          if(ps.Length != want || !ps[0].ParameterType.IsAssignableFrom(host))
+            continue;
+          if(found != null)
+            return null;
+          found = m;
+        }
+      }
+    }
+    return found;
   }
 
   //NOTE: the shim's namespace says where to look; the binding's own arity disambiguates an
