@@ -213,7 +213,7 @@ public class CsEmitter : AST_Visitor
     e._indent = 0;
     //NOTE: generated code, and a project that promotes warnings to errors would reject it
     //      over an unreferenced label or an unreachable statement the lowering leaves behind
-    e.Line("#pragma warning disable 162, 164, 219");
+    e.Line("#pragma warning disable 162, 164, 219, 1522");
     e.Line("using System;");
     e.Line("using System.Collections.Generic;");
     e.Line("public static class " + class_name);

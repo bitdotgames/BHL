@@ -161,22 +161,81 @@ public class NativeManifest
 
   //NOTE: the symbol says the member is a BHL float, never whether the C# one is a float or a
   //      double, so the narrowing can only come from the type itself
-  static bool HasMember(Type host, Symbol member)
+  static bool HasMember(Type host, Symbol member, string name)
   {
     if(member is FieldSymbol)
     {
-      var ft = host.GetField(member.name, ANY)?.FieldType ??
-               host.GetProperty(member.name, ANY)?.PropertyType;
+      var ft = host.GetField(name, ANY)?.FieldType ??
+               host.GetProperty(name, ANY)?.PropertyType;
       return ft != null && Representable(ft);
     }
 
     var fs = member as FuncSymbol;
     int args = fs?.GetTotalArgsNum() ?? 0;
     foreach(var mi in host.GetMethods(ANY))
-      if(mi.Name == member.name && mi.GetParameters().Length == args &&
-         Fits(mi.GetParameters(), fs) && Shaped(mi))
+      if(mi.Name == name && mi.GetParameters().Length == args &&
+         Fits(mi.GetParameters(), fs) && Shaped(mi, fs?.GetReturnType()))
         return true;
     return false;
+  }
+
+  const string BHL_CLASS = "BhlClassAttribute";
+  const string BHL_NATIVE = "BhlNativeAttribute";
+
+  static Dictionary<Type, Type> _decls;
+
+  //NOTE: the decl a generator read a native class from, by the type it was declared for
+  static Type DeclOf(Type host)
+  {
+    if(_decls == null)
+    {
+      _decls = new Dictionary<Type, Type>();
+      foreach(var asm in AppDomain.CurrentDomain.GetAssemblies())
+      {
+        Type[] types;
+        try { types = asm.GetTypes(); }
+        catch(ReflectionTypeLoadException e) { types = e.Types; }
+
+        foreach(var t in types)
+        {
+          if(t == null)
+            continue;
+          var h = AttrArg(CustomAttributeData.GetCustomAttributes(t), BHL_CLASS) as Type;
+          if(h != null)
+            _decls[h] = t;
+        }
+      }
+    }
+
+    Type decl;
+    return _decls.TryGetValue(host, out decl) ? decl : null;
+  }
+
+  //NOTE: a binding may rename a member - the symbol keeps the BHL name and nothing else, but
+  //      the decl says which C# one it meant
+  static string RenamedTo(Type host, string bhl_name)
+  {
+    var decl = DeclOf(host);
+    if(decl == null)
+      return null;
+
+    foreach(var mem in decl.GetMembers(ANY))
+    {
+      if(mem.Name != bhl_name)
+        continue;
+      var n = AttrArg(CustomAttributeData.GetCustomAttributes(mem), BHL_NATIVE) as string;
+      //NOTE: a rename spelled with parens is a call the decl makes, not a member to name
+      return n != null && !n.Contains("(") ? n : null;
+    }
+    return null;
+  }
+
+  static object AttrArg(IList<CustomAttributeData> attrs, string name)
+  {
+    foreach(var a in attrs)
+      if(a.AttributeType.Name == name && a.ConstructorArguments.Count > 0)
+        return a.ConstructorArguments[0].Value;
+    return null;
   }
 
   //NOTE: a cast narrows a value where it stands, never the elements inside a collection - a
@@ -191,9 +250,33 @@ public class NativeManifest
     return true;
   }
 
-  static bool Shaped(MethodInfo m)
+  //NOTE: the emitter writes a concrete List<..> for a BHL array, which an IList<..> result
+  //      does not fit - a parameter is fine, a List goes into an IList
+  static bool FitsReturn(IType bhl, Type cs)
   {
-    if(!Representable(m.ReturnType))
+    if(bhl is TupleType tup && cs.IsGenericType)
+    {
+      var items = cs.GetGenericArguments();
+      if(items.Length != tup.Count)
+        return false;
+      for(int i = 0; i < tup.Count; ++i)
+        if(!FitsReturn(tup[i].Get(), items[i]))
+          return false;
+      return true;
+    }
+
+    if(!(bhl is ArrayTypeSymbol))
+      return true;
+
+    for(var c = cs; c != null; c = c.BaseType)
+      if(c.IsGenericType && c.GetGenericTypeDefinition() == typeof(List<>))
+        return true;
+    return false;
+  }
+
+  static bool Shaped(MethodInfo m, IType ret)
+  {
+    if(!Representable(m.ReturnType) || !FitsReturn(ret, m.ReturnType))
       return false;
     foreach(var p in m.GetParameters())
       if(!Representable(p.ParameterType))
@@ -212,13 +295,13 @@ public class NativeManifest
     return true;
   }
 
-  static string[] CastsOf(Type host, Symbol member, out string ret)
+  static string[] CastsOf(Type host, Symbol member, string name, out string ret)
   {
     ret = null;
     if(member is FieldSymbol fld)
     {
-      var t = host.GetField(member.name, ANY)?.FieldType ??
-              host.GetProperty(member.name, ANY)?.PropertyType;
+      var t = host.GetField(name, ANY)?.FieldType ??
+              host.GetProperty(name, ANY)?.PropertyType;
       string c = ConvFor(fld.type.Get(), t);
       //NOTE: a field is read and written through the same C# type
       ret = c;
@@ -228,7 +311,7 @@ public class NativeManifest
     MethodInfo found = null;
     foreach(var m in host.GetMethods(ANY))
     {
-      if(m.Name != member.name)
+      if(m.Name != name)
         continue;
       //shortcut: an overloaded name is left alone, the casts would be a guess
       if(found != null)
@@ -270,7 +353,7 @@ public class NativeManifest
       if(s is FuncSymbolNative gfn && !gfn.attribs.HasFlag(FuncAttrib.Coro))
       {
         var mi = FindNativeFunc(gfn);
-        if(mi != null && Shaped(mi))
+        if(mi != null && Shaped(mi, gfn.GetReturnType()))
         {
           string ret_conv = ConvFor(gfn.GetReturnType(), mi.ReturnType);
           var ps = mi.GetParameters();
@@ -325,7 +408,12 @@ public class NativeManifest
         //      the host wrote. Claiming a C# member that isn't there turns a call that would
         //      have gone through the stack into one that doesn't compile
         //NOTE: not a member of the C# type - the port calls a static taking the instance
-        if(!HasMember(nat.GetNativeType(), member))
+        //NOTE: the C# name, which may not be the BHL one the symbol carries
+        string real = member.name;
+        if(!HasMember(nat.GetNativeType(), member, real))
+          real = RenamedTo(nat.GetNativeType(), member.name);
+
+        if(real == null || !HasMember(nat.GetNativeType(), member, real))
         {
           if(member is FuncSymbol mfs)
           {
@@ -333,7 +421,7 @@ public class NativeManifest
               FindSelfArg(nat.GetNativeType(), mfs,
               (member as FuncSymbolNative)?.cb?.Method?.DeclaringType?.Namespace,
               path + "." + member.name);
-            if(self != null && Shaped(self))
+            if(self != null && Shaped(self, mfs.GetReturnType()))
             {
               var sps = self.GetParameters();
               var snames = new string[sps.Length];
@@ -347,8 +435,8 @@ public class NativeManifest
           continue;
         }
 
-        var casts = CastsOf(nat.GetNativeType(), member, out var ret);
-        m.Add(path + "." + member.name, Kind.Member, null, member.name, casts, ret);
+        var casts = CastsOf(nat.GetNativeType(), member, real, out var ret);
+        m.Add(path + "." + member.name, Kind.Member, null, real, casts, ret);
       }
     }
   }
