@@ -2295,6 +2295,10 @@ public class CsEmitter : AST_Visitor
       "(" + string.Join(", ", ps) + ")");
     Line("{");
     ++_indent;
+    //NOTE: a lambda is made now and run later - BHL's fiber runs the body on its first tick,
+    //      where an async method runs to its first await the moment it is called. The yield
+    //      is what puts the body back on the tick BHL would have run it on
+    Line("await CoroLite.Coro.Yield();");
     Visit(ast.children[1]);
     CheckDrained("lambda");
     --_indent;
@@ -3752,6 +3756,10 @@ public class CsEmitter : AST_Visitor
       Line("async CoroLite.Coro " + fn + "()");
       Line("{");
       ++_indent;
+      //NOTE: a branch is made where Paral is built and run when Paral first ticks it - an
+      //      async method would run to its first await at the call instead, which is a step
+      //      ahead of where BHL has it, and for 'paral' a branch BHL never reaches at all
+      Line("await CoroLite.Coro.Yield();");
       Visit(ast.children[i]);
       --_indent;
       Line("}");
