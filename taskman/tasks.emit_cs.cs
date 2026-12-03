@@ -20,6 +20,7 @@ public static partial class Tasks
     public string cls = "BhlScript";
     public string manifest = "";
     public CsEmitter.Style style = CsEmitter.Style.Frames;
+    public List<string> stack = new List<string>();
   }
 
   //collects the ASTs of the modules whose file matches, and leaves the rest alone
@@ -58,6 +59,11 @@ public static partial class Tasks
       { "manifest=", "native_manifest.json: what each native symbol is in C#", v => a.manifest = v },
       { "style=", "frames (default) or async - CoroLite's own shape", v =>
         a.style = v == "async" ? CsEmitter.Style.Async : CsEmitter.Style.Frames },
+      //NOTE: regenerating the manifest means a Unity round trip, so which natives cannot be
+      //      called direct is said here too - a name a compile error named goes in and the
+      //      next emit routes it through the stack
+      { "stack=", "call this native through the stack (repeatable, or a file of names)",
+        v => { if(File.Exists(v)) a.stack.AddRange(File.ReadAllLines(v)); else a.stack.Add(v); } },
     };
     var extra = opts.Parse(args);
 
@@ -103,7 +109,18 @@ public static partial class Tasks
     if(!string.IsNullOrEmpty(a.manifest))
     {
       manifest = NativeManifest.FromJson(File.ReadAllText(a.manifest));
-      Console.Error.WriteLine($"manifest: {manifest.entries.Count} entries");
+
+      var stacked = new HashSet<string>();
+      foreach(var n in a.stack)
+      {
+        string t = n.Trim();
+        if(t.Length > 0 && !t.StartsWith("#"))
+          stacked.Add(t);
+      }
+      int dropped = manifest.entries.RemoveAll(e => stacked.Contains(e.bhl));
+
+      Console.Error.WriteLine($"manifest: {manifest.entries.Count} entries" +
+        (dropped > 0 ? $" ({dropped} sent to the stack)" : ""));
     }
 
     string cs = CsEmitter.Emit(collector.taken, a.cls, manifest, style: a.style);

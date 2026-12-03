@@ -3823,12 +3823,14 @@ public class CsEmitter : AST_Visitor
         throw new NotSupported("a return or break out of a paral branch");
     }
 
-    var names = new List<string>();
+    var branches = new List<string>();
     for(int i = 0; i < ast.children.Count; ++i)
     {
-      string fn = "__pb" + (_tmp++);
-      names.Add(fn);
-      Line("async CoroLite.Coro " + fn + "()");
+      var saved_out_b = _out;
+      int saved_indent_b = _indent;
+      _out = new StringBuilder();
+
+      Line("CoroLite.Coro.Do(async () =>");
       Line("{");
       ++_indent;
       //NOTE: a branch is made where Paral is built and run when Paral first ticks it - an
@@ -3837,15 +3839,16 @@ public class CsEmitter : AST_Visitor
       Line("await CoroLite.Coro.Yield();");
       Visit(ast.children[i]);
       --_indent;
-      Line("}");
+      Line("})");
+
+      string b = _out.ToString().TrimEnd('\n');
+      _out = saved_out_b;
+      _indent = saved_indent_b;
+      branches.Add(b.TrimStart());
     }
 
-    var calls = new List<string>();
-    foreach(var n in names)
-      calls.Add(n + "()");
-
     Line("await CoroLite.Paral." + (first_wins ? "Any" : "All") +
-      "(" + string.Join(", ", calls) + ");");
+      "(" + string.Join(", ", branches) + ");");
   }
   //NOTE: each branch is a frame of its own, reaching the enclosing locals through __p. The
   //      driver is written out inline - a shared one would need an array per run
