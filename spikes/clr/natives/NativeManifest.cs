@@ -138,6 +138,10 @@ public class NativeManifest
   //NOTE: a cast, or a conversion named with a leading '@' where no cast would do
   public const string TO_TYPE = "@type";
 
+  //NOTE: a coro native whose Init wants the VM's state - the generated code has one of its
+  //      own to hand it, the rest need no VM at all
+  public const string THE_EXEC = "@exec";
+
   static string ConvFor(IType bhl, Type cs)
   {
     if(cs == null)
@@ -418,10 +422,12 @@ public class NativeManifest
           if(init != null)
           {
             var ips = init.GetParameters();
-            icasts = CastsFor(ips);
+            icasts = CastsFor(ips) ?? new string[ips.Length];
             inames = new string[ips.Length];
             for(int i = 0; i < ips.Length; ++i)
               inames[i] = ips[i].Name;
+            if(ips.Length > 0 && ips[0].ParameterType == typeof(VM.ExecState))
+              icasts[0] = THE_EXEC;
           }
 
           //NOTE: 'bool Exec()' or 'bool Exec(out T)' - the second is one that returns
@@ -630,7 +636,9 @@ public class NativeManifest
       if(mi.Name != "Init")
         continue;
       var ps = mi.GetParameters();
-      if(ps.Length == 2 && ps[0].ParameterType == typeof(VM.ExecState))
+      //NOTE: the shim's own, which pops the arguments off the stack rather than taking them
+      if(ps.Length == 2 && ps[0].ParameterType == typeof(VM.ExecState) &&
+         ps[1].ParameterType == typeof(FuncArgsInfo))
         continue;
       return mi;
     }

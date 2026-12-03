@@ -2682,6 +2682,44 @@ public class CsEmitter : AST_Visitor
 
   //NOTE: a coro native has no frame class of its own - the VM's coroutine is ticked through
   //      the borrowed ExecState and leaves its result on the stack like any other native
+  //NOTE: the native as a plain object - Init takes the arguments it would have popped,
+  //      Exec says whether it is still running and hands a value back through an out,
+  //      Cleanup ends it. The yield between ticks is the only CoroLite in sight
+  void EmitNativeCoroDirect(FuncSymbolNative nfs, uint cargs_bits, NativeManifest.Entry e)
+  {
+    //NOTE: Init may want the VM's state first, which shifts every cast by one - the same
+    //      offset a self-first native has
+    bool wants_exec = e.casts != null && e.casts.Length > 0 &&
+      e.casts[0] == NativeManifest.THE_EXEC;
+
+    var call = new List<string>(Narrow(CollectArgs(nfs, cargs_bits), e, wants_exec ? 1 : 0));
+    if(wants_exec)
+      call.Insert(0, RT + ".Natives.exec");
+
+    string co = "__nc" + (_tmp++);
+    Line("var " + co + " = new " + e.type + "();");
+    Line(co + ".Init(" + string.Join(", ", call) + ");");
+
+    if(e.ret == null)
+    {
+      Line("while(" + co + ".Exec())");
+      ++_indent;
+      Line("await CoroLite.Coro.Yield();");
+      --_indent;
+      Line(co + ".Cleanup();");
+      return;
+    }
+
+    string res = "__nr" + (_tmp++);
+    Line(e.ret + " " + res + ";");
+    Line("while(" + co + ".Exec(out " + res + "))");
+    ++_indent;
+    Line("await CoroLite.Coro.Yield();");
+    --_indent;
+    Line(co + ".Cleanup();");
+    Push(res);
+  }
+
   void EmitNativeCoro(FuncSymbolNative nfs, uint cargs_bits)
   {
     //NOTE: the driver is a Node, so awaiting it is all the stepping there is to do
@@ -3595,6 +3633,16 @@ public class CsEmitter : AST_Visitor
         PushTuple(call, ftup);
       else
         Push(AsBhl(nfs.GetReturnType(), call, mi.ret != null));
+      return;
+    }
+
+    //NOTE: a [BhlCoroutine] is Init/Exec/Cleanup in C# - driving it that way needs no VM,
+    //      no stack and no symbol, which is the whole point of a port
+    var co_mi = _manifest?.Find(nfs.name);
+    if(Async && _in_coro && co_mi != null &&
+       co_mi.KindOrDefault == NativeManifest.Kind.Coro && co_mi.names != null)
+    {
+      EmitNativeCoroDirect(nfs, cargs_bits, co_mi);
       return;
     }
 
