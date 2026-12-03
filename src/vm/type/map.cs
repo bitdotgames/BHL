@@ -264,7 +264,7 @@ public class GenericMapTypeSymbol : MapTypeSymbol, IEquatable<GenericMapTypeSymb
   {
     var dict = map.obj as ValMap;
     if(map.obj != null && dict == null)
-      throw new Exception("Not a ValMap: " + map.obj.GetType().Name);
+      throw new Exception("Not a ValMap: " + map.obj.GetType() + " under " + map.type);
     return dict;
   }
 

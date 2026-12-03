@@ -212,7 +212,9 @@ public class GenericArrayTypeSymbol :
   {
     var lst = arr.obj as ValList;
     if(arr.obj != null && lst == null)
-      throw new Exception("Not a ValList: " + arr.obj.GetType().Name);
+      //NOTE: the symbol it sits under too - a native list is a list of its own under a name
+      //      of its own, and the pair is what says which side got it wrong
+      throw new Exception("Not a ValList: " + arr.obj.GetType() + " under " + arr.type);
     return lst;
   }
 
