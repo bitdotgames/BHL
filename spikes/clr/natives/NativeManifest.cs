@@ -227,8 +227,13 @@ public class NativeManifest
         if(mi != null)
         {
           string ret_conv = ConvFor(gfn.GetReturnType(), mi.ReturnType);
+          var ps = mi.GetParameters();
+          //NOTE: the C# parameter names, so a call that leaves a default out can name the rest
+          var names = new string[ps.Length];
+          for(int i = 0; i < ps.Length; ++i)
+            names[i] = ps[i].Name;
           m.Add(gfn.name, Kind.Func, mi.DeclaringType.FullName.Replace("+", "."), mi.Name,
-            CastsFor(mi.GetParameters()), ret_conv);
+            CastsFor(ps), ret_conv, names: names);
         }
         continue;
       }
