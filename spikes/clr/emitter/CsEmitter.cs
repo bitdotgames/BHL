@@ -298,7 +298,9 @@ public class CsEmitter : AST_Visitor
     e._indent = 0;
     //NOTE: generated code, and a project that promotes warnings to errors would reject it
     //      over an unreferenced label or an unreachable statement the lowering leaves behind
-    e.Line("#pragma warning disable 162, 164, 219, 1522");
+    //NOTE: 1998 is a coro func that never yields - legal in BHL, and the async style says
+    //      so with a method that has no await in it
+    e.Line("#pragma warning disable 162, 164, 219, 1522, 1998");
     e.Line("using System;");
     e.Line("using System.Collections.Generic;");
     //NOTE: partial so a module left in BHL can have its funcs supplied by hand
@@ -3421,8 +3423,35 @@ public class CsEmitter : AST_Visitor
       //NOTE: a coro func is awaited, which is all a coro call is in this style
       if(Async)
       {
-        string acall = "await " + FnName(fs) + "(" + string.Join(", ", args) + ")";
         var art = fs.GetReturnType();
+
+        //NOTE: a callee that fell back is a frame, not an async coro - it is a node all the
+        //      same, so awaiting it steps it, but its value comes off the frame
+        if(_frames_funcs.Contains(fs))
+        {
+          string fr = "__f" + (_tmp++);
+          Line("var " + fr + " = " + FnName(fs) + "(" +
+            string.Join(", ", args.Concat(new string[] { "__ret: null" })) + ");");
+          Line("await " + fr + ";");
+          if(art == Types.Void)
+          {
+            Line(fr + ".Dispose();");
+            return;
+          }
+          string fv = "__v" + (_tmp++);
+          Line("var " + fv + " = " + CoroResult(art, fr, true) + ";");
+          Line(fr + ".Dispose();");
+          if(art is TupleType ftup)
+          {
+            for(int i = ftup.Count; i-- > 0;)
+              Push(fv + ".Item" + (i + 1));
+            return;
+          }
+          Push(fv);
+          return;
+        }
+
+        string acall = "await " + FnName(fs) + "(" + string.Join(", ", args) + ")";
         if(art == Types.Void)
         {
           Line(acall + ";");
