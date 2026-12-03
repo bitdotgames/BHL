@@ -3155,6 +3155,12 @@ public class CsEmitter : AST_Visitor
       if(_sm == null)
         throw new NotSupported("calling a coro from a plain func");
 
+      //NOTE: a [BhlCoroutine] native has no frame of ours to step - driving one means its
+      //      own Init/Exec/Cleanup, and which C# class that is only the bindings generator
+      //      knows (NativeManifest.Kind.Coro)
+      if(!_sm_cls.ContainsKey(fs))
+        throw new NotSupported("a call to the native coro '" + fs.name + "'");
+
       //NOTE: the callee's frame class is known, so this steps it without going through
       //      IEnumerator and reads its result off the frame - no Ret in sight
       string co = SMField(_sm_cls[fs], "__co" + (_tmp++), null, false);

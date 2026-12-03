@@ -40,6 +40,27 @@ public class TestCLRValSeam : BHL_TestBase
   }
 
   [Fact]
+  public void DumpFibSeam()
+  {
+    string bhl = @"
+    func int fib(int x) {
+      if(x == 0) {
+        return 0
+      } else {
+        if(x == 1) {
+          return 1
+        } else {
+          return fib(x - 1) + fib(x - 2)
+        }
+      }
+    }
+    ";
+    var ts = new Types();
+    var res = Parse(bhl, ts, throw_errors: true).result;
+    System.Console.WriteLine(CsEmitter.Emit(res.ast, "BhlScript", res.module.ns, vm_seam: true));
+  }
+
+  [Fact]
   public void TestScalarsCrossTheSeam()
   {
     string bhl = @"

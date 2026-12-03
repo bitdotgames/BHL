@@ -11,6 +11,9 @@
   <ItemGroup>
     <Compile Include="bhl.cs" />
     <Compile Include="taskman\*.cs" />
+    <!-- spikes/clr: the emit_cs task writes C# with it -->
+    <Compile Include="spikes\clr\emitter\*.cs" />
+    <Compile Include="spikes\clr\natives\NativeManifest.cs" />
   </ItemGroup>
 
   <ItemGroup>

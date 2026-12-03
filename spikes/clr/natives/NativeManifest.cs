@@ -217,17 +217,25 @@ public class NativeManifest
 
       //NOTE: BHL's own builtins are native classes too, but their BHL names are deliberately
       //      not the C# ones - string.Count is Length - and the emitter knows them already
-      if(!(s is ClassSymbolNative cl) || cl.GetNativeType() == null ||
-         cl is StringSymbol || cl is ArrayTypeSymbol || cl is MapTypeSymbol)
+      //NOTE: a native interface is a type to the emitter the same way a native class is
+      //NOTE: tested on the symbol rather than on a cast - which of these are native classes
+      //      differs between bhl versions, and a cast that cannot match is a compile error
+      if(!(s is ClassSymbolNative) && !(s is InterfaceSymbolNative))
+        continue;
+      if(!(s is INativeType nat) || nat.GetNativeType() == null ||
+         s is StringSymbol || s is ArrayTypeSymbol || s is MapTypeSymbol)
         continue;
 
-      string path = ScopeExtensions.GetFullTypePath((Symbol)cl).ToString();
-      m.Add(path, Kind.Type, cl.GetNativeType().FullName.Replace("+", "."), null,
-        val_type: cl.GetNativeType().IsValueType);
+      string path = ScopeExtensions.GetFullTypePath((Symbol)s).ToString();
+      m.Add(path, Kind.Type, nat.GetNativeType().FullName.Replace("+", "."), null,
+        val_type: nat.GetNativeType().IsValueType);
+
+      if(!(s is IEnumerable<Symbol> members_of))
+        continue;
 
       //shortcut: a member keeps the name it was bound under, which a generator renaming one
       //          would have to correct - the symbol doesn't record what it renamed
-      foreach(var member in cl)
+      foreach(var member in members_of)
       {
         if(!(member is FuncSymbolNative || member is FieldSymbol))
           continue;
@@ -235,10 +243,10 @@ public class NativeManifest
         //NOTE: a binding may be named after nothing in particular - its body can be anything
         //      the host wrote. Claiming a C# member that isn't there turns a call that would
         //      have gone through the stack into one that doesn't compile
-        if(!HasMember(cl.GetNativeType(), member))
+        if(!HasMember(nat.GetNativeType(), member))
           continue;
 
-        var casts = CastsOf(cl.GetNativeType(), member, out var ret);
+        var casts = CastsOf(nat.GetNativeType(), member, out var ret);
         m.Add(path + "." + member.name, Kind.Member, null, member.name, casts, ret);
       }
     }
