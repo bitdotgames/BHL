@@ -66,6 +66,13 @@ public static class BhlRuntime
   {
     [ThreadStatic]
     public static T head;
+
+    //NOTE: a run leaves its unfinished state machines pooled, holding the sim and the VM it
+    //      ran against - the next run must not be handed one of those
+    static CoroPool()
+    {
+      Natives.OnReset += () => head = null;
+    }
   }
 
   //NOTE: a plain method may implement a coro one - BHL allows it - and the caller still
@@ -373,9 +380,14 @@ public static class BhlRuntime
     //NOTE: one static stack serves every generated script, so a script that throws between
     //      pushing its arguments and the call leaves them there and every later one reads
     //      another script's values - cleared where a run starts, so a failure stays its own
+    //NOTE: every CoroPool<T> hooks this on first use, which is the only way to reach them
+    //      all - each closed generic type has a pool of its own
+    public static event Action OnReset;
+
     public static void Reset(VM vm)
     {
       exec.vm = vm;
+      OnReset?.Invoke();
       while(exec.stack.sp > 0)
       {
         var v = exec.stack.Pop();
