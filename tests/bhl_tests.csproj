@@ -29,6 +29,10 @@
     <Compile Include="..\spikes\clr\emitter\*.cs"/>
     <Compile Include="..\spikes\clr\natives\*.cs"/>
   </ItemGroup>
+  <ItemGroup>
+    <!-- the spike's generated frames are CoroLite nodes -->
+    <ProjectReference Include="..\..\CoroLite\CoroLite.csproj" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\src\front\bhl_front.csproj"/>

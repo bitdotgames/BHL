@@ -15,6 +15,10 @@
     <Compile Include="spikes\clr\emitter\*.cs" />
     <Compile Include="spikes\clr\natives\NativeManifest.cs" />
   </ItemGroup>
+  <!-- the spike emits CoroLite coroutines; needs a sibling checkout of the CoroLite repo -->
+  <ItemGroup>
+    <ProjectReference Include="..\CoroLite\CoroLite.csproj" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="src\front\bhl_front.csproj" />

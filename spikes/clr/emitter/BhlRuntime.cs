@@ -19,9 +19,20 @@ public static class BhlRuntime
   }
 
   //NOTE: what a generated state machine derives from - it's an IEnumerator<Tick> so it drops
-  //      into the same drive loops wherever one is stepped
-  public abstract class Coro : IEnumerator<Tick>
+  //      into the same drive loops wherever one is stepped, and a CoroLite.Node so whatever
+  //      drives a CoroLite coro drives one of these too. The two agree on what a step is:
+  //      Tick and MoveNext both say 'still running', Release and Dispose both pool it
+  public abstract class Coro : CoroLite.Node, IEnumerator<Tick>
   {
+    public override bool Tick() { return MoveNext(); }
+
+    //NOTE: a generated frame is stepped by a driver, never awaited - and an awaiter reading
+    //      false simply parks and steps it, which is what it would do anyway
+    public override bool Done { get { return false; } }
+
+    public override void Release() { Dispose(); }
+    public override void Cancel() { Dispose(); }
+
     //NOTE: the result lives on the frame. It's here rather than on the generated class so a
     //      caller holding a Coro - a virtual or interface coro method - can still read it
     public double __val;
