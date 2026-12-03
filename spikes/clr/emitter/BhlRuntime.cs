@@ -257,10 +257,15 @@ public static class BhlRuntime
       var v = exec.stack.Pop();
       //NOTE: the binding kept a list of the very type this side has - no crossing to do, and
       //      keeping it is what makes a native handing an array back alias, as the VM does
+      //shortcut: a pooled one is copied instead - the Val going away returns it to the pool
+      //          and whoever gets it next is using the same object, so the alias cannot be
+      //          kept. Upgrade when a script needs to write through a native's array
       if(v.obj is System.Collections.Generic.List<T> same)
       {
+        var res_same = v._refc == null
+          ? same : new System.Collections.Generic.List<T>(same);
         v._refc?.Release();
-        return same;
+        return res_same;
       }
       var arr = (ArrayTypeSymbol)t;
       int n = v.obj == null ? 0 : arr.ArrCount(v);
