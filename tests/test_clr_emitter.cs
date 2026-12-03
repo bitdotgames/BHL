@@ -1790,6 +1790,115 @@ public class TestCLREmitter : BHL_TestBase
 
   //NOTE: what the slice refuses, so the boundary is explicit rather than a mystery crash
   //NOTE: coro scripts are compared by what they trace, the way the VM tests assert
+  //NOTE: the same comparison against the async style - what a hand written CoroLite port
+  //      would look like, rather than a frame the emitter steps itself
+  void AssertSameTraceAsync(string bhl, string func_name)
+  {
+    var cs_log = new StringBuilder();
+    var parse_ts = new Types();
+    BindTrace(parse_ts, cs_log);
+    var res = Parse(bhl, parse_ts).result;
+
+    var vm_log = new StringBuilder();
+    var vm = MakeVM(bhl, ts => BindTrace(ts, vm_log));
+    var vm_fb = Execute(vm, func_name);
+    double vm_res = vm_fb.Stack.sp > 0 ? vm_fb.Stack.Pop().num : 0;
+    CommonChecks(vm);
+
+    var src = CsEmitter.Emit(res.ast, "BhlScript", res.module.ns,
+      style: CsEmitter.Style.Async);
+    if(System.Environment.GetEnvironmentVariable("DUMP_ASYNC") != null)
+      System.Console.WriteLine(src);
+    var gen = CompileCs(src).GetType("BhlScript");
+    BindNatives(gen, parse_ts);
+
+    double cs_res = 0;
+    var node = gen.GetMethod(func_name).Invoke(null, new object[0]);
+    if(node is CoroLite.Coro<long> cl)
+      cs_res = cl.Drain();
+    else
+    {
+      var n = (CoroLite.Node)node;
+      int guard = 0;
+      while(n.Tick())
+      {
+        if(++guard > 100000)
+          throw new Exception("the generated coro never finished");
+      }
+    }
+
+    Assert.True(vm_log.ToString() == cs_log.ToString(),
+      $"VM traced '{vm_log}', generated C# traced '{cs_log}'\n--- generated ---\n{src}");
+    Assert.True(vm_res == cs_res,
+      $"VM returned {vm_res}, generated C# returned {cs_res}\n--- generated ---\n{src}");
+  }
+
+  [Fact]
+  public void TestAsyncStyleYields()
+  {
+    AssertSameTraceAsync(@"
+    coro func int inner(int n) {
+      trace(""a;"")
+      yield()
+      trace(""b;"")
+      return n*2
+    }
+
+    coro func int test() {
+      trace(""s;"")
+      int r = yield inner(21)
+      trace(""e;"")
+      return r
+    }
+    ", "test");
+  }
+
+  [Fact]
+  public void TestAsyncStyleParalAllAndDefer()
+  {
+    AssertSameTraceAsync(@"
+    coro func slow(string tag, int n) {
+      defer { trace(""~"" + tag + "";"") }
+      for(int i = 0; i < n; i++) {
+        trace(tag + "";"")
+        yield()
+      }
+    }
+
+    coro func int test() {
+      defer { trace(""~t;"") }
+      paral_all {
+        yield slow(""a"", 2)
+        yield slow(""b"", 3)
+      }
+      trace(""done;"")
+      return 7
+    }
+    ", "test");
+  }
+
+  [Fact]
+  public void TestAsyncStyleParalFirstWins()
+  {
+    AssertSameTraceAsync(@"
+    coro func slow(string tag, int n) {
+      for(int i = 0; i < n; i++) {
+        trace(tag + "";"")
+        yield()
+      }
+    }
+
+    coro func int test() {
+      paral {
+        yield slow(""a"", 5)
+        yield slow(""b"", 2)
+      }
+      trace(""after;"")
+      return 1
+    }
+    ", "test");
+  }
+
   void AssertSameTrace(string bhl, string func_name)
   {
     //NOTE: the AST has to be built with the same bindings the VM gets, or unresolved calls

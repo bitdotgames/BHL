@@ -163,21 +163,29 @@ public class CsEmitter : AST_Visitor
 
   const string RT = "bhl.spike.clr.BhlRuntime";
 
+  //NOTE: Frames lowers a coro func the way the VM does - a pooled frame with an instruction
+  //      pointer. Async writes the CoroLite a hand would: 'async Coro', await, Paral, Defer
+  public enum Style { Frames, Async }
+
+  Style _style = Style.Frames;
+
   public static string Emit(AST_Module ast, string class_name = "BhlScript", Namespace ns = null,
-    NativeManifest manifest = null, bool vm_seam = false)
+    NativeManifest manifest = null, bool vm_seam = false, Style style = Style.Frames)
   {
-    return Emit(new[] { (ast, ns) }, class_name, manifest, vm_seam);
+    return Emit(new[] { (ast, ns) }, class_name, manifest, vm_seam, style);
   }
 
   //shortcut: every module lands in one class, so imports need no qualification but two modules
   //          may not share a name, upgrade to a class per module when they must
   public static string Emit(IEnumerable<(AST_Module ast, Namespace ns)> modules,
-    string class_name = "BhlScript", NativeManifest manifest = null, bool vm_seam = false)
+    string class_name = "BhlScript", NativeManifest manifest = null, bool vm_seam = false,
+    Style style = Style.Frames)
   {
     var e = new CsEmitter();
     e._outer_cls = class_name;
     e._manifest = manifest;
     e._vm_seam = vm_seam;
+    e._style = style;
 
     foreach(var m in modules)
       e.PlanCoroSMs(m.ast);
@@ -420,6 +428,13 @@ public class CsEmitter : AST_Visitor
       return null;
     var kv = (en.Resolve("Current") as FuncSymbol)?.GetReturnType() as TupleType;
     return kv != null && kv.Count == 2 ? kv : null;
+  }
+
+  //NOTE: what a coro func is in C# - CoroLite's own awaitable, carrying the value if any
+  string CoroTypeOf(IType t)
+  {
+    return t == null || t == Types.Void
+      ? "CoroLite.Coro" : "CoroLite.Coro<" + TypeOf(t) + ">";
   }
 
   string TypeOf(IType t)
@@ -980,6 +995,25 @@ public class CsEmitter : AST_Visitor
         return;
       }
 
+      //NOTE: a finally never runs for a coro that was cancelled - the state machine is
+      //      simply dropped - so a defer belongs to the coro, which is what Coro.Defer is
+      //shortcut: it runs when the coro ends rather than when this block does, which differs
+      //          only for a defer nested inside one; upgrade when a script needs that
+      if(_style == Style.Async && _in_coro)
+      {
+        Line("CoroLite.Coro.Defer(() =>");
+        Line("{");
+        ++_indent;
+        bool was_in_defer_a = _in_defer;
+        _in_defer = true;
+        VisitChildren(def);
+        _in_defer = was_in_defer_a;
+        --_indent;
+        Line("});");
+        EmitBlockFrom(ast, i + 1);
+        return;
+      }
+
       Line("try");
       Line("{");
       ++_indent;
@@ -1047,6 +1081,34 @@ public class CsEmitter : AST_Visitor
       else
         mods = "public ";
     }
+    //NOTE: an async coro func is a C# method like any other - the value comes back as the
+    //      Coro's own result, so there is no __ret and no frame class
+    if(_in_coro && _style == Style.Async)
+    {
+      Line(mods + "async " + CoroTypeOf(fs.GetReturnType()) + " " +
+           (_in_method ? MethodName(fs) : FnName(fs)) +
+           "(" + string.Join(", ", args) + ")");
+      Line("{");
+      ++_indent;
+      _locals.Clear();
+      _local_names.Clear();
+      for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
+        DeclareLocal(fs.TryGetArg(i));
+      OpenHolder(ast.children[1]);
+      bool was_body_a = _in_body;
+      _in_body = true;
+      Visit(ast.children[1]);
+      _in_body = was_body_a;
+      CheckDrained(fs.name);
+      CloseHolder();
+      --_indent;
+      Line("}");
+      FlushPending();
+      _in_coro = was_coro;
+      _ret_type = was_ret;
+      return;
+    }
+
     if(_in_coro)
     {
       //NOTE: the value leaves through __ret, a frame can't return one. It takes a default
@@ -1642,6 +1704,12 @@ public class CsEmitter : AST_Visitor
 
   public override void DoVisit(AST_Yield ast)
   {
+    if(_style == Style.Async)
+    {
+      Line("await CoroLite.Coro.Yield();");
+      return;
+    }
+
     if(_sm == null)
       throw new NotSupported("yield outside a coro func");
 
@@ -3168,6 +3236,22 @@ public class CsEmitter : AST_Visitor
 
     if(fs.attribs.HasFlag(FuncAttrib.Coro))
     {
+      //NOTE: a coro func is awaited, which is all a coro call is in this style
+      if(_style == Style.Async)
+      {
+        string acall = "await " + FnName(fs) + "(" + string.Join(", ", args) + ")";
+        var art = fs.GetReturnType();
+        if(art == Types.Void)
+          Line(acall + ";");
+        else
+        {
+          string av = "__v" + (_tmp++);
+          Line("var " + av + " = " + acall + ";");
+          Push(av);
+        }
+        return;
+      }
+
       if(_sm == null)
         throw new NotSupported("calling a coro from a plain func");
 
@@ -3389,9 +3473,53 @@ public class CsEmitter : AST_Visitor
 
   void EmitParal(AST_Tree ast, bool first_wins)
   {
+    if(_style == Style.Async)
+    {
+      EmitParalAsync(ast, first_wins);
+      return;
+    }
+
     if(_sm == null)
       throw new NotSupported("paral outside a coro func");
     EmitParalSM(ast, first_wins);
+  }
+
+  //NOTE: a branch is a local async func, which captures the enclosing locals the way a
+  //      branch frame reached them through __p - and Paral is what composes them
+  void EmitParalAsync(AST_Tree ast, bool first_wins)
+  {
+    if(!_in_coro)
+      throw new NotSupported("paral outside a coro func");
+
+    //NOTE: a return leaves the branch, never the func it is written in - which is what BHL
+    //      means by it. Nothing in the corpus does this, and guessing would be worse
+    foreach(var ch in ast.children)
+    {
+      if(Contains(ch, n => n is AST_Return))
+        throw new NotSupported("a return out of a paral branch");
+      if(Contains(ch, n => n is AST_Break))
+        throw new NotSupported("a break out of a paral branch");
+    }
+
+    var names = new List<string>();
+    for(int i = 0; i < ast.children.Count; ++i)
+    {
+      string fn = "__pb" + (_tmp++);
+      names.Add(fn);
+      Line("async CoroLite.Coro " + fn + "()");
+      Line("{");
+      ++_indent;
+      Visit(ast.children[i]);
+      --_indent;
+      Line("}");
+    }
+
+    var calls = new List<string>();
+    foreach(var n in names)
+      calls.Add(n + "()");
+
+    Line("await CoroLite.Paral." + (first_wins ? "Any" : "All") +
+      "(" + string.Join(", ", calls) + ");");
   }
   //NOTE: each branch is a frame of its own, reaching the enclosing locals through __p. The
   //      driver is written out inline - a shared one would need an array per run
