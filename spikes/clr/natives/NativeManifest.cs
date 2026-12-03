@@ -166,11 +166,23 @@ public class NativeManifest
     if(member is FieldSymbol)
       return host.GetField(member.name, ANY) != null || host.GetProperty(member.name, ANY) != null;
 
-    int args = (member as FuncSymbol)?.GetTotalArgsNum() ?? 0;
+    var fs = member as FuncSymbol;
+    int args = fs?.GetTotalArgsNum() ?? 0;
     foreach(var mi in host.GetMethods(ANY))
-      if(mi.Name == member.name && mi.GetParameters().Length == args)
+      if(mi.Name == member.name && mi.GetParameters().Length == args && Fits(mi.GetParameters(), fs))
         return true;
     return false;
+  }
+
+  //NOTE: a BHL Type argument is an IType at runtime, so a same-named native member taking
+  //      anything else is a different method - the binding calls a decl taking the symbol
+  static bool Fits(ParameterInfo[] ps, FuncSymbol fs)
+  {
+    for(int i = 0; i < ps.Length; ++i)
+      if(fs.signature.arg_types[i].Get() == Types.Type &&
+         !typeof(IType).IsAssignableFrom(ps[i].ParameterType))
+        return false;
+    return true;
   }
 
   static string[] CastsOf(Type host, Symbol member, out string ret)
