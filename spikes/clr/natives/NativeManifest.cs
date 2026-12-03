@@ -283,7 +283,8 @@ public class NativeManifest
         {
           if(member is FuncSymbol mfs)
           {
-            var self = FindSelfArg(nat.GetNativeType(), mfs,
+            var self = FindDeclared(path + "." + member.name) ??
+              FindSelfArg(nat.GetNativeType(), mfs,
               (member as FuncSymbolNative)?.cb?.Method?.DeclaringType?.Namespace,
               path + "." + member.name);
             if(self != null)
@@ -304,6 +305,31 @@ public class NativeManifest
         m.Add(path + "." + member.name, Kind.Member, null, member.name, casts, ret);
       }
     }
+  }
+
+  //NOTE: a declared pairing is authoritative - looked up on its own rather than as a tie
+  //      break inside the search, which would gate a statement behind the guesses it exists
+  //      to overrule
+  static MethodInfo FindDeclared(string bhl_path)
+  {
+    foreach(var asm in AppDomain.CurrentDomain.GetAssemblies())
+    {
+      Type[] types;
+      try { types = asm.GetTypes(); }
+      catch(ReflectionTypeLoadException e) { types = e.Types; }
+
+      foreach(var t in types)
+      {
+        if(t == null)
+          continue;
+        foreach(var m in t.GetMethods(BindingFlags.Public | BindingFlags.Static))
+        {
+          if(ClrForOf(m) == bhl_path)
+            return m;
+        }
+      }
+    }
+    return null;
   }
 
   //NOTE: found by the attribute's name rather than its type - the assertion belongs next to
