@@ -217,6 +217,20 @@ public class NativeManifest
 
       //NOTE: BHL's own builtins are native classes too, but their BHL names are deliberately
       //      not the C# ones - string.Count is Length - and the emitter knows them already
+      //NOTE: a [BhlCoroutine] native is a C# class named after the BHL func - that is how the
+      //      attribute works - and the generated shim sits in the same namespace as the class.
+      //      Its declaring type is reachable through the binding's own callback
+      if(s is FuncSymbolNative fn && fn.attribs.HasFlag(FuncAttrib.Coro))
+      {
+        var coro_cls = FindCoroClass(fn);
+        if(coro_cls != null)
+        {
+          m.Add(ScopeExtensions.GetFullTypePath((Symbol)fn).ToString(), Kind.Coro,
+            coro_cls.FullName.Replace("+", "."), fn.name);
+        }
+        continue;
+      }
+
       //NOTE: a native interface is a type to the emitter the same way a native class is
       //NOTE: tested on the symbol rather than on a cast - which of these are native classes
       //      differs between bhl versions, and a cast that cannot match is a compile error
@@ -250,6 +264,30 @@ public class NativeManifest
         m.Add(path + "." + member.name, Kind.Member, null, member.name, casts, ret);
       }
     }
+  }
+
+  //NOTE: by the shim's namespace first, since two assemblies may both have a 'Wait'
+  static Type FindCoroClass(FuncSymbolNative fn)
+  {
+    var ns = fn.cb?.Method?.DeclaringType?.Namespace;
+
+    Type found = null;
+    foreach(var asm in AppDomain.CurrentDomain.GetAssemblies())
+    {
+      Type[] types;
+      try { types = asm.GetTypes(); }
+      catch(ReflectionTypeLoadException e) { types = e.Types; }
+
+      foreach(var t in types)
+      {
+        if(t == null || t.Name != fn.name || !typeof(Coroutine).IsAssignableFrom(t))
+          continue;
+        if(ns != null && t.Namespace == ns)
+          return t;
+        found = found ?? t;
+      }
+    }
+    return found;
   }
 
   public string ToJson()
