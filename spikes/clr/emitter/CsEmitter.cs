@@ -216,7 +216,8 @@ public class CsEmitter : AST_Visitor
     e.Line("#pragma warning disable 162, 164, 219, 1522");
     e.Line("using System;");
     e.Line("using System.Collections.Generic;");
-    e.Line("public static class " + class_name);
+    //NOTE: partial so a module left in BHL can have its funcs supplied by hand
+    e.Line("public static partial class " + class_name);
     e.Line("{");
     ++e._indent;
     e.EmitNativeBindings();
