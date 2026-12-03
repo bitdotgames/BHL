@@ -670,8 +670,14 @@ public class CsEmitter : AST_Visitor
     {
       int c = i + from;
       //NOTE: 'name: value' is already narrowed, and past it the position isn't the parameter's
-      res[i] = c < e.casts.Length && e.casts[c] != null && !IsNamedArg(args[i])
-        ? "(" + e.casts[c] + ")(" + args[i] + ")" : args[i];
+      if(c >= e.casts.Length || e.casts[c] == null || IsNamedArg(args[i]))
+      {
+        res[i] = args[i];
+        continue;
+      }
+      res[i] = e.casts[c] == NativeManifest.TO_TYPE
+        ? RT + ".AsType(" + args[i] + ")"
+        : "(" + e.casts[c] + ")(" + args[i] + ")";
     }
     return res;
   }

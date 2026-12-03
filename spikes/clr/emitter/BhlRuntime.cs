@@ -18,6 +18,14 @@ public static class BhlRuntime
 
   }
 
+  //NOTE: BHL's typeof() is a type symbol; a native taking System.Type wants the type the
+  //      symbol stands for, which a native one carries and a script one does not
+  public static Type AsType(IType t)
+  {
+    var nat = t as INativeType;
+    return nat != null ? nat.GetNativeType() : null;
+  }
+
   //NOTE: what a generated state machine derives from - it's an IEnumerator<Tick> so it drops
   //      into the same drive loops wherever one is stepped, and a CoroLite.Node so whatever
   //      drives a CoroLite coro drives one of these too. The two agree on what a step is:

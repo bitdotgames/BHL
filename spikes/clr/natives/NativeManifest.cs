@@ -131,10 +131,17 @@ public class NativeManifest
   //NOTE: CastFor knows the types BHL shares with C#; this is for the rest - a class with a
   //      conversion operator is what BHL calls an int just as much as an enum is, and it
   //      converts both ways by its own name
+  //NOTE: a cast, or a conversion named with a leading '@' where no cast would do - BHL's
+  //      typeof() is a type symbol and a native taking System.Type needs the type itself
+  public const string TO_TYPE = "@type";
+
   static string ConvFor(IType bhl, Type cs)
   {
     if(cs == null)
       return null;
+
+    if(cs == typeof(Type))
+      return TO_TYPE;
 
     string c = CastFor(cs);
     if(c != null)
