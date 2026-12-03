@@ -19,6 +19,7 @@ public static partial class Tasks
     public string outfile = "";
     public string cls = "BhlScript";
     public string manifest = "";
+    public CsEmitter.Style style = CsEmitter.Style.Frames;
   }
 
   //collects the ASTs of the modules whose file matches, and leaves the rest alone
@@ -55,6 +56,8 @@ public static partial class Tasks
       { "out=", "write here instead of stdout", v => a.outfile = v },
       { "class=", "name of the generated class", v => a.cls = v },
       { "manifest=", "native_manifest.json: what each native symbol is in C#", v => a.manifest = v },
+      { "style=", "frames (default) or async - CoroLite's own shape", v =>
+        a.style = v == "async" ? CsEmitter.Style.Async : CsEmitter.Style.Frames },
     };
     var extra = opts.Parse(args);
 
@@ -103,7 +106,7 @@ public static partial class Tasks
       Console.Error.WriteLine($"manifest: {manifest.entries.Count} entries");
     }
 
-    string cs = CsEmitter.Emit(collector.taken, a.cls, manifest);
+    string cs = CsEmitter.Emit(collector.taken, a.cls, manifest, style: a.style);
 
     if(string.IsNullOrEmpty(a.outfile))
       Console.WriteLine(cs);

@@ -169,6 +169,35 @@ public class CsEmitter : AST_Visitor
 
   Style _style = Style.Frames;
 
+  //NOTE: set for a func the async style cannot say - it falls back to a frame, which can
+  bool _force_frames;
+
+  bool Async { get { return _style == Style.Async && !_force_frames; } }
+
+  //NOTE: only a paral branch that breaks or returns past itself needs one - a C# local
+  //      function has no way to leave the method it is written in
+  static bool NeedsFrames(IAST n)
+  {
+    if(n is AST_Paral || n is AST_ParalAll)
+    {
+      foreach(var ch in ((AST_Tree)n).children)
+      {
+        if(Escapes(ch, 0))
+          return true;
+      }
+    }
+
+    if(n is AST_Tree t)
+    {
+      foreach(var ch in t.children)
+      {
+        if(NeedsFrames(ch))
+          return true;
+      }
+    }
+    return false;
+  }
+
   public static string Emit(AST_Module ast, string class_name = "BhlScript", Namespace ns = null,
     NativeManifest manifest = null, bool vm_seam = false, Style style = Style.Frames)
   {
@@ -999,7 +1028,7 @@ public class CsEmitter : AST_Visitor
       //      simply dropped - so a defer belongs to the coro, which is what Coro.Defer is
       //shortcut: it runs when the coro ends rather than when this block does, which differs
       //          only for a defer nested inside one; upgrade when a script needs that
-      if(_style == Style.Async && _in_coro)
+      if(Async && _in_coro)
       {
         Line("CoroLite.Coro.Defer(() =>");
         Line("{");
@@ -1037,6 +1066,10 @@ public class CsEmitter : AST_Visitor
     var fs = ast.symbol;
     bool was_coro = _in_coro;
     var was_ret = _ret_type;
+    bool was_forced = _force_frames;
+    //NOTE: decided per func, so one construct the async style cannot say doesn't cost the
+    //      shape of every other func in the module
+    _force_frames = _style == Style.Async && NeedsFrames(ast);
     _in_coro = fs.attribs.HasFlag(FuncAttrib.Coro);
     _ret_type = fs.GetReturnType();
 
@@ -1083,7 +1116,7 @@ public class CsEmitter : AST_Visitor
     }
     //NOTE: an async coro func is a C# method like any other - the value comes back as the
     //      Coro's own result, so there is no __ret and no frame class
-    if(_in_coro && _style == Style.Async)
+    if(_in_coro && Async)
     {
       Line(mods + "async " + CoroTypeOf(fs.GetReturnType()) + " " +
            (_in_method ? MethodName(fs) : FnName(fs)) +
@@ -1106,6 +1139,7 @@ public class CsEmitter : AST_Visitor
       FlushPending();
       _in_coro = was_coro;
       _ret_type = was_ret;
+      _force_frames = was_forced;
       return;
     }
 
@@ -1121,6 +1155,7 @@ public class CsEmitter : AST_Visitor
 
       EmitCoroSM(ast, fs, args, sm_cls, mods);
       _in_coro = was_coro;
+      _force_frames = was_forced;
       EmitCoroValSeam(fs);
       return;
     }
@@ -1153,6 +1188,7 @@ public class CsEmitter : AST_Visitor
 
     _in_coro = was_coro;
     _ret_type = was_ret;
+    _force_frames = was_forced;
   }
 
   //NOTE: the same shape the C# compiler builds for an iterator, except it's ours so it can be
@@ -1704,7 +1740,7 @@ public class CsEmitter : AST_Visitor
 
   public override void DoVisit(AST_Yield ast)
   {
-    if(_style == Style.Async)
+    if(Async)
     {
       Line("await CoroLite.Coro.Yield();");
       return;
@@ -2158,6 +2194,74 @@ public class CsEmitter : AST_Visitor
         CollectRefCaptures(c, into);
   }
 
+  //NOTE: a local async func, which captures the enclosing locals the way a frame reached
+  //      them through __p - and an explicit capture list is still a copy taken out here
+  void EmitCoroLambdaAsync(AST_LambdaDecl ast)
+  {
+    var fs = ast.symbol;
+
+    var copied = new Dictionary<Symbol, string>();
+    foreach(var uv in ast.upvals)
+    {
+      if(uv.mode != UpvalMode.COPY)
+        continue;
+      string cp = "__cp" + (_tmp++);
+      Line(TypeOf(uv.local.type.Get()) + " " + cp + " = " + Name(uv.upval) + ";");
+      copied[uv.local] = cp;
+    }
+
+    var alias = new Dictionary<Symbol, string>(_aliases);
+    foreach(var uv in ast.upvals)
+      alias[uv.local] = copied.TryGetValue(uv.local, out var cp2) ? cp2 : Name(uv.upval);
+
+    string name = "__lmb" + (_tmp++);
+
+    var saved_exprs = _exprs;
+    var saved_expr_types = _expr_types;
+    var saved_alias = _aliases;
+    var saved_breaks = _break_labels;
+    var saved_conts = _cont_labels;
+    bool was_coro = _in_coro;
+    var was_ret = _ret_type;
+    _exprs = new Stack<string>();
+    _expr_types = new Stack<IType>();
+    _aliases = alias;
+    _break_labels = new Stack<string>();
+    _cont_labels = new Stack<string>();
+    _in_coro = true;
+    _ret_type = fs.GetReturnType();
+
+    var ps = new List<string>();
+    var names = new List<string>();
+    for(int i = 0; i < fs.GetTotalArgsNum(); ++i)
+    {
+      var a = fs.TryGetArg(i);
+      string n = DeclareLocal(a);
+      ps.Add(TypeOf(a.type.Get()) + " " + n);
+      names.Add(n);
+    }
+
+    Line("async " + CoroTypeOf(fs.GetReturnType()) + " " + name +
+      "(" + string.Join(", ", ps) + ")");
+    Line("{");
+    ++_indent;
+    Visit(ast.children[1]);
+    CheckDrained("lambda");
+    --_indent;
+    Line("}");
+
+    _exprs = saved_exprs;
+    _expr_types = saved_expr_types;
+    _aliases = saved_alias;
+    _break_labels = saved_breaks;
+    _cont_labels = saved_conts;
+    _in_coro = was_coro;
+    _ret_type = was_ret;
+
+    Push("(" + string.Join(", ", ps) + ") => " + name +
+      "(" + string.Join(", ", names) + ")", fs.signature);
+  }
+
   void EmitCoroLambda(AST_LambdaDecl ast)
   {
     var fs = ast.symbol;
@@ -2268,7 +2372,10 @@ public class CsEmitter : AST_Visitor
 
     if(fs.signature.attribs.HasFlag(FuncSignatureAttrib.Coro))
     {
-      EmitCoroLambda(ast);
+      if(Async)
+        EmitCoroLambdaAsync(ast);
+      else
+        EmitCoroLambda(ast);
       return;
     }
 
@@ -2496,6 +2603,14 @@ public class CsEmitter : AST_Visitor
   //      the borrowed ExecState and leaves its result on the stack like any other native
   void EmitNativeCoro(FuncSymbolNative nfs, uint cargs_bits)
   {
+    //NOTE: the driver is a Node, so awaiting it is all the stepping there is to do
+    if(Async && _in_coro)
+    {
+      Line("await " + RT + ".Natives.MakeCoro(" + NativeField(nfs) + ", " +
+        cargs_bits + "u);");
+      return;
+    }
+
     if(_sm == null)
       throw new NotSupported("calling a coro native from a plain func");
 
@@ -2512,6 +2627,25 @@ public class CsEmitter : AST_Visitor
   //NOTE: the same stepping a direct coro call does, over a frame that came from elsewhere
   void EmitDriveCoro(string make, IType ret)
   {
+    if(Async && _in_coro)
+    {
+      if(ret == Types.Void)
+      {
+        Line("await " + make + ";");
+        return;
+      }
+      string dv = "__v" + (_tmp++);
+      Line("var " + dv + " = await " + make + ";");
+      if(ret is TupleType dtup)
+      {
+        for(int i = dtup.Count; i-- > 0;)
+          Push(dv + ".Item" + (i + 1));
+        return;
+      }
+      Push(dv);
+      return;
+    }
+
     if(_sm == null)
       throw new NotSupported("calling a coro from a plain func");
 
@@ -3237,18 +3371,25 @@ public class CsEmitter : AST_Visitor
     if(fs.attribs.HasFlag(FuncAttrib.Coro))
     {
       //NOTE: a coro func is awaited, which is all a coro call is in this style
-      if(_style == Style.Async)
+      if(Async)
       {
         string acall = "await " + FnName(fs) + "(" + string.Join(", ", args) + ")";
         var art = fs.GetReturnType();
         if(art == Types.Void)
-          Line(acall + ";");
-        else
         {
-          string av = "__v" + (_tmp++);
-          Line("var " + av + " = " + acall + ";");
-          Push(av);
+          Line(acall + ";");
+          return;
         }
+        string av = "__v" + (_tmp++);
+        Line("var " + av + " = " + acall + ";");
+        //NOTE: BHL's several return values are a C# tuple, and each one is pushed in turn
+        if(art is TupleType atup)
+        {
+          for(int i = atup.Count; i-- > 0;)
+            Push(av + ".Item" + (i + 1));
+          return;
+        }
+        Push(av);
         return;
       }
 
@@ -3473,7 +3614,7 @@ public class CsEmitter : AST_Visitor
 
   void EmitParal(AST_Tree ast, bool first_wins)
   {
-    if(_style == Style.Async)
+    if(Async)
     {
       EmitParalAsync(ast, first_wins);
       return;
@@ -3484,6 +3625,32 @@ public class CsEmitter : AST_Visitor
     EmitParalSM(ast, first_wins);
   }
 
+  //NOTE: a break belongs to the nearest loop and a return to the nearest func, so neither
+  //      escapes while one of those is still between it and the branch
+  static bool Escapes(IAST n, int loops)
+  {
+    if(n is AST_Break)
+      return loops == 0;
+    if(n is AST_Return)
+      return true;
+    //a func or a lambda written inside the branch returns from itself
+    if(n is AST_FuncDecl || n is AST_LambdaDecl)
+      return false;
+
+    if(n is AST_While || n is AST_DoWhile)
+      ++loops;
+
+    if(n is AST_Tree t)
+    {
+      foreach(var ch in t.children)
+      {
+        if(Escapes(ch, loops))
+          return true;
+      }
+    }
+    return false;
+  }
+
   //NOTE: a branch is a local async func, which captures the enclosing locals the way a
   //      branch frame reached them through __p - and Paral is what composes them
   void EmitParalAsync(AST_Tree ast, bool first_wins)
@@ -3491,14 +3658,13 @@ public class CsEmitter : AST_Visitor
     if(!_in_coro)
       throw new NotSupported("paral outside a coro func");
 
-    //NOTE: a return leaves the branch, never the func it is written in - which is what BHL
-    //      means by it. Nothing in the corpus does this, and guessing would be worse
+    //NOTE: in C# a return leaves the branch, never the func it is written in - which is
+    //      what BHL means by it. One inside a loop or a lambda of the branch's own is its
+    //      own business, so only the ones that would escape are refused
     foreach(var ch in ast.children)
     {
-      if(Contains(ch, n => n is AST_Return))
-        throw new NotSupported("a return out of a paral branch");
-      if(Contains(ch, n => n is AST_Break))
-        throw new NotSupported("a break out of a paral branch");
+      if(Escapes(ch, 0))
+        throw new NotSupported("a return or break out of a paral branch");
     }
 
     var names = new List<string>();
