@@ -192,7 +192,21 @@ public static class BhlRuntime
   //      That way every existing binding keeps working with no second surface to maintain.
   public static class Natives
   {
-    public static VM.ExecState exec = new VM.ExecState();
+    //NOTE: one per thread - the bot runs its seeds in parallel over a shared VM, and a stack
+    //      two of them push onto hands each other's arguments to the natives they call
+    [ThreadStatic]
+    static VM.ExecState _exec;
+
+    public static VM.ExecState exec
+    {
+      get
+      {
+        if(_exec == null)
+          _exec = new VM.ExecState();
+        return _exec;
+      }
+      set { _exec = value; }
+    }
 
     //NOTE: only needed by bindings that reach for it, e.g. to start a fiber
     public static VM vm
