@@ -284,7 +284,8 @@ public class NativeManifest
           if(member is FuncSymbol mfs)
           {
             var self = FindSelfArg(nat.GetNativeType(), mfs,
-              (member as FuncSymbolNative)?.cb?.Method?.DeclaringType?.Namespace);
+              (member as FuncSymbolNative)?.cb?.Method?.DeclaringType?.Namespace,
+              path + "." + member.name);
             if(self != null)
             {
               var sps = self.GetParameters();
@@ -305,10 +306,28 @@ public class NativeManifest
     }
   }
 
+  //NOTE: found by the attribute's name rather than its type - the assertion belongs next to
+  //      the C# it is about, and neither this nor bhl should have to reference wherever that
+  //      lives. Only needed where reflection cannot tell two candidates apart
+  const string CLR_FOR = "BhlClrForAttribute";
+
+  static string ClrForOf(MethodInfo m)
+  {
+    foreach(var a in m.GetCustomAttributes(false))
+    {
+      if(a.GetType().Name != CLR_FOR)
+        continue;
+      var p = a.GetType().GetProperty("Path");
+      if(p != null)
+        return p.GetValue(a) as string;
+    }
+    return null;
+  }
+
   //NOTE: a member a generated port calls as a static taking the instance first - an extension
   //      method, or a decl's own static helper. Reflection again rather than a declaration:
   //      same name, the owning type first, and the binding's arity after it
-  static MethodInfo FindSelfArg(Type host, FuncSymbol fs, string ns)
+  static MethodInfo FindSelfArg(Type host, FuncSymbol fs, string ns, string bhl_path)
   {
     if(ns == null)
       return null;
@@ -335,6 +354,9 @@ public class NativeManifest
           var ps = m.GetParameters();
           if(ps.Length != want || !ps[0].ParameterType.IsAssignableFrom(host))
             continue;
+          //NOTE: a declared pairing settles it, whatever else is in scope
+          if(ClrForOf(m) == bhl_path)
+            return m;
           if(found != null)
             return null;
           found = m;
