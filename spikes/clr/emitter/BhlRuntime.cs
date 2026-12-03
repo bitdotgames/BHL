@@ -280,7 +280,10 @@ public static class BhlRuntime
         v._refc?.Release();
         return res_same;
       }
-      var arr = (ArrayTypeSymbol)t;
+      //NOTE: read through the type the value carries, not the one this side expected - a
+      //      binding's list is its own symbol over a RefcList and BHL's []int is a generic
+      //      one over a ValList, and only the value knows which it is
+      var arr = (v.type as ArrayTypeSymbol) ?? (ArrayTypeSymbol)t;
       int n = v.obj == null ? 0 : arr.ArrCount(v);
       var res = new System.Collections.Generic.List<T>(n);
       for(int i = 0; i < n; ++i)
