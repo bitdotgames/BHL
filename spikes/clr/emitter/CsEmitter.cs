@@ -658,16 +658,21 @@ public class CsEmitter : AST_Visitor
     return System.Text.RegularExpressions.Regex.IsMatch(a, @"^[A-Za-z_]\w*: ");
   }
 
-  static string[] Narrow(string[] args, NativeManifest.Entry e)
+  //NOTE: 'from' is where the arguments start among the parameters - a self-first static
+  //      spends its first one on the instance, so the casts are a place along
+  static string[] Narrow(string[] args, NativeManifest.Entry e, int from = 0)
   {
     if(e?.casts == null)
       return args;
 
     var res = new string[args.Length];
     for(int i = 0; i < args.Length; ++i)
+    {
+      int c = i + from;
       //NOTE: 'name: value' is already narrowed, and past it the position isn't the parameter's
-      res[i] = i < e.casts.Length && e.casts[i] != null && !IsNamedArg(args[i])
-        ? "(" + e.casts[i] + ")(" + args[i] + ")" : args[i];
+      res[i] = c < e.casts.Length && e.casts[c] != null && !IsNamedArg(args[i])
+        ? "(" + e.casts[c] + ")(" + args[i] + ")" : args[i];
+    }
     return res;
   }
 
@@ -2659,13 +2664,14 @@ public class CsEmitter : AST_Visitor
     switch(e?.KindOrDefault ?? NativeManifest.Kind.Member)
     {
       case NativeManifest.Kind.SelfArg:
-        //NOTE: the instance is the first argument of a static helper
+        //NOTE: the instance is the first argument of a static helper, so the arguments line
+        //      up with the parameters from one onwards
         call = e.type + "." + e.member +
-          "(" + string.Join(", ", new[] { inst }.Concat(args)) + ")";
+          "(" + string.Join(", ", new[] { inst }.Concat(Narrow(args, e, 1))) + ")";
         break;
 
       case NativeManifest.Kind.Static:
-        call = e.type + "." + e.member + "(" + string.Join(", ", args) + ")";
+        call = e.type + "." + e.member + "(" + string.Join(", ", Narrow(args, e)) + ")";
         break;
 
       case NativeManifest.Kind.Op:
