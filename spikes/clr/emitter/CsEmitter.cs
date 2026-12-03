@@ -1597,6 +1597,60 @@ public class CsEmitter : AST_Visitor
     return false;
   }
 
+  //NOTE: true when it came out as a for - the condition has to be an expression and the
+  //      increment one statement, which is what the lowering of a for actually leaves
+  bool EmitForLoop(AST_While ast, string label)
+  {
+    string cond_stmts = Capture(() => Visit(ast.children[0]));
+    if(cond_stmts.Length > 0 || _exprs.Count == 0)
+      return false;
+    string cond = Pop();
+
+    var body = ast.children[1] as AST_Tree;
+    if(body == null)
+      return false;
+
+    int mark = -1;
+    for(int i = 0; i < body.children.Count; ++i)
+    {
+      if(body.children[i] is AST_Continue k && k.jump_marker)
+      {
+        mark = i;
+        break;
+      }
+    }
+    if(mark < 0)
+      return false;
+
+    //NOTE: everything past the marker is the increment, and a for takes it as an expression
+    var incr = new StringBuilder();
+    for(int i = mark + 1; i < body.children.Count; ++i)
+      incr.Append(Capture(() => Visit(body.children[i])));
+
+    string inc = incr.ToString().Trim();
+    if(inc.Length == 0 || inc.Contains("\n") || !inc.EndsWith(";"))
+      return false;
+    inc = inc.Substring(0, inc.Length - 1);
+
+    Line("for(; " + cond + "; " + inc + ")");
+    Line("{");
+    ++_indent;
+
+    //NOTE: null says a plain 'continue' reaches the increment, no label in sight
+    _cont_labels.Push(null);
+    _break_labels.Push(null);
+    _defer_floors.Push(_sm == null ? 0 : _sm.defers.Count);
+    for(int i = 0; i < mark; ++i)
+      Visit(body.children[i]);
+    _defer_floors.Pop();
+    _break_labels.Pop();
+    _cont_labels.Pop();
+
+    --_indent;
+    Line("}");
+    return true;
+  }
+
   public override void DoVisit(AST_While ast)
   {
     string label = "__cont" + (_tmp++);
@@ -1625,6 +1679,12 @@ public class CsEmitter : AST_Visitor
       Line(end + ": ;");
       return;
     }
+
+    //NOTE: BHL's for is a while whose increment sits after a continue marker, so a continue
+    //      has to reach it - which is what a C# for's own incrementor does, and then the
+    //      label and its goto are not needed at all
+    if(Async && marked && EmitForLoop(ast, label))
+      return;
 
     //NOTE: the condition is re-evaluated each pass, so it's emitted inside the loop
     Line("while(true)");
@@ -1730,11 +1790,15 @@ public class CsEmitter : AST_Visitor
 
     if(ast.jump_marker)
     {
-      Line(_cont_labels.Peek() + ": ;");
+      if(_cont_labels.Peek() != null)
+        Line(_cont_labels.Peek() + ": ;");
       return;
     }
     UnwindLoopDefers();
-    Line("goto " + _cont_labels.Peek() + ";");
+    if(_cont_labels.Peek() == null)
+      Line("continue;");
+    else
+      Line("goto " + _cont_labels.Peek() + ";");
   }
 
   public override void DoVisit(AST_Return ast)
