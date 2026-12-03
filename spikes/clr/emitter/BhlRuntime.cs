@@ -134,6 +134,9 @@ public static class BhlRuntime
   public sealed class NativeCoro : Coro
   {
     Coroutine _co;
+    //NOTE: the generated state machines guard this the same way - pooling twice hands the
+    //      same instance to two owners, and the first to finish cleans up under the other
+    bool _pooled;
     public NativeCoro __next;
 
     public static NativeCoro Get(Coroutine co)
@@ -147,6 +150,7 @@ public static class BhlRuntime
         c.__next = null;
       }
       c._co = co;
+      c._pooled = false;
       return c;
     }
 
@@ -163,6 +167,9 @@ public static class BhlRuntime
 
     public override void Dispose()
     {
+      if(_pooled)
+        return;
+      _pooled = true;
       if(_co != null)
       {
         CoroutinePool.Del(Natives.exec, _co);
