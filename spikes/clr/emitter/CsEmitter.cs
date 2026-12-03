@@ -172,6 +172,23 @@ public class CsEmitter : AST_Visitor
   //NOTE: set for a func the async style cannot say - it falls back to a frame, which can
   bool _force_frames;
 
+  //NOTE: a branch cannot leave the method it is written in, so a break or a return past the
+  //      paral raises a flag the code after it reads - the same way a frame uses __brk/__req
+  class ParalEscape
+  {
+    public string brk;
+    public string req;
+    public string val;
+  }
+
+  //NOTE: null for a lambda written inside a branch - its own returns are its own
+  Stack<ParalEscape> _paral_esc = new Stack<ParalEscape>();
+
+  ParalEscape Escaping()
+  {
+    return _paral_esc.Count > 0 && _break_labels.Count == 0 ? _paral_esc.Peek() : null;
+  }
+
   //NOTE: and everything such a func calls, since a frame steps a frame - an async coro is
   //      a CoroLite node, which it has no way to drive
   HashSet<FuncSymbolScript> _frames_funcs = new HashSet<FuncSymbolScript>();
@@ -219,27 +236,10 @@ public class CsEmitter : AST_Visitor
 
   bool Async { get { return _style == Style.Async && !_force_frames; } }
 
-  //NOTE: only a paral branch that breaks or returns past itself needs one - a C# local
-  //      function has no way to leave the method it is written in
+  //NOTE: nothing needs one any more - a branch that breaks or returns past the paral says
+  //      so through a flag, which is what a frame did with __brk and __req
   static bool NeedsFrames(IAST n)
   {
-    if(n is AST_Paral || n is AST_ParalAll)
-    {
-      foreach(var ch in ((AST_Tree)n).children)
-      {
-        if(Escapes(ch, 0))
-          return true;
-      }
-    }
-
-    if(n is AST_Tree t)
-    {
-      foreach(var ch in t.children)
-      {
-        if(NeedsFrames(ch))
-          return true;
-      }
-    }
     return false;
   }
 
@@ -1766,6 +1766,17 @@ public class CsEmitter : AST_Visitor
 
   public override void DoVisit(AST_Break ast)
   {
+    //NOTE: nothing to break out of inside a branch means the loop is around the paral -
+    //      a lambda cannot leave the method, so the flag says so and the branch ends
+    var esc_b = Escaping();
+    if(esc_b != null)
+    {
+      UnwindLoopDefers();
+      Line(esc_b.brk + " = true;");
+      Line("return;");
+      return;
+    }
+
     //NOTE: nothing to break out of in here means the loop is around the paral this branch
     //      belongs to - raise the flag its driver checks and end the branch
     if(_break_labels.Count == 0 && _sm != null && _sm.parent != null && !_sm.own_return)
@@ -1804,6 +1815,27 @@ public class CsEmitter : AST_Visitor
   public override void DoVisit(AST_Return ast)
   {
     VisitChildren(ast);
+
+    //NOTE: a return written in a branch is the enclosing func's, which a lambda cannot do
+    var esc_r = Escaping();
+    if(esc_r != null)
+    {
+      if(_ret_type != null && _ret_type != Types.Void)
+      {
+        if(_ret_type is TupleType rtup_e)
+        {
+          var vs = new List<string>();
+          for(int i = 0; i < rtup_e.Count; ++i)
+            vs.Add(Pop());
+          Line(esc_r.val + " = (" + string.Join(", ", vs) + ");");
+        }
+        else
+          Line(esc_r.val + " = " + Pop() + ";");
+      }
+      Line(esc_r.req + " = true;");
+      Line("return;");
+      return;
+    }
 
     //NOTE: the values were pushed in reverse, so popping gives them back in order
     if(_ret_type is TupleType rt)
@@ -2343,6 +2375,7 @@ public class CsEmitter : AST_Visitor
     _break_labels = new Stack<string>();
     _cont_labels = new Stack<string>();
     _in_coro = true;
+    _paral_esc.Push(null);
     _ret_type = fs.GetReturnType();
 
     var ps = new List<string>();
@@ -2376,6 +2409,7 @@ public class CsEmitter : AST_Visitor
     _out = saved_out;
     _indent = saved_indent;
 
+    _paral_esc.Pop();
     _exprs = saved_exprs;
     _expr_types = saved_expr_types;
     _aliases = saved_alias;
@@ -2566,10 +2600,12 @@ public class CsEmitter : AST_Visitor
     _cont_labels = new Stack<string>();
     _in_coro = false;
     _in_plain_lambda = true;
+    _paral_esc.Push(null);
     _ret_type = fs.GetReturnType();
     Visit(ast.children[1]);
     CheckDrained("lambda");
     _in_plain_lambda = was_plain;
+    _paral_esc.Pop();
     _cont_labels = saved_conts;
     _break_labels = saved_breaks;
     _aliases = saved_alias;
@@ -3879,12 +3915,23 @@ public class CsEmitter : AST_Visitor
       throw new NotSupported("paral outside a coro func");
 
     //NOTE: in C# a return leaves the branch, never the func it is written in - which is
-    //      what BHL means by it. One inside a loop or a lambda of the branch's own is its
-    //      own business, so only the ones that would escape are refused
+    //      what BHL means by it, so one that would escape goes through a flag instead
+    bool escapes = false;
     foreach(var ch in ast.children)
+      escapes |= Escapes(ch, 0);
+
+    ParalEscape esc = null;
+    if(escapes)
     {
-      if(Escapes(ch, 0))
-        throw new NotSupported("a return or break out of a paral branch");
+      esc = new ParalEscape() {
+        brk = "__pbrk" + (_tmp++),
+        req = "__preq" + (_tmp++),
+        val = "__pval" + (_tmp++),
+      };
+      Line("bool " + esc.brk + " = false;");
+      Line("bool " + esc.req + " = false;");
+      if(_ret_type != null && _ret_type != Types.Void)
+        Line(TypeOf(_ret_type) + " " + esc.val + " = default(" + TypeOf(_ret_type) + ");");
     }
 
     var branches = new List<string>();
@@ -3892,6 +3939,12 @@ public class CsEmitter : AST_Visitor
     {
       var saved_out_b = _out;
       int saved_indent_b = _indent;
+      //NOTE: emptied so a break inside the branch is known to be one that escapes it
+      var saved_breaks_b = _break_labels;
+      var saved_conts_b = _cont_labels;
+      _break_labels = new Stack<string>();
+      _cont_labels = new Stack<string>();
+      _paral_esc.Push(esc);
       _out = new StringBuilder();
 
       Line("CoroLite.Coro.Do(async () =>");
@@ -3906,6 +3959,9 @@ public class CsEmitter : AST_Visitor
       Line("})");
 
       string b = _out.ToString().TrimEnd('\n');
+      _paral_esc.Pop();
+      _break_labels = saved_breaks_b;
+      _cont_labels = saved_conts_b;
       _out = saved_out_b;
       _indent = saved_indent_b;
       branches.Add(b.TrimStart());
@@ -3913,6 +3969,20 @@ public class CsEmitter : AST_Visitor
 
     Line("await CoroLite.Paral." + (first_wins ? "Any" : "All") +
       "(" + string.Join(", ", branches) + ");");
+
+    if(esc != null)
+    {
+      Line("if(" + esc.req + ")");
+      ++_indent;
+      Line(_ret_type == null || _ret_type == Types.Void
+        ? "return;" : "return " + esc.val + ";");
+      --_indent;
+      Line("if(" + esc.brk + ")");
+      ++_indent;
+      Line(_break_labels.Count > 0 && _break_labels.Peek() != null
+        ? "goto " + _break_labels.Peek() + ";" : "break;");
+      --_indent;
+    }
   }
   //NOTE: each branch is a frame of its own, reaching the enclosing locals through __p. The
   //      driver is written out inline - a shared one would need an array per run
