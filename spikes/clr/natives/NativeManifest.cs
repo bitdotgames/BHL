@@ -170,13 +170,26 @@ public class NativeManifest
       return ft != null && Representable(ft);
     }
 
-    var fs = member as FuncSymbol;
+    return FindMember(host, member as FuncSymbol, name) != null;
+  }
+
+  //NOTE: the one C# method a binding can mean - an overloaded name is left to the stack,
+  //      the narrowing it needs would be a guess
+  static MethodInfo FindMember(Type host, FuncSymbol fs, string name)
+  {
     int args = fs?.GetTotalArgsNum() ?? 0;
+
+    MethodInfo found = null;
     foreach(var mi in host.GetMethods(ANY))
-      if(mi.Name == name && mi.GetParameters().Length == args &&
-         Fits(mi.GetParameters(), fs) && Shaped(mi, fs?.GetReturnType()))
-        return true;
-    return false;
+    {
+      if(mi.Name != name || mi.GetParameters().Length != args ||
+         !Fits(mi.GetParameters(), fs) || !Shaped(mi, fs))
+        continue;
+      if(found != null)
+        return null;
+      found = mi;
+    }
+    return found;
   }
 
   const string BHL_CLASS = "BhlClassAttribute";
@@ -274,10 +287,19 @@ public class NativeManifest
     return false;
   }
 
-  static bool Shaped(MethodInfo m, IType ret)
+  static bool Shaped(MethodInfo m, FuncSymbol fs)
   {
-    if(!Representable(m.ReturnType) || !FitsReturn(ret, m.ReturnType))
+    if(!Representable(m.ReturnType) || !FitsReturn(fs?.GetReturnType(), m.ReturnType))
       return false;
+
+    //NOTE: a binding's default lives in its shim, so a call leaving the argument out has
+    //      nothing to pass unless the C# parameter carries one of its own
+    int defs = fs?.GetDefaultArgsNum() ?? 0;
+    var ps = m.GetParameters();
+    for(int i = ps.Length - defs; i < ps.Length; ++i)
+      if(i >= 0 && !ps[i].IsOptional)
+        return false;
+
     foreach(var p in m.GetParameters())
       if(!Representable(p.ParameterType))
         return false;
@@ -308,16 +330,7 @@ public class NativeManifest
       return c == null ? null : new[] { c };
     }
 
-    MethodInfo found = null;
-    foreach(var m in host.GetMethods(ANY))
-    {
-      if(m.Name != name)
-        continue;
-      //shortcut: an overloaded name is left alone, the casts would be a guess
-      if(found != null)
-        return null;
-      found = m;
-    }
+    var found = FindMember(host, member as FuncSymbol, name);
     if(found == null)
       return null;
     ret = ConvFor((member as FuncSymbol)?.GetReturnType(), found.ReturnType);
@@ -353,7 +366,7 @@ public class NativeManifest
       if(s is FuncSymbolNative gfn && !gfn.attribs.HasFlag(FuncAttrib.Coro))
       {
         var mi = FindNativeFunc(gfn);
-        if(mi != null && Shaped(mi, gfn.GetReturnType()))
+        if(mi != null && Shaped(mi, gfn))
         {
           string ret_conv = ConvFor(gfn.GetReturnType(), mi.ReturnType);
           var ps = mi.GetParameters();
@@ -421,7 +434,7 @@ public class NativeManifest
               FindSelfArg(nat.GetNativeType(), mfs,
               (member as FuncSymbolNative)?.cb?.Method?.DeclaringType?.Namespace,
               path + "." + member.name);
-            if(self != null && Shaped(self, mfs.GetReturnType()))
+            if(self != null && Shaped(self, mfs))
             {
               var sps = self.GetParameters();
               var snames = new string[sps.Length];

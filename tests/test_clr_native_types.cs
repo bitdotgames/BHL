@@ -426,8 +426,11 @@ public class TestCLRNativeTypes : BHL_TestBase
     ));
     cl.Setup();
 
+    //NOTE: added rather than patched - reflection cannot read a value that lives in a shim,
+    //      so FromTypes leaves such a binding to the stack and only a told manifest has it
     var m = NativeManifest.FromTypes(ts);
-    m.Find("Counter.Bump").defaults = new[] { "3" };
+    m.Add("Counter.Bump", NativeManifest.Kind.Member, null, "Bump",
+      defaults: new[] { "3" });
     return m;
   }
 
