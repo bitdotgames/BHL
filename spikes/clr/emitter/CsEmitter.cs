@@ -172,6 +172,51 @@ public class CsEmitter : AST_Visitor
   //NOTE: set for a func the async style cannot say - it falls back to a frame, which can
   bool _force_frames;
 
+  //NOTE: and everything such a func calls, since a frame steps a frame - an async coro is
+  //      a CoroLite node, which it has no way to drive
+  HashSet<FuncSymbolScript> _frames_funcs = new HashSet<FuncSymbolScript>();
+
+  void PlanFramesFallback()
+  {
+    var todo = new Stack<FuncSymbolScript>();
+    foreach(var kv in _decls)
+    {
+      if(NeedsFrames(kv.Value))
+      {
+        if(_frames_funcs.Add(kv.Key))
+          todo.Push(kv.Key);
+      }
+    }
+
+    while(todo.Count > 0)
+    {
+      var fs = todo.Pop();
+      if(!_decls.TryGetValue(fs, out var ast))
+        continue;
+      foreach(var callee in CoroCallees(ast))
+      {
+        if(_frames_funcs.Add(callee))
+          todo.Push(callee);
+      }
+    }
+  }
+
+  static IEnumerable<FuncSymbolScript> CoroCallees(IAST n)
+  {
+    if(n is AST_Call c && c.symbol is FuncSymbolScript fs &&
+       fs.attribs.HasFlag(FuncAttrib.Coro))
+      yield return fs;
+
+    if(n is AST_Tree t)
+    {
+      foreach(var ch in t.children)
+      {
+        foreach(var r in CoroCallees(ch))
+          yield return r;
+      }
+    }
+  }
+
   bool Async { get { return _style == Style.Async && !_force_frames; } }
 
   //NOTE: only a paral branch that breaks or returns past itself needs one - a C# local
@@ -218,6 +263,9 @@ public class CsEmitter : AST_Visitor
 
     foreach(var m in modules)
       e.PlanCoroSMs(m.ast);
+
+    if(style == Style.Async)
+      e.PlanFramesFallback();
 
     //NOTE: the body is emitted first because only then is the set of natives it calls known
     e._indent = 1;
@@ -1069,7 +1117,7 @@ public class CsEmitter : AST_Visitor
     bool was_forced = _force_frames;
     //NOTE: decided per func, so one construct the async style cannot say doesn't cost the
     //      shape of every other func in the module
-    _force_frames = _style == Style.Async && NeedsFrames(ast);
+    _force_frames = _style == Style.Async && _frames_funcs.Contains(fs);
     _in_coro = fs.attribs.HasFlag(FuncAttrib.Coro);
     _ret_type = fs.GetReturnType();
 
