@@ -309,11 +309,9 @@ public class NativeManifest
     if(!Representable(m.ReturnType) || !FitsReturn(fs?.GetReturnType(), m.ReturnType))
       return false;
 
-    if(Pooled(m.ReturnType))
-      return false;
-    foreach(var p in m.GetParameters())
-      if(Pooled(p.ParameterType))
-        return false;
+    //NOTE: a RefcList the VM would have pooled is simply not returned to it here - which
+    //      costs a pool miss, not correctness. It was refused once over a corruption that
+    //      turned out to be a shared ExecState across the bot's parallel seeds
 
     //NOTE: a binding's default lives in its shim, so a call leaving the argument out has
     //      nothing to pass unless the C# parameter carries one of its own
@@ -411,8 +409,31 @@ public class NativeManifest
         var coro_cls = FindCoroClass(fn);
         if(coro_cls != null)
         {
+          //NOTE: a [BhlCoroutine] is plain C# underneath - Init takes the arguments, Exec
+          //      says whether it is still running and hands back the value through an out,
+          //      Cleanup ends it. Driving that needs no VM at all, so the shapes go here
+          var init = PickInit(coro_cls);
+          string[] icasts = null;
+          string[] inames = null;
+          if(init != null)
+          {
+            var ips = init.GetParameters();
+            icasts = CastsFor(ips);
+            inames = new string[ips.Length];
+            for(int i = 0; i < ips.Length; ++i)
+              inames[i] = ips[i].Name;
+          }
+
+          //NOTE: 'bool Exec()' or 'bool Exec(out T)' - the second is one that returns
+          string exec_out = null;
+          var ex = coro_cls.GetMethod("Exec");
+          if(ex != null && ex.GetParameters().Length == 1)
+            exec_out = ex.GetParameters()[0].ParameterType.GetElementType()
+              ?.FullName?.Replace("+", ".");
+
           m.Add(ScopeExtensions.GetFullTypePath((Symbol)fn).ToString(), Kind.Coro,
-            coro_cls.FullName.Replace("+", "."), fn.name);
+            coro_cls.FullName.Replace("+", "."), fn.name,
+            casts: icasts, ret: exec_out, names: inames);
         }
         continue;
       }
@@ -601,6 +622,21 @@ public class NativeManifest
   }
 
   //NOTE: by the shim's namespace first, since two assemblies may both have a 'Wait'
+  //NOTE: the typed one, not the shim's Init(ExecState, FuncArgsInfo) that pops the stack
+  static MethodInfo PickInit(Type coro_cls)
+  {
+    foreach(var mi in coro_cls.GetMethods(BindingFlags.Public | BindingFlags.Instance))
+    {
+      if(mi.Name != "Init")
+        continue;
+      var ps = mi.GetParameters();
+      if(ps.Length == 2 && ps[0].ParameterType == typeof(VM.ExecState))
+        continue;
+      return mi;
+    }
+    return null;
+  }
+
   static Type FindCoroClass(FuncSymbolNative fn)
   {
     var ns = fn.cb?.Method?.DeclaringType?.Namespace;
