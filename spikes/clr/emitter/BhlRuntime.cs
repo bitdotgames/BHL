@@ -332,6 +332,19 @@ public static class BhlRuntime
       return NativeCoro.Get(n.cb(exec, new FuncArgsInfo(args_bits)));
     }
 
+    //NOTE: one static stack serves every generated script, so a script that throws between
+    //      pushing its arguments and the call leaves them there and every later one reads
+    //      another script's values - cleared where a run starts, so a failure stays its own
+    public static void Reset(VM vm)
+    {
+      exec.vm = vm;
+      while(exec.stack.sp > 0)
+      {
+        var v = exec.stack.Pop();
+        v._refc?.Release();
+      }
+    }
+
     public static void PushInt(double v) { exec.stack.Push(Val.NewInt(v)); }
     public static void PushFlt(double v) { exec.stack.Push(Val.NewFlt(v)); }
     public static void PushStr(string v) { exec.stack.Push(Val.NewStr(v)); }
