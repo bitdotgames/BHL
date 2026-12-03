@@ -417,8 +417,46 @@ public class NativeManifest
           //      says whether it is still running and hands back the value through an out,
           //      Cleanup ends it. Driving that needs no VM at all, so the shapes go here
           var init = PickInit(coro_cls);
+          var ex = coro_cls.GetMethod("Exec");
           string[] icasts = null;
           string[] inames = null;
+          //NOTE: the same rule a plain native follows - a BHL default the C# parameter
+          //      hasn't got leaves a call with nothing to pass, so that one goes through
+          //      the shim, which knows the value
+          //NOTE: and the rest of what a plain native is held to - an element that needs
+          //      narrowing cannot be narrowed inside a list, and a result has to fit the
+          //      type the generated code declares for it
+          if(init != null)
+          {
+            foreach(var ip in init.GetParameters())
+            {
+              if(!Representable(ip.ParameterType))
+              {
+                init = null;
+                break;
+              }
+            }
+          }
+
+          if(init != null && ex != null && ex.GetParameters().Length == 1 &&
+             !FitsReturn(fn.GetReturnType(),
+               ex.GetParameters()[0].ParameterType.GetElementType()))
+            init = null;
+
+          if(init != null)
+          {
+            var dps = init.GetParameters();
+            int defs = fn.GetDefaultArgsNum();
+            for(int i = dps.Length - defs; i < dps.Length; ++i)
+            {
+              if(i >= 0 && !dps[i].IsOptional)
+              {
+                init = null;
+                break;
+              }
+            }
+          }
+
           if(init != null)
           {
             var ips = init.GetParameters();
@@ -432,10 +470,8 @@ public class NativeManifest
 
           //NOTE: 'bool Exec()' or 'bool Exec(out T)' - the second is one that returns
           string exec_out = null;
-          var ex = coro_cls.GetMethod("Exec");
-          if(ex != null && ex.GetParameters().Length == 1)
-            exec_out = ex.GetParameters()[0].ParameterType.GetElementType()
-              ?.FullName?.Replace("+", ".");
+          if(init != null && ex != null && ex.GetParameters().Length == 1)
+            exec_out = CsName(ex.GetParameters()[0].ParameterType.GetElementType());
 
           m.Add(ScopeExtensions.GetFullTypePath((Symbol)fn).ToString(), Kind.Coro,
             coro_cls.FullName.Replace("+", "."), fn.name,
@@ -628,6 +664,31 @@ public class NativeManifest
   }
 
   //NOTE: by the shim's namespace first, since two assemblies may both have a 'Wait'
+  //NOTE: a name C# will take - FullName spells a generic the runtime's way, with a backtick
+  //      and an assembly qualified argument list
+  public static string CsName(Type t)
+  {
+    if(t == null)
+      return null;
+
+    if(t.IsArray)
+      return CsName(t.GetElementType()) + "[]";
+
+    if(!t.IsGenericType)
+      return t.FullName?.Replace("+", ".");
+
+    string def = t.GetGenericTypeDefinition().FullName ?? "";
+    int tick = def.IndexOf('`');
+    if(tick > 0)
+      def = def.Substring(0, tick);
+
+    var args = new List<string>();
+    foreach(var a in t.GetGenericArguments())
+      args.Add(CsName(a));
+
+    return def.Replace("+", ".") + "<" + string.Join(", ", args) + ">";
+  }
+
   //NOTE: the typed one, not the shim's Init(ExecState, FuncArgsInfo) that pops the stack
   static MethodInfo PickInit(Type coro_cls)
   {
