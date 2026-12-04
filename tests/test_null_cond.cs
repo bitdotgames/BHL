@@ -160,6 +160,23 @@ public class TestNullCond : BHL_TestBase
   }
 
   [Fact]
+  public void TestValueTypeComparedNotEqualWithNullIsAnError()
+  {
+    string bhl = @"
+    func test() {
+      Vec v = new Vec
+      if(v != null) {
+      }
+    }
+    ";
+
+    AssertError<System.Exception>(
+      delegate() { Compile(bhl, BindVec); },
+      "'Vec' is a value type, it is never null"
+    );
+  }
+
+  [Fact]
   public void TestValueTypeComparedWithNullTheOtherWayIsAnError()
   {
     string bhl = @"
@@ -182,6 +199,20 @@ public class TestNullCond : BHL_TestBase
     string bhl = @"
     func test() {
       Vec v = null
+    }
+    ";
+
+    AssertError<System.Exception>(
+      delegate() { Compile(bhl, BindVec); },
+      "incompatible types"
+    );
+  }
+
+  [Fact]
+  public void TestValueTypeDefaultArgNullIsAnError()
+  {
+    string bhl = @"
+    func Foo(Vec v = null) {
     }
     ";
 
