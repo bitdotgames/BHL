@@ -2,6 +2,7 @@
     <PropertyGroup>
         <RootNamespace>bhl</RootNamespace>
         <GenerateProgramFile>false</GenerateProgramFile>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
     <ItemGroup>

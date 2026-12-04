@@ -10,6 +10,7 @@ get ingested.
 - [Caching the `.cs` bindings parser](architecture/cs-bindings-caching.md) — what's cached (the parse, the declared versions) and why `Register()` isn't: native symbols are NOT_PERSISTED by design, costed against the measured win.
 - [Module identity and `inc_dirs`](architecture/module-identity.md) — how a file gets its module name, why positional naming forces a uniquely named directory per library (a `namespace` doesn't help), and how an included bhl.proj declaring a `name` fixes it.
 - [Symbol/type system — known inconsistencies](architecture/symbol-type-consistency.md) — audit of symbol/type/scope: inheritance-cycle crash, a ProxyType race across compile threads, native-list equality, plus what's verified sound.
+- [Where the interpreter's time goes (fib vs C#)](architecture/interpreter-perf-fib.md) — ~28k dispatches at ~4 ns each, 24% of it GC write barrier; what was measured (ref-store skipping, tight inner loop, switch dispatch 12x slower) and what's left.
 
 ## lsp/
 

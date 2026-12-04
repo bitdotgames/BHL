@@ -17,6 +17,8 @@ public class BenchFibonacciAssorted : BHL_TestBase
   VM bhl_vm;
   FuncSymbolScript bhl_fib;
 
+  RegFibSpike reg_spike = new RegFibSpike();
+
   Script lua_vm;
   DynValue lua_fib;
 
@@ -219,6 +221,9 @@ public class BenchFibonacciAssorted : BHL_TestBase
     bhl_vm.TryFindFuncAddr("fib", out var addr);
     bhl_fib = addr.fs;
 
+    if(reg_spike.Execute(15) != 610)
+      throw new Exception("Bad fib result");
+
     lua_vm = new Script();
     lua_vm.DoString(lua);
     lua_fib = lua_vm.Globals.Get("fib");
@@ -251,6 +256,12 @@ public class BenchFibonacciAssorted : BHL_TestBase
   public void FibonacciBHL()
   {
     bhl_vm.Execute(bhl_fib, 15);
+  }
+
+  [Benchmark]
+  public void FibonacciBHLRegSpike()
+  {
+    reg_spike.Execute(15);
   }
 
   [Benchmark]

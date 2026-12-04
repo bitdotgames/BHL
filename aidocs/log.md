@@ -211,3 +211,12 @@ log formats, the completion claims including auto-inserted imports
 (AdditionalTextEdits), the bhl.proj/bindings watching, the commands table,
 `bhl lsp --log-file`, the BHLDebugServer API and its default port 7777.
 
+
+## [2026-12-04] query | Where the interpreter's time goes (fib vs C#)
+
+Profiled `fib(15)` on CoreCLR: new page `architecture/interpreter-perf-fib.md` with the cost model,
+the profile, five measured experiments and the remaining levers. No code merged.
+
+## [2026-12-04] ingest | Register VM spike for fib
+
+Added `bench/bench_fib_reg.cs`; result (39.4 us vs 117.9 us) recorded in `architecture/interpreter-perf-fib.md`.
