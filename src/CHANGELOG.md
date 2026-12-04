@@ -5,9 +5,16 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [3.0.0-beta38]
+
+### Added
+- `BHL_OPCODE_STATS`: counts executed opcodes and adjacent pairs, reported by
+  `VM.OpcodeStats.Dump()`. A diagnostic for choosing what to specialize; compiled out unless
+  defined
 
 ### Changed
+- A list or a map of the wrong native type names both the type it has and the one it was
+  expected under, instead of the object's name alone
 - The VM calls into the debugger only under `UNITY_EDITOR` or `BHL_DEBUGGER`, instead of testing
   for one on every opcode in every build. A player that hosts `BHLDebugServer` must now define
   `BHL_DEBUGGER`; `StartListening()` throws without it rather than listening for breakpoints
