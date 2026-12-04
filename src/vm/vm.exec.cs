@@ -4,6 +4,8 @@
 //than the managed delegate a project pays per opcode. Opt in - it needs an IL2CPP that
 //emits calli, and the build says so outright if it does not
 //#define BHL_USE_OPCODE_SWITCH
+//BHL_OPCODE_STATS: count executed opcodes and adjacent pairs, see VM.OpcodeStats.Dump()
+//#define BHL_OPCODE_STATS
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
@@ -72,6 +74,84 @@ public partial class VM
     public int min_ip;
     public int max_ip;
   }
+
+#if BHL_OPCODE_STATS
+  //NOTE: counters are per thread and merged on Dump(), a pair never spans two Execute() calls.
+  //      A callee's Frame opcode is not counted: CallLocal and friends enter the frame inline
+  public static class OpcodeStats
+  {
+    const int N = (int)Opcodes.MAX;
+
+    [ThreadStatic]
+    static long[] counts;
+    static readonly List<long[]> all_counts = new List<long[]>();
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void Hit(ref int prev, int opcode)
+    {
+      var c = counts ?? Init();
+      ++c[opcode];
+      if(prev >= 0)
+        ++c[N + prev * N + opcode];
+      prev = opcode;
+    }
+
+    static long[] Init()
+    {
+      var c = counts = new long[N + N * N];
+      lock(all_counts)
+        all_counts.Add(c);
+      return c;
+    }
+
+    public static void Reset()
+    {
+      lock(all_counts)
+        foreach(var c in all_counts)
+          Array.Clear(c, 0, c.Length);
+    }
+
+    public static string Dump(int top_pairs = 60)
+    {
+      var sum = new long[N + N * N];
+      lock(all_counts)
+        foreach(var c in all_counts)
+          for(int i = 0; i < sum.Length; ++i)
+            sum[i] += c[i];
+
+      long total = 0;
+      for(int i = 0; i < N; ++i)
+        total += sum[i];
+
+      var idxs = new List<int>();
+      for(int i = 0; i < sum.Length; ++i)
+        if(sum[i] > 0)
+          idxs.Add(i);
+      idxs.Sort((a, b) => sum[b].CompareTo(sum[a]));
+
+      var sb = new System.Text.StringBuilder();
+      sb.Append("opcodes executed: ").Append(total).Append('\n');
+      foreach(int i in idxs)
+        if(i < N)
+          Line(sb, sum[i], total, ((Opcodes)i).ToString());
+
+      sb.Append("pairs:\n");
+      int pairs = 0;
+      foreach(int i in idxs)
+        if(i >= N && pairs++ < top_pairs)
+          Line(sb, sum[i], total, (Opcodes)((i - N) / N) + " " + (Opcodes)((i - N) % N));
+
+      return sb.ToString();
+    }
+
+    static void Line(System.Text.StringBuilder sb, long count, long total, string name)
+    {
+      sb.Append(count.ToString().PadLeft(12)).Append(' ')
+        .Append((100.0 * count / total).ToString("F1", System.Globalization.CultureInfo.InvariantCulture).PadLeft(5)).Append("%  ")
+        .Append(name).Append('\n');
+    }
+  }
+#endif
 
   ExecState init_exec = new ExecState();
 
@@ -356,6 +436,9 @@ public partial class VM
     public int frames_count = 0;
 
     public int self_val_idx;
+#if BHL_OPCODE_STATS
+    int stats_prev_opcode;
+#endif
     public ValStack self_val_vals;
 
     static ExecState()
@@ -568,6 +651,9 @@ public partial class VM
     public void Execute(int region_stop_idx = 0)
     {
       status = BHS.SUCCESS;
+#if BHL_OPCODE_STATS
+      stats_prev_opcode = -1;
+#endif
 
       var debugger = vm.debugger;
 
@@ -857,6 +943,9 @@ public partial class VM
         var bytes = frame.bytecode;
         var opcode = bytes[ip];
         debugger?.TryFire(this, ip);
+#if BHL_OPCODE_STATS
+        OpcodeStats.Hit(ref stats_prev_opcode, opcode);
+#endif
 #if !BHL_USE_OPCODE_SWITCH
         op_handlers[opcode](vm, this, ref region,  ref frame, bytes);
         ++ip;
