@@ -942,7 +942,9 @@ public partial class VM
       {
         var bytes = frame.bytecode;
         var opcode = bytes[ip];
+#if UNITY_EDITOR || BHL_DEBUGGER
         debugger?.TryFire(this, ip);
+#endif
 #if BHL_OPCODE_STATS
         OpcodeStats.Hit(ref stats_prev_opcode, opcode);
 #endif

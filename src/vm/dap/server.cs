@@ -51,11 +51,15 @@ public class BHLDebugServer
   // Starts the TCP listener on a background thread; returns immediately.
   public void StartListening(int port = 7777)
   {
+#if !(UNITY_EDITOR || BHL_DEBUGGER)
+    throw new NotSupportedException("The VM was built without BHL_DEBUGGER, breakpoints would never fire");
+#else
     _vm.OnModuleLoaded += OnModuleLoaded;
     _cts = new CancellationTokenSource();
     _listener = new TcpListener(IPAddress.Loopback, port);
     _listener.Start();
     Task.Run(() => AcceptLoopAsync(_cts.Token));
+#endif
   }
 
   // Blocks the calling thread until a DAP client connects and sends

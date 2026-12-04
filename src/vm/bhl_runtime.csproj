@@ -4,6 +4,7 @@
     <OutputType>Library</OutputType>
     <RootNamespace>bhl</RootNamespace>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants>BHL_DEBUGGER</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>

@@ -5,6 +5,14 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- The VM calls into the debugger only under `UNITY_EDITOR` or `BHL_DEBUGGER`, instead of testing
+  for one on every opcode in every build. A player that hosts `BHLDebugServer` must now define
+  `BHL_DEBUGGER`; `StartListening()` throws without it rather than listening for breakpoints
+  that never fire
+
 ## [3.0.0-beta37]
 
 ### Added

@@ -66,10 +66,10 @@ _debug_server.StartListening(7777);  // 7777 is the default
 `StartListening()` is non-blocking — Unity's game loop continues normally until
 a breakpoint is hit.
 
-> **Note**: the adapter lives in `src/vm/dap/` and is compiled into the VM
-> assemblies unconditionally. Nothing runs until you construct a
-> `BHLDebugServer`, so guard that construction with your own define (as the
-> `UNITY_EDITOR` check above does) to keep it out of production builds.
+> **Note**: the VM checks for breakpoints only when built with `UNITY_EDITOR` or
+> `BHL_DEBUGGER`, so a player build pays nothing for the debugger. Define
+> `BHL_DEBUGGER` to debug a player; without it `StartListening()` throws. The
+> `bhl` CLI and the `bhl_runtime`/`bhl_front` assemblies define it already.
 
 ## VS Code client
 
