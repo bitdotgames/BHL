@@ -662,6 +662,15 @@ class CsExprStmt : CsStmt
   public CsCall call;
 }
 
+//NOTE: 'x.member = <expr>' - a flag on a symbol the binding just made, e.g.
+//      ClassSymbolNative's is_value_type. A member access only, never a bare local: these
+//      statements build symbols, they don't reassign the variables holding them
+class CsAssign : CsStmt
+{
+  public CsMember target;
+  public CsExpr expr;
+}
+
 //NOTE: the only conditional: 'if(<scope>.Resolve(<name>) == null) <stmt>' - defines a symbol
 //      shared by several bindings modules only once
 class CsDefineIfAbsent : CsStmt
@@ -1052,7 +1061,15 @@ class CsParser
 
     var expr = ParseExpr();
     if(Is("="))
-      throw Error(Peek(), "assignments are not supported: bindings must be straight-line calls");
+    {
+      var eq = Peek();
+      if(!(expr is CsMember target))
+        throw Error(eq, "assignments are not supported: bindings must be straight-line calls");
+      Next();
+      var value = ParseExpr();
+      Expect(";");
+      return new CsAssign() { line = t.line, target = target, expr = value };
+    }
     Expect(";");
     if(!(expr is CsCall call))
       throw Error(t, "only calls are allowed as statements");
@@ -1574,6 +1591,9 @@ class CsInterpreter
       case CsExprStmt e:
         Eval(e.call, scope);
         break;
+      case CsAssign a:
+        SetMember(a.target, Eval(a.expr, scope), scope);
+        break;
       case CsDefineIfAbsent c:
         var target = Eval(c.scope, scope);
         var name = Eval(c.name, scope);
@@ -1740,6 +1760,48 @@ class CsInterpreter
     if(p != null && p.GetIndexParameters().Length == 0)
       return p.GetValue(target);
     throw Error(m.line, $"'{target.GetType().Name}' has no member '{m.name}'");
+  }
+
+  //NOTE: the mirror of Eval's CsMember case - a public field or a settable property of
+  //      whatever the target evaluates to, with the same coercion arguments get
+  void SetMember(CsMember m, object value, Dictionary<string, object> scope)
+  {
+    var target = Eval(m.target, scope);
+
+    //NOTE: several Types coexist and each gets its own symbols, so a binding writing a static
+    //      would leave every other Types holding whichever registration ran last
+    if(target is CsTypeRef tr)
+      throw Error(m.line, $"'{tr.type.Name}.{m.name}': assigning to a static is not supported");
+
+    if(target == null)
+      throw Error(m.line, $"'{m.name}' of null");
+
+    //NOTE: Eval handed us a copy of it, the assignment would be lost without a word
+    if(target.GetType().IsValueType)
+      throw Error(m.line, $"'{target.GetType().Name}' is a value type, '{m.name}' can't be assigned");
+
+    var f = target.GetType().GetField(m.name, BindingFlags.Public | BindingFlags.Instance);
+    if(f != null)
+    {
+      f.SetValue(target, ConvertAssigned(value, f.FieldType, m));
+      return;
+    }
+
+    var p = target.GetType().GetProperty(m.name, BindingFlags.Public | BindingFlags.Instance);
+    if(p != null && p.GetIndexParameters().Length == 0 && p.CanWrite)
+    {
+      p.SetValue(target, ConvertAssigned(value, p.PropertyType, m));
+      return;
+    }
+
+    throw Error(m.line, $"'{target.GetType().Name}' has no settable member '{m.name}'");
+  }
+
+  object ConvertAssigned(object value, System.Type type, CsMember m)
+  {
+    if(!TryConvert(value, type, out var res, out _))
+      throw Error(m.line, $"'{m.name}' is {type.Name}, can't be assigned {Describe(value)}");
+    return res;
   }
 
   //NOTE: every binding is its own bhl.proj entry, so the class named here is always loaded

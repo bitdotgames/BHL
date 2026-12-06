@@ -519,14 +519,61 @@ public class HandBindings : IUserBindings
 ", "  static void Foo(Types types) {}")).Message);
   }
 
+  //NOTE: a flag on a symbol the binding just made - ClassSymbolNative.is_value_type is what
+  //      this exists for, a native class standing for a value
   [Fact]
-  public void AssignmentsAreAnError()
+  public void AMemberOfALocalIsAssignable()
+  {
+    var ts = ReadSource(Wrap(@"
+    var cl = new ClassSymbolNative(new Origin(), ""Vec"", typeof(object));
+    cl.is_value_type = true;
+    types.ns.Define(cl);
+    cl.Setup();
+"));
+
+    Assert.True(((ClassSymbolNative)ts.ns.Resolve("Vec")).is_value_type);
+  }
+
+  //NOTE: these statements build symbols, they don't reassign the variables holding them
+  [Fact]
+  public void AssigningALocalIsAnError()
   {
     var err = ReadSourceError(Wrap(@"
     var fn = new FuncSymbolNative(new Origin(), ""X"", types.T(""void""), null);
-    fn.name = ""Y"";
+    fn = null;
 "));
     Assert.Contains("assignments are not supported", err.Message);
+  }
+
+  //NOTE: several Types coexist, each with its own symbols - a static would hold whichever
+  //      registration ran last
+  [Fact]
+  public void AssigningAStaticIsAnError()
+  {
+    var err = ReadSourceError(Wrap(@"
+    Types.Int = null;
+"));
+    Assert.Contains("assigning to a static is not supported", err.Message);
+  }
+
+  [Fact]
+  public void AssigningAnUnknownMemberIsAnError()
+  {
+    var err = ReadSourceError(Wrap(@"
+    var cl = new ClassSymbolNative(new Origin(), ""Vec"", typeof(object));
+    cl.no_such_flag = true;
+"));
+    Assert.Contains("has no settable member 'no_such_flag'", err.Message);
+  }
+
+  [Fact]
+  public void AssigningAWrongTypeIsAnError()
+  {
+    var err = ReadSourceError(Wrap(@"
+    var cl = new ClassSymbolNative(new Origin(), ""Vec"", typeof(object));
+    cl.is_value_type = ""yes"";
+"));
+    Assert.Contains("can't be assigned", err.Message);
   }
 
   [Fact]
