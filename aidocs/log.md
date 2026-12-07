@@ -220,3 +220,7 @@ the profile, five measured experiments and the remaining levers. No code merged.
 ## [2026-12-04] ingest | Register VM spike for fib
 
 Added `bench/bench_fib_reg.cs`; result (39.4 us vs 117.9 us) recorded in `architecture/interpreter-perf-fib.md`.
+
+## [2026-12-07] ingest | Dynamic opcode profile of drm
+
+Added the drm `BHL_OPCODE_STATS` breakdown and its conclusion (glue workload, no register VM) to `architecture/interpreter-perf-fib.md`.

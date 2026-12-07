@@ -65,6 +65,40 @@ refcount release on frame exit or per-call module refs, so a real one lands
 somewhat above that. drm's static opcode mix (constants into native calls)
 would gain far less than fib.
 
+## Dynamic opcode profile of a real project (drm)
+
+A `BHL_OPCODE_STATS` dump from a drm run, 2026-12-07: 527,394 opcodes. At the
+~4.4 ns per dispatch measured on CoreCLR that is ~2.3 ms of dispatch for the
+whole capture. The capture was ~1 minute of play: ~8.8k opcodes per second,
+~150 per frame at 60 fps, under a microsecond of dispatch per frame.
+
+| Group | Share | Opcodes |
+|---|---|---|
+| Closures and captured vars | 22.6% | `GetRef` 8.9, `SetUpval` 4.4, `MakeRef` 4.1, `GetRefAttr` 2.4, `SetRef` 1.5, `GetFuncIpPtr` 1.3 |
+| Branching | 16.3% | `JumpZ` 8.0, `Jump` 3.6, `UnaryNot` 2.9, `JumpPeekZ/NZ` 1.7 |
+| Native calls | 14.3% | `CallGlobNative` 9.2, `CallVarMethodNative` 4.7 |
+| Plain locals | 18.2% | `GetVar` 9.5, `GetVarScalar` 4.1, `SetVar` 2.7, `SetVarScalar` 1.9 |
+| Constants | 8.6% | static share was 20.7% |
+| Arithmetic | 1.2% | `Add`, `Sub`, `Mul`, `Div`, `Inc`, `UnaryNeg` |
+
+- The workload is glue: ~16k frame entries of ~33 opcodes each, branching on
+  the results of native calls. fib's arithmetic-on-locals pattern, the thing
+  a register VM speeds up 3x, is ~1% here.
+- 7,033 lambdas created (`GetFuncIpPtr`), 3.3 captures each, each a pooled
+  `FuncPtr` plus a `ValRef` per by-ref capture, and every read of a captured
+  var is a `GetRef` (indirection + retain).
+- Best single fusion is `UnaryNot JumpZ` -> a `JumpNZ` (2.4% of dispatches);
+  the top five pairs together stay under ~13%.
+
+A second capture the same day (437,709 opcodes over 59.3 s since `Reset`,
+7.4k/s) has the same shape: closures 24.1%, locals 19.1%, branching 13.9%,
+natives 12.8%, constants 8.6%, arithmetic 1.2%; 6,539 lambdas, ~28 opcodes
+per frame entry.
+
+Conclusion: no register VM, no fused-opcode pass for this workload. If script
+time shows up in a profiler, look at native call cost and closure creation
+first.
+
 ## Caveat: IL2CPP
 
 Shipping builds are IL2CPP, where dispatch defaults to managed delegates
