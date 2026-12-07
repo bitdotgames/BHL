@@ -5,6 +5,18 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0-beta40]
+
+### Added
+- `ClassSymbolNative.default_init`: what a variable of this type holds when it was declared and
+  never assigned, called by `VM.InitDefaultVal` (the TODO which sat there). It is the type's **zero**
+  value, not its constructor - `new X()` is the binding's business and may well be something else,
+  so `Rot r` stays zero while `new Rot` runs the creator, as C#'s `default(T)` and `new T()` differ.
+  Only a value type kept in `Val.obj` needs it: zeroed `Val` slots would leave it with no object at
+  all, and a value type has no null to be, so reading a field of one threw a `NullReferenceException`.
+  A type which doesn't set it behaves exactly as before. Called with a null `exec` - a default is
+  made outside execution (an instance's fields, a hot reload)
+
 ## [3.0.0-beta39]
 
 ### Added

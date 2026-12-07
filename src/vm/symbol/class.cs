@@ -506,6 +506,15 @@ public class ClassSymbolNative : ClassSymbol, INativeType
   //      rather than a check, and the compiler says so instead of answering at runtime
   public bool is_value_type;
 
+  //NOTE: makes the ZERO value of this type, for a variable which was declared and never assigned
+  //      (VM.InitDefaultVal). Not the creator: that one builds what 'new X()' gives, which a
+  //      binding may well choose to be something else - UnityBHL's Quaternion creator makes
+  //      identity, while a declared one must stay (0,0,0,0) as C#'s default(Quaternion) is.
+  //      Only a type which can't represent zero by zeroed Val slots needs it - one kept in Val.obj,
+  //      where the slots would leave it null and a value type has no null to be. Called with a
+  //      null exec: a default is made outside execution (an instance's fields, a hot reload)
+  public VM.ClassCreator default_init;
+
   public ClassSymbolNative(
     Origin origin,
     string name,

@@ -298,10 +298,11 @@ public partial class VM
   {
     v = default;
     v.type = type;
-    //TODO: make type responsible for default extra initialization
-    //      of the value
+    //TODO: make every type responsible for this, string included
     if(type == Types.String)
       v.obj = "";
+    else if(type is ClassSymbolNative cn && cn.default_init != null)
+      cn.default_init(null, ref v, cn);
   }
 
   [MethodImpl(MethodImplOptions.AggressiveInlining)]
