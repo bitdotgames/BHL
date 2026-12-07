@@ -5,6 +5,13 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0-beta42]
+
+### Changed
+- `IProfiler.Begin` takes a `ProfilerSample` kind instead of `bool resumed`: a script function,
+  a resumed one, a native call or a coroutine tick. `ProfilerStats.Dump()` has a `kind` column and
+  no longer merges a native and a script function of the same name
+
 ## [3.0.0-beta41]
 
 ### Added
