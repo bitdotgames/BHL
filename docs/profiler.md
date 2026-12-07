@@ -19,16 +19,18 @@ stats.Reset();
 ```
 
 ```
-     self ms      incl ms      calls    resumes  name
-       0.048        0.048          3          0  $yield
-       0.006        0.062          1          1  test
-       0.005        0.056          2          0  ParalBlock
+     self ms      incl ms      calls    resumes  kind    name
+       0.048        0.048          3          0  native  $yield
+       0.006        0.062          1          1  bhl     test
+       0.005        0.056          2          0  coro    ParalBlock
 ```
 
 - **self** excludes everything called from the function, **incl** includes it.
 - **resumes** counts the ticks a suspended function was picked up again; the
   time it spends suspended is not counted.
-- A coroutine is listed under its C# type and every tick is a call.
+- **kind** is `bhl` for a script function, `native` for a native call and
+  `coro` for a native coroutine, listed under its C# type with every tick
+  counted as a call.
 - A lambda is listed as `lambda@<module>.bhl:<line>`.
 - A recursive function has its inclusive time counted once per level.
 
@@ -36,13 +38,14 @@ One `ProfilerStats` serves one VM and is not thread safe.
 
 ## Unity Profiler
 
-`IProfiler` is two methods, so scripts can show up in the Unity Profiler
+`IProfiler` is two methods (`kind` tells a script function from a native call
+or a coroutine tick), so scripts can show up in the Unity Profiler
 timeline next to everything else:
 
 ```csharp
 class UnityBhlProfiler : IProfiler
 {
-  public void Begin(string name, bool resumed) => UnityEngine.Profiling.Profiler.BeginSample(name);
+  public void Begin(string name, ProfilerSample kind) => UnityEngine.Profiling.Profiler.BeginSample(name);
   public void End() => UnityEngine.Profiling.Profiler.EndSample();
 }
 

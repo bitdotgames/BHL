@@ -283,7 +283,7 @@ public partial class VM
     var prof = exec.prof;
     if(prof != null)
     {
-      prof.Begin(native.name, false);
+      prof.Begin(native.name, ProfilerSample.Native);
       ++exec.prof_opened;
     }
 #endif
@@ -321,7 +321,7 @@ public partial class VM
     var prof = exec.prof;
     if(prof != null)
     {
-      prof.Begin(exec.vm.ProfName(exec.coroutine), false);
+      prof.Begin(exec.vm.ProfName(exec.coroutine), ProfilerSample.Coroutine);
       ++exec.prof_opened;
     }
 #endif
@@ -792,7 +792,7 @@ public partial class VM
           prof_seen = prof_frames - 1;
       }
       for(; prof_frames < frames_count; ++prof_frames)
-        p.Begin(vm.ProfName(ref frames[prof_frames]), prof_frames < prof_seen);
+        p.Begin(vm.ProfName(ref frames[prof_frames]), prof_frames < prof_seen ? ProfilerSample.FuncResumed : ProfilerSample.Func);
     }
 #endif
 
