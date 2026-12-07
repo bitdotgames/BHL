@@ -20,6 +20,7 @@ BHL is a strongly-typed scripting language for game development, designed as glu
 16. [C# Bindings](csharp-bindings.md)
 17. [LSP — IDE Integration](lsp.md)
 18. [DAP — Debugger](dap.md)
+19. [Profiler](profiler.md)
 
 ## License
 

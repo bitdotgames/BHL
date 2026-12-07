@@ -3,6 +3,8 @@
     <RepoRoot>$(MSBuildThisFileDirectory)</RepoRoot>
     <BaseOutputPath>$(RepoRoot)\build\$(MSBuildProjectName)\</BaseOutputPath>
     <BaseIntermediateOutputPath>$(BaseOutputPath)obj\</BaseIntermediateOutputPath>
+    <!-- the tests build bhl_front with BHL_PROFILER, kept apart from the regular one; restore is shared -->
+    <BaseOutputPath Condition="'$(BhlProfiler)' == 'true' And '$(MSBuildProjectName)' != 'bhl_tests'">$(RepoRoot)\build\$(MSBuildProjectName)_prof\</BaseOutputPath>
     <TargetFramework>net8.0</TargetFramework>
     <!-- use net8.0 when it's installed, fall back to a newer major rather than refusing to run -->
     <RollForward>Major</RollForward>

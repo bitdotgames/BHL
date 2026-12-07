@@ -6,6 +6,7 @@
 //#define BHL_USE_OPCODE_SWITCH
 //BHL_OPCODE_STATS: count executed opcodes and adjacent pairs, see VM.OpcodeStats.Dump()
 //#define BHL_OPCODE_STATS
+//BHL_PROFILER: report script functions, native calls and coroutine ticks to VM.profiler
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
@@ -153,6 +154,40 @@ public partial class VM
   }
 #endif
 
+#if BHL_PROFILER
+  public IProfiler profiler;
+
+  Dictionary<Module, Dictionary<int, string>> prof_func_names = new Dictionary<Module, Dictionary<int, string>>();
+  Dictionary<Type, string> prof_type_names = new Dictionary<Type, string>();
+
+  internal string ProfName(ref Frame frame)
+  {
+    //a fiber started on a native function has a frame without code
+    if(frame.start_ip == EXIT_FRAME_IP)
+      return "<native>";
+
+    if(!prof_func_names.TryGetValue(frame.module, out var names))
+      prof_func_names[frame.module] = names = new Dictionary<int, string>();
+    if(!names.TryGetValue(frame.start_ip, out var name))
+    {
+      var fs = frame.module.decl.TryMapIp2Func(frame.start_ip);
+      name = fs != null
+        ? fs.GetFullTypePath().ToString()
+        : "lambda@" + frame.module.name + ".bhl:" + frame.module.decl.compiled.ip2src_line.TryMap(frame.start_ip);
+      names[frame.start_ip] = name;
+    }
+    return name;
+  }
+
+  internal string ProfName(Coroutine coro)
+  {
+    var type = coro.GetType();
+    if(!prof_type_names.TryGetValue(type, out var name))
+      prof_type_names[type] = name = type.Name;
+    return name;
+  }
+#endif
+
   ExecState init_exec = new ExecState();
 
   public static readonly Val Null = Val.NewObj(null, Types.Null);
@@ -244,7 +279,22 @@ public partial class VM
   [MethodImpl(MethodImplOptions.AggressiveInlining)]
   static bool CallNative(ExecState exec, FuncSymbolNative native, uint args_bits)
   {
+#if BHL_PROFILER
+    var prof = exec.prof;
+    if(prof != null)
+    {
+      prof.Begin(native.name, false);
+      ++exec.prof_opened;
+    }
+#endif
     var new_coroutine = native.cb(exec, new FuncArgsInfo(args_bits));
+#if BHL_PROFILER
+    if(prof != null)
+    {
+      prof.End();
+      --exec.prof_opened;
+    }
+#endif
 
     if(new_coroutine != null)
     {
@@ -267,7 +317,22 @@ public partial class VM
     //NOTE: optimistically stepping forward so that for simple
     //      bindings you won't forget to do it
     ++exec.ip;
+#if BHL_PROFILER
+    var prof = exec.prof;
+    if(prof != null)
+    {
+      prof.Begin(exec.vm.ProfName(exec.coroutine), false);
+      ++exec.prof_opened;
+    }
+#endif
     exec.coroutine.Tick(exec);
+#if BHL_PROFILER
+    if(prof != null)
+    {
+      prof.End();
+      --exec.prof_opened;
+    }
+#endif
 
     if(exec.status == BHS.RUNNING)
     {
@@ -440,6 +505,17 @@ public partial class VM
 #if BHL_OPCODE_STATS
     int stats_prev_opcode;
 #endif
+#if BHL_PROFILER
+    //set while a profiled Execute() runs
+    internal IProfiler prof;
+    //native and coroutine samples not closed yet
+    internal int prof_opened;
+    int prof_depth;
+    //frames having an open sample
+    int prof_frames;
+    //frames which had a sample in an earlier Execute()
+    internal int prof_seen;
+#endif
     public ValStack self_val_vals;
 
     static ExecState()
@@ -598,6 +674,9 @@ public partial class VM
         frames_count = 0;
       }
       regions_count = 0;
+#if BHL_PROFILER
+      prof_seen = 0;
+#endif
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -658,9 +737,64 @@ public partial class VM
 
       var debugger = vm.debugger;
 
+#if BHL_PROFILER
+      if(vm.profiler != null)
+      {
+        ExecuteProfiled(vm.profiler, debugger, region_stop_idx);
+        return;
+      }
+#endif
+
       while(regions_count > region_stop_idx && status == BHS.SUCCESS)
         ExecuteOnce(debugger);
     }
+
+#if BHL_PROFILER
+    void ExecuteProfiled(IProfiler p, VMDebugger debugger, int region_stop_idx)
+    {
+      //frames[0] of a paral branch is a copy of the parent's frame, sampled there
+      int first = parent != null ? 1 : 0;
+      //Execute() re-enters for a defer block, only the outermost one owns the samples
+      if(prof_depth++ == 0)
+      {
+        prof = p;
+        prof_frames = first;
+      }
+      try
+      {
+        while(regions_count > region_stop_idx && status == BHS.SUCCESS)
+        {
+          if(prof_frames != frames_count)
+            ProfSyncFrames(p, first);
+          ExecuteOnce(debugger);
+        }
+      }
+      finally
+      {
+        if(--prof_depth == 0)
+        {
+          for(; prof_opened > 0; --prof_opened)
+            p.End();
+          for(; prof_frames > first; --prof_frames)
+            p.End();
+          prof_seen = frames_count;
+          prof = null;
+        }
+      }
+    }
+
+    void ProfSyncFrames(IProfiler p, int first)
+    {
+      for(; prof_frames > frames_count && prof_frames > first; --prof_frames)
+      {
+        p.End();
+        if(prof_seen >= prof_frames)
+          prof_seen = prof_frames - 1;
+      }
+      for(; prof_frames < frames_count; ++prof_frames)
+        p.Begin(vm.ProfName(ref frames[prof_frames]), prof_frames < prof_seen);
+    }
+#endif
 
     static unsafe void InitOpcodeHandlers()
     {

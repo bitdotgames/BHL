@@ -5,6 +5,14 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `BHL_PROFILER`: the VM reports script functions, native calls and coroutine ticks to
+  `VM.profiler` (`IProfiler`, a `Begin`/`End` pair which maps onto Unity's `Profiler.BeginSample`).
+  `ProfilerStats` is a ready collector of self/inclusive time and call counts per function.
+  See `docs/profiler.md`
+
 ## [3.0.0-beta40]
 
 ### Added

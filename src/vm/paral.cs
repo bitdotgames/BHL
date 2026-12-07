@@ -106,6 +106,9 @@ public class ParalBranchBlock : Coroutine
     exec.stack.sp = 0;
     exec.regions_count = 0;
     exec.frames_count = 0;
+#if BHL_PROFILER
+    exec.prof_seen = 0;
+#endif
 
     //NOTE: let's leave it here for a while for a quick debug
     //for(int i = 0; i < exec.regions.Length; ++i)
