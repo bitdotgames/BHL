@@ -36,6 +36,8 @@ public class ProfilerStats : IProfiler
     public long resumes;
     public long incl;
     public long self;
+    //the longest single sample
+    public long max;
   }
 
   struct Sample
@@ -76,6 +78,8 @@ public class ProfilerStats : IProfiler
     long dt = now - s.start;
     s.entry.incl += dt;
     s.entry.self += dt - s.child;
+    if(dt > s.entry.max)
+      s.entry.max = dt;
     s.entry = null;
     if(depth > 0)
       stack[depth - 1].child += dt;
@@ -91,18 +95,33 @@ public class ProfilerStats : IProfiler
     var names = new List<(string, bool)>(entries.Keys);
     names.Sort((a, b) => entries[b].self.CompareTo(entries[a].self));
 
+    //over every entry, not only the listed ones
+    var totals = new long[3];
+    foreach(var e in entries.Values)
+      totals[KindIdx(e.kind)] += e.self;
+
     var sb = new System.Text.StringBuilder();
-    sb.Append("     self ms      incl ms      calls    resumes  kind    name\n");
+    for(int i = 0; i < totals.Length; ++i)
+      sb.Append(Ms(totals[i])).Append(" ms  ").Append(kind_names[i]).Append(" total\n");
+
+    sb.Append("     self ms      incl ms       max ms      calls    resumes  kind    name\n");
     for(int i = 0; i < names.Count && i < top; ++i)
     {
       var e = entries[names[i]];
-      sb.Append(Ms(e.self)).Append(' ').Append(Ms(e.incl)).Append(' ')
+      sb.Append(Ms(e.self)).Append(' ').Append(Ms(e.incl)).Append(' ').Append(Ms(e.max)).Append(' ')
         .Append(e.calls.ToString().PadLeft(10)).Append(' ')
         .Append(e.resumes.ToString().PadLeft(10)).Append("  ")
-        .Append(e.kind == ProfilerSample.Func ? "bhl     " : e.kind == ProfilerSample.Native ? "native  " : "coro    ")
+        .Append(kind_names[KindIdx(e.kind)].PadRight(8))
         .Append(names[i].Item1).Append('\n');
     }
     return sb.ToString();
+  }
+
+  static readonly string[] kind_names = { "bhl", "native", "coro" };
+
+  static int KindIdx(ProfilerSample kind)
+  {
+    return kind == ProfilerSample.Func ? 0 : kind == ProfilerSample.Native ? 1 : 2;
   }
 
   static string Ms(long ticks)

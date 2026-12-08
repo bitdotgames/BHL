@@ -19,13 +19,20 @@ stats.Reset();
 ```
 
 ```
-     self ms      incl ms      calls    resumes  kind    name
-       0.048        0.048          3          0  native  $yield
-       0.006        0.062          1          1  bhl     test
-       0.005        0.056          2          0  coro    ParalBlock
+       0.009 ms  bhl total
+       0.048 ms  native total
+       0.006 ms  coro total
+     self ms      incl ms       max ms      calls    resumes  kind    name
+       0.048        0.048        0.041          3          0  native  $yield
+       0.006        0.062        0.049          1          1  bhl     test
+       0.005        0.056        0.047          2          0  coro    ParalBlock
 ```
 
+- The **total** lines sum self time per kind over everything collected, not
+  only the listed rows.
 - **self** excludes everything called from the function, **incl** includes it.
+- **max** is the longest single sample, inclusive: one call of a native, or
+  one tick's worth of a script function. It is what a hitch looks like.
 - **resumes** counts the ticks a suspended function was picked up again; the
   time it spends suspended is not counted.
 - **kind** is `bhl` for a script function, `native` for a native call and

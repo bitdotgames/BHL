@@ -119,6 +119,9 @@ public class TestProfiler : BHL_TestBase
     var dump = stats.Dump();
     Assert.Contains("twice", dump);
     Assert.Contains("ParalBlock", dump);
+    Assert.Contains("ms  bhl total", dump);
+    Assert.Contains("ms  native total", dump);
+    Assert.Contains("max ms", dump);
   }
 
   [Fact]
