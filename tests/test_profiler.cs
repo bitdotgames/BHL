@@ -22,11 +22,6 @@ public class TestProfiler : BHL_TestBase
       --depth;
       events.Add("E");
     }
-
-    public void Tick()
-    {
-      events.Add("|");
-    }
   }
 
   [Fact]
@@ -53,7 +48,8 @@ public class TestProfiler : BHL_TestBase
     while(vm.Tick())
     {
       Assert.Equal(0, prof.depth);
-      prof.Tick();
+      //a tick boundary
+      prof.events.Add("|");
     }
 
     AssertEqual("AB", log.ToString());
@@ -100,15 +96,20 @@ public class TestProfiler : BHL_TestBase
 
     vm.Start("test");
     while(vm.Tick())
+    {
       Assert.Equal(0, prof.depth);
+      prof.events.Add("|");
+    }
     Assert.Equal(0, prof.depth);
 
-    Assert.Contains("B:wait", prof.events);
-    Assert.Contains("R:wait", prof.events);
-    //the branch's copy of test's frame is not sampled again
-    Assert.Single(prof.events.FindAll(e => e == "B:test"));
-    //once in the second branch, once in the defer of the cancelled first one
-    Assert.Equal(2, prof.events.FindAll(e => e == "B:twice").Count);
+    AssertEqual(
+      //both branches run up to their yield; the branch's copy of test's frame is not sampled again
+      "B:test C:ParalBlock B:wait N:$yield E C:CoroutineYield E E N:$yield E C:CoroutineYield E E E | " +
+      //the second branch finishes first
+      "R:test C:ParalBlock R:wait C:CoroutineYield E N:$yield E C:CoroutineYield E E C:CoroutineYield E B:twice E E " +
+      //the cancelled first one runs its defer
+      "R:wait B:twice E E E",
+      string.Join(" ", prof.events));
     CommonChecks(vm);
 
     vm = MakeVM(bhl);
