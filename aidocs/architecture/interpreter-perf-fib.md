@@ -99,6 +99,28 @@ Conclusion: no register VM, no fused-opcode pass for this workload. If script
 time shows up in a profiler, look at native call cost and closure creation
 first.
 
+## Time profile of drm (`BHL_PROFILER`)
+
+A `ProfilerStats` dump over 52.0 s of play, 2026-12-08, top 50 rows by self
+time: ~728 ms in total, ~1.4% of wall time, ~0.23 ms per frame at 60 fps.
+
+| Kind | Self ms | Share |
+|---|---|---|
+| native calls | ~578 | 79% |
+| coroutine ticks (`ParalBlock` 65, `ParalAllBlock` 4.5, task 7) | ~77 | 11% |
+| script functions | ~73 | 10% |
+
+- The cost is in the C# natives: `M3FindTargetDrone` 87 ms (370 us a call),
+  `VFXCreate` 64 ms, `AnimPlay` 49 ms over 19k calls, `M3RainbowReplaceChip`
+  34 ms (870 us a call).
+- Single calls of 8-21 ms (`UIOpen`, `LM3UISkipM3Rewarding`, `UIDestroyFText`,
+  `LM3UIShowLevelSuccessWindow`) are frame hitches the averages hide.
+- Script self time is inflated by the profiler's own per-sample cost landing
+  in the parent, so 73 ms is an upper bound; it does not match the ~2 ms
+  dispatch estimate above and the two were not reconciled (different runtime,
+  frame setup and profiler overhead all contribute).
+- The one script hotspot is `lambda@m3/rules.bhl:30`: 20.9 ms self in 114 ticks.
+
 ## Caveat: IL2CPP
 
 Shipping builds are IL2CPP, where dispatch defaults to managed delegates
