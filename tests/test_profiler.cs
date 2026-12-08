@@ -120,5 +120,40 @@ public class TestProfiler : BHL_TestBase
     Assert.Contains("twice", dump);
     Assert.Contains("ParalBlock", dump);
   }
+
+  [Fact]
+  public void TestTotals()
+  {
+    string bhl = @"
+    coro func test() {
+      paral {
+        {
+          yield()
+          trace(""A"")
+        }
+        {
+          yield suspend()
+        }
+      }
+    }
+    ";
+
+    var log = new StringBuilder();
+    var vm = MakeVM(bhl, (ts) => { BindTrace(ts, log); });
+    var totals = new ProfilerTotals();
+    vm.profiler = totals;
+
+    vm.Start("test");
+    while(vm.Tick()) {}
+
+    AssertEqual("A", log.ToString());
+    var dump = totals.Dump();
+    Assert.Contains("vm (script functions, paral blocks)", dump);
+    Assert.Contains("native calls", dump);
+    //test, ParalBlock, $yield, CoroutineYield, suspend, CoroutineSuspend in tick 1;
+    //test, ParalBlock, CoroutineYield, trace in tick 2: a Begin and an End each
+    Assert.Contains("measuring 20 events", dump);
+    CommonChecks(vm);
+  }
 }
 #endif

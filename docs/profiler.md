@@ -36,6 +36,29 @@ stats.Reset();
 
 One `ProfilerStats` serves one VM and is not thread safe.
 
+## Totals: the VM against native code
+
+`ProfilerTotals` answers one question - how much of the time is the VM itself
+and how much is the native code it calls. It keeps no per-function table, only
+a timestamp per event, so it distorts the numbers far less than `ProfilerStats`:
+
+```csharp
+var totals = new ProfilerTotals();
+vm.profiler = totals;
+// ... play ...
+Debug.Log(totals.Dump());
+```
+
+```
+      41.200 ms  vm (script functions, paral blocks)
+     578.100 ms  native calls
+       9.300 ms  native coroutines
+       6.100 ms  spent measuring 250000 events, most of it counted as vm
+```
+
+The last line is the profiler's own cost, estimated from a calibration loop:
+the VM's real share lies between `vm` minus that line and `vm`.
+
 ## Unity Profiler
 
 `IProfiler` is two methods (`kind` tells a script function from a native call
