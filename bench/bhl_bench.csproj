@@ -3,6 +3,7 @@
         <RootNamespace>bhl</RootNamespace>
         <GenerateProgramFile>false</GenerateProgramFile>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>
     </PropertyGroup>
 
     <ItemGroup>
@@ -18,8 +19,9 @@
     </ItemGroup>
 
     <ItemGroup>
-      <ProjectReference Include="..\src\compile\bhl_front.csproj" />
-      <ProjectReference Include="..\src\lsp\bhl_lsp.csproj" />
+      <!-- every reference asks for the same variant, else bhl_front is built twice into one directory -->
+      <ProjectReference Include="..\src\front\bhl_front.csproj" AdditionalProperties="BhlProfiler=false" />
+      <ProjectReference Include="..\lsp\bhl_lsp.csproj" AdditionalProperties="BhlProfiler=false" />
       <ProjectReference Include="..\tests\bhl_tests.csproj" AdditionalProperties="BhlProfiler=false" />
     </ItemGroup>
 
