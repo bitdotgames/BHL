@@ -416,6 +416,28 @@ static partial class Bindings
   }
 
   [Fact]
+  public void AttrsAreDeclared()
+  {
+    var ts = ReadSource(Wrap(@"
+    types.ns.Define(new AttrSymbol(new Origin(), ""export""));
+    types.ns.Nest(""ui"").Define(new AttrSymbol(new Origin(), ""range"", types.T(""float""), types.T(""float"")));
+"));
+
+    Assert.Empty(((AttrSymbol)ts.ns.Resolve("export")).arg_types);
+
+    var range = (AttrSymbol)ts.ns.ResolveSymbolByPath("ui.range");
+    Assert.Equal(2, range.arg_types.Length);
+    Assert.Equal(Types.Float, range.arg_types[1].Get());
+
+    //the whole way: a script using them compiles against the bindings read from source
+    var m = Compile("@export @ui.range(0, 1.5)\nfunc test() {}", t => ReadSourceInto(t, Wrap(@"
+    types.ns.Define(new AttrSymbol(new Origin(), ""export""));
+    types.ns.Nest(""ui"").Define(new AttrSymbol(new Origin(), ""range"", types.T(""float""), types.T(""float"")));
+")));
+    Assert.Equal(2, m.ns.Resolve("test").attrs.Count);
+  }
+
+  [Fact]
   public void ObjectInitializersOtherThanListsAreAnError()
   {
     Assert.Contains("object initializers are not supported",
