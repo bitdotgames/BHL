@@ -240,6 +240,7 @@ public class TestMarshall : BHL_TestBase
   //NOTE: symbols and types which are never written into a compiled module, native ones come from bindings
   static readonly HashSet<Type> NOT_PERSISTED = new HashSet<Type>()
   {
+    typeof(AttrSymbol),
     typeof(ClassSymbolNative),
     typeof(EnumSymbolNative),
     typeof(FieldSymbol),

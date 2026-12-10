@@ -83,6 +83,16 @@ public interface IbhlParserListener : IParseTreeListener {
 	/// <param name="context">The parse tree.</param>
 	void ExitDecl([NotNull] bhlParser.DeclContext context);
 	/// <summary>
+	/// Enter a parse tree produced by <see cref="bhlParser.attr"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterAttr([NotNull] bhlParser.AttrContext context);
+	/// <summary>
+	/// Exit a parse tree produced by <see cref="bhlParser.attr"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitAttr([NotNull] bhlParser.AttrContext context);
+	/// <summary>
 	/// Enter a parse tree produced by <see cref="bhlParser.dotName"/>.
 	/// </summary>
 	/// <param name="context">The parse tree.</param>

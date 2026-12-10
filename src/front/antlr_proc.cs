@@ -2828,6 +2828,7 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     }
 
     LSP_SetSymbol(ctx.NAME(), symb);
+    OutlineAttrs(ctx, symb);
 
     for(int i = 0; i < ctx.enumBlock()?.enumMember()?.Length; ++i)
     {

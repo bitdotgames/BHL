@@ -128,6 +128,40 @@ var fn = new FuncSymbolNative(new Origin(), "WaitFrames", FuncAttrib.Coro, Types
 );
 ```
 
+## Attributes
+
+Scripts can tag declarations with `@name(args)` metadata which the host reads back from the
+loaded symbols. An attribute is declared by the bindings, with the types of its arguments:
+
+```csharp
+ts.ns.Define(new AttrSymbol(new Origin(), "export"));
+ts.ns.Define(new AttrSymbol(new Origin(), "range", ts.T("float"), ts.T("float")));
+```
+
+```bhl
+class Unit {
+  @export @range(0, 100)
+  float hp
+
+  @rpc("unit.hit")
+  func Hit(int dmg) {}
+}
+```
+
+Attributes go on classes, interfaces and their methods, enums, functions, fields and global
+variables. Arguments must be constants: literals or enum values. An unknown attribute, a wrong
+number of arguments or a wrong argument type is a compile error.
+
+On the host side every symbol has `attrs`, which is `null` when it has none:
+
+```csharp
+foreach(var attr in symbol.attrs)
+    Console.WriteLine(attr.name + " " + attr.args.Length); // args are Const: .num or .str
+```
+
+Attributes are stored at the tail of a compiled module, so a runtime which predates them still
+loads the module and just doesn't see them.
+
 ## Important rules
 
 - Always call `cl.Setup()` after all fields and methods have been defined.

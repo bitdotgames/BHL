@@ -28,7 +28,11 @@ musing
   ;
 
 decl
-  : nsDecl | classDecl | interfaceDecl | funcDecl | varDeclareOptAssign | enumDecl
+  : nsDecl | attr* (classDecl | interfaceDecl | funcDecl | varDeclareOptAssign | enumDecl)
+  ;
+
+attr
+  : AT dotName (OPEN_PAREN (exp (COMMA exp)*)? CLOSE_PAREN)?
   ;
 
 dotName
@@ -201,7 +205,7 @@ fldDeclare
   ;
 
 classMember
-  : fldDeclare | funcDecl | classDecl | enumDecl | interfaceDecl
+  : attr* (fldDeclare | funcDecl | classDecl | enumDecl | interfaceDecl)
   ;
 
 // interfaceBlock + interfaceMembers + interfaceMember inlined: -3 rule invocations per interface, -1 per method
@@ -240,7 +244,7 @@ funcLambda
   ;
 
 interfaceFuncDecl
-  : CORO? FUNC retType? NAME OPEN_PAREN funcParams? CLOSE_PAREN
+  : attr* CORO? FUNC retType? NAME OPEN_PAREN funcParams? CLOSE_PAREN
   ;
 
 refType

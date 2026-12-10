@@ -107,6 +107,8 @@ public partial class ANTLR_Processor
 
   List<ParserPass> passes = new List<ParserPass>();
 
+  List<(Symbol symb, bhlParser.AttrContext[] ctxs)> pending_attrs = new List<(Symbol, bhlParser.AttrContext[])>();
+
   static public void ProcessAll(ProjectCompilationStateBundle proc_bundle)
   {
     foreach(var kv in proc_bundle.file2proc)
@@ -145,6 +147,9 @@ public partial class ANTLR_Processor
       ModuleDeclared.SetupFlags.Funcs |
       ModuleDeclared.SetupFlags.Classes
     );
+
+    foreach(var kv in proc_bundle.file2proc)
+      WrapError(kv.Value, () => kv.Value.Phase_ParseAttrs());
 
     foreach(var kv in proc_bundle.file2proc)
       WrapError(kv.Value, () => kv.Value.Phase_ParseFuncBodies());
@@ -194,6 +199,7 @@ public partial class ANTLR_Processor
     root_ast = new AST_Module(module.name);
 
     passes.Clear();
+    pending_attrs.Clear();
 
     PushAST(root_ast);
     VisitProgram((bhlParser.ProgramContext)parsed.parse_tree);
@@ -390,6 +396,105 @@ public partial class ANTLR_Processor
     }
   }
 
+  //NOTE: only collected while outlining: names and args resolve once everything is declared
+  void OutlineAttrs(ParserRuleContext ctx, Symbol symb)
+  {
+    var attrs =
+      ctx is bhlParser.InterfaceFuncDeclContext ifd ? ifd.attr() :
+      ctx.Parent is bhlParser.DeclContext d ? d.attr() :
+      ctx.Parent is bhlParser.ClassMemberContext cm ? cm.attr() :
+      null;
+
+    if(attrs?.Length > 0)
+      pending_attrs.Add((symb, attrs));
+  }
+
+  internal void Phase_ParseAttrs()
+  {
+    foreach(var (symb, ctxs) in pending_attrs)
+    {
+      PushScope(symb.scope);
+      foreach(var ctx in ctxs)
+        ParseAttr(symb, ctx);
+      PopScope();
+    }
+  }
+
+  void ParseAttr(Symbol symb, bhlParser.AttrContext ctx)
+  {
+    if(ctx.dotName() == null)
+      return;
+
+    string name = ctx.dotName().GetText();
+
+    var attr_symb = curr_scope.ResolveSymbolByPath(name) as AttrSymbol;
+    if(attr_symb == null)
+    {
+      AddError(ctx.dotName(), "attribute '" + name + "' not found");
+      return;
+    }
+
+    var exps = ctx.exp();
+    if(exps.Length != attr_symb.arg_types.Length)
+    {
+      AddError(ctx.dotName(), "attribute '" + name + "' expects " + attr_symb.arg_types.Length + " argument(s)");
+      return;
+    }
+
+    var args = new Const[exps.Length];
+    for(int i = 0; i < exps.Length; ++i)
+    {
+      int errors_num = errors.Count;
+
+      var interim = new AST_Interim();
+      PushAST(interim);
+      Visit(exps[i]);
+      PopAST();
+
+      if(errors.Count != errors_num)
+        return;
+
+      if(!TryFoldConst(interim, out args[i]))
+      {
+        AddError(exps[i], "attribute argument must be a constant");
+        return;
+      }
+
+      if(!_types.CheckAssign(attr_symb.arg_types[i].Get(), Annotate(exps[i]), errors))
+        return;
+    }
+
+    if(symb.attrs == null)
+      symb.attrs = new List<SymbolAttr>();
+    symb.attrs.Add(new SymbolAttr { name = attr_symb.GetFullTypePath().ToString(), args = args });
+  }
+
+  static bool TryFoldConst(AST_Interim interim, out Const res)
+  {
+    res = default;
+
+    if(interim.children.Count != 1)
+      return false;
+
+    var ast = interim.children[0];
+
+    bool neg = false;
+    if(ast is AST_UnaryOpExp unary && unary.type == EnumUnaryOp.NEG && unary.children.Count == 1)
+    {
+      neg = true;
+      ast = unary.children[0];
+    }
+
+    if(!(ast is AST_Literal lit))
+      return false;
+
+    if(neg && lit.type != ConstType.INT && lit.type != ConstType.FLT)
+      return false;
+
+    res = new Const(lit.type, neg ? -lit.nval : lit.nval, lit.sval);
+    return true;
+  }
+
   internal void Phase_ParseFuncBodies()
   {
     for(int p = 0; p < passes.Count; ++p)
@@ -497,6 +602,7 @@ public partial class ANTLR_Processor
     }
 
     LSP_SetSymbol(pass.func_ctx.NAME(), pass.func_symb);
+    OutlineAttrs(pass.func_ctx, pass.func_symb);
     pass.func_ast = new AST_FuncDecl(pass.func_symb, pass.func_ctx.Stop.Line);
     pass.ast.AddChild(pass.func_ast);
   }
@@ -651,6 +757,7 @@ public partial class ANTLR_Processor
 
     LSP_AddSemanticToken(pass.gvar_decl_ctx.STATIC(), SemanticToken.Keyword);
     LSP_SetSymbol(vd.NAME(), pass.gvar_symb);
+    OutlineAttrs(pass.gvar_decl_ctx, pass.gvar_symb);
 
     if(!curr_scope.TryDefine(pass.gvar_symb, out SymbolError err))
     {
@@ -671,6 +778,7 @@ public partial class ANTLR_Processor
 
     pass.iface_symb = new InterfaceSymbolScript(Annotate(pass.iface_ctx), name);
     LSP_SetSymbol(pass.iface_ctx.NAME(), pass.iface_symb);
+    OutlineAttrs(pass.iface_ctx, pass.iface_symb);
 
     if(!pass.scope.TryDefine(pass.iface_symb, out SymbolError err))
     {
@@ -717,6 +825,7 @@ public partial class ANTLR_Processor
       }
 
       LSP_SetSymbol(fd.NAME(), func_symb);
+      OutlineAttrs(fd, func_symb);
 
       var func_params = fd.funcParams();
       if(func_params != null)
@@ -843,6 +952,7 @@ public partial class ANTLR_Processor
     }
 
     LSP_SetSymbol(pass.class_ctx.NAME(), pass.class_symb);
+    OutlineAttrs(pass.class_ctx, pass.class_symb);
 
     pass.class_ast = new AST_ClassDecl(pass.class_symb);
 
@@ -895,6 +1005,7 @@ public partial class ANTLR_Processor
         }
 
         LSP_SetSymbol(vd.NAME(), fld_symb);
+        OutlineAttrs(fldd, fld_symb);
       }
 
       var fd = cm.funcDecl();
@@ -952,6 +1063,7 @@ public partial class ANTLR_Processor
           AddError(fd.NAME(), symb_err.Message);
 
         LSP_SetSymbol(fd.NAME(), func_symb);
+        OutlineAttrs(fd, func_symb);
 
         var func_ast = new AST_FuncDecl(func_symb, fd.Stop.Line);
         pass.class_ast.AddChild(func_ast);

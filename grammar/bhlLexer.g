@@ -73,6 +73,7 @@ VARIADIC : '...' ;
 
 ASSIGN : '=' ;
 SEMI : ';' ;
+AT : '@' ;
 COLON : ':' ;
 QDOT : '?.' ;
 DOT : '.' ;

@@ -1,5 +1,41 @@
+using System;
+using System.Collections.Generic;
+
 namespace bhl
 {
+
+public struct SymbolAttr
+{
+  //full path of the AttrSymbol it was checked against
+  public string name;
+  public Const[] args;
+}
+
+//NOTE: declares an '@name(args)' attribute for scripts, native only for now
+public class AttrSymbol : Symbol
+{
+  public ProxyType[] arg_types;
+
+  public AttrSymbol(Origin origin, string name, params ProxyType[] arg_types)
+    : base(origin, name)
+  {
+    this.arg_types = arg_types;
+  }
+
+  public override uint ClassId()
+  {
+    throw new NotImplementedException();
+  }
+
+  public override void IndexTypeRefs(TypeRefIndex refs)
+  {
+  }
+
+  public override void Sync(marshall.SyncContext ctx)
+  {
+    throw new NotImplementedException();
+  }
+}
 
 public abstract class Symbol : INamed, ITypeRefIndexable, marshall.IMarshallableGeneric
 {
@@ -10,6 +46,9 @@ public abstract class Symbol : INamed, ITypeRefIndexable, marshall.IMarshallable
 
   // Information about origin where symbol is defined: file and line, parse tree
   public Origin origin;
+
+  //null if there are none
+  public List<SymbolAttr> attrs;
 
   public Symbol(Origin origin, string name)
   {

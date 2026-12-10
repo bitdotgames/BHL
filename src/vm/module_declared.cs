@@ -230,6 +230,27 @@ public class ModuleDeclared : INamedResolver
       w.Write(has_local_var_table);
       if(has_local_var_table)
         compiled.local_var_table.Write(w);
+
+      //NOTE: trailing and optional: readers which don't know about it stop before it
+      var attrs = new List<(string scope, int idx, List<SymbolAttr> attrs)>();
+      CollectAttrs(ns.members, "", attrs);
+      if(attrs.Count > 0)
+      {
+        w.Write(attrs.Count);
+        foreach(var item in attrs)
+        {
+          w.Write(item.scope);
+          w.Write(item.idx);
+          w.Write(item.attrs.Count);
+          foreach(var attr in item.attrs)
+          {
+            w.Write(attr.name);
+            w.Write(attr.args.Length);
+            foreach(var arg in attr.args)
+              WriteConst(w, arg);
+          }
+        }
+      }
     }
   }
 
@@ -264,6 +285,7 @@ public class ModuleDeclared : INamedResolver
     byte[] bytecode = null;
     var ip2src_line = new Ip2SrcLine();
     LocalVarTable local_var_table = null;
+    List<(string scope, int idx, List<SymbolAttr> attrs)> attrs = null;
 
     using(BinaryReader r = new BinaryReader(src, System.Text.Encoding.UTF8, true /*leave open*/))
     {
@@ -325,6 +347,28 @@ public class ModuleDeclared : INamedResolver
         if(has_local_var_table)
           local_var_table = LocalVarTable.Read(r);
       }
+
+      //NOTE: a stream may be zero padded past the module's end, which reads as no attributes
+      if(r.BaseStream.Length - r.BaseStream.Position >= sizeof(int))
+      {
+        int attrs_len = r.ReadInt32();
+        attrs = new List<(string, int, List<SymbolAttr>)>(attrs_len);
+        for(int i = 0; i < attrs_len; ++i)
+        {
+          string scope = r.ReadString();
+          int idx = r.ReadInt32();
+          int symb_attrs_len = r.ReadInt32();
+          var symb_attrs = new List<SymbolAttr>(symb_attrs_len);
+          for(int j = 0; j < symb_attrs_len; ++j)
+          {
+            var attr = new SymbolAttr { name = r.ReadString(), args = new Const[r.ReadInt32()] };
+            for(int k = 0; k < attr.args.Length; ++k)
+              attr.args[k] = ReadConst(r);
+            symb_attrs.Add(attr);
+          }
+          attrs.Add((scope, idx, symb_attrs));
+        }
+      }
     }
 
     var reader = new MsgPackDataReader(new MemoryStream(symb_bytes));
@@ -339,6 +383,22 @@ public class ModuleDeclared : INamedResolver
     var module_ns = module.ns;
     Marshall.Sync(ctx, ref module_ns);
     module.ns = module_ns;
+
+    if(attrs != null)
+    {
+      foreach(var item in attrs)
+      {
+        var members = module.ns.members;
+        if(item.scope.Length > 0)
+        {
+          foreach(var part in item.scope.Split('.'))
+            members = MembersOf(members?.Find(part));
+        }
+        if(members == null || item.idx >= members.Count)
+          throw new Exception("Bad attributes target: " + item.scope + "#" + item.idx);
+        members[item.idx].attrs = item.attrs;
+      }
+    }
 
     module.ns.Link(types.ns);
     module.local_gvars_mark = local_gvars_num;
@@ -388,19 +448,61 @@ public class ModuleDeclared : INamedResolver
       constants = new Const[constants_num];
       for(int i = 0; i < constants_num; ++i)
       {
-        Const cn = default;
-        var cn_type = (ConstType)r.Read();
-        if(cn_type == ConstType.STR)
-          cn = new Const(r.ReadString());
-        else if(cn_type == ConstType.FLT ||
-                cn_type == ConstType.INT ||
-                cn_type == ConstType.BOOL ||
-                cn_type == ConstType.NIL)
-          cn = new Const(cn_type, r.ReadDouble(), "");
-        else
-          throw new Exception("Unknown type: " + cn_type);
-        constants[i] = cn;
+        constants[i] = ReadConst(r);
       }
+    }
+  }
+
+  static Const ReadConst(BinaryReader r)
+  {
+    var cn_type = (ConstType)r.Read();
+    if(cn_type == ConstType.STR)
+      return new Const(r.ReadString());
+    else if(cn_type == ConstType.FLT ||
+            cn_type == ConstType.INT ||
+            cn_type == ConstType.BOOL ||
+            cn_type == ConstType.NIL)
+      return new Const(cn_type, r.ReadDouble(), "");
+    else
+      throw new Exception("Unknown type: " + cn_type);
+  }
+
+  static void WriteConst(BinaryWriter w, Const cn)
+  {
+    w.Write((byte)cn.type);
+    if(cn.type == ConstType.STR)
+      w.Write(cn.str);
+    else if(cn.type == ConstType.FLT ||
+            cn.type == ConstType.INT ||
+            cn.type == ConstType.BOOL ||
+            cn.type == ConstType.NIL)
+      w.Write(cn.num);
+    else
+      throw new Exception("Unknown type: " + cn.type);
+  }
+
+  static SymbolsStorage MembersOf(Symbol s)
+  {
+    if(s is Namespace ns)
+      return ns.indirectness == 0 ? ns.members : null;
+    else if(s is ClassSymbol cs)
+      return cs.members;
+    else if(s is InterfaceSymbol ifs)
+      return ifs.members;
+    return null;
+  }
+
+  static void CollectAttrs(SymbolsStorage members, string scope, List<(string, int, List<SymbolAttr>)> res)
+  {
+    for(int i = 0; i < members.Count; ++i)
+    {
+      var m = members[i];
+      if(m.attrs != null)
+        res.Add((scope, i, m.attrs));
+
+      var sub = MembersOf(m);
+      if(sub != null)
+        CollectAttrs(sub, scope.Length == 0 ? m.name : scope + "." + m.name, res);
     }
   }
 
@@ -411,18 +513,7 @@ public class ModuleDeclared : INamedResolver
     {
       w.Write(constants.Length);
       foreach(var cn in constants)
-      {
-        w.Write((byte)cn.type);
-        if(cn.type == ConstType.STR)
-          w.Write(cn.str);
-        else if(cn.type == ConstType.FLT ||
-                cn.type == ConstType.INT ||
-                cn.type == ConstType.BOOL ||
-                cn.type == ConstType.NIL)
-          w.Write(cn.num);
-        else
-          throw new Exception("Unknown type: " + cn.type);
-      }
+        WriteConst(w, cn);
     }
     return dst.GetBuffer();
   }

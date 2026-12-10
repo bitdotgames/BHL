@@ -98,6 +98,18 @@ public partial class bhlParserBaseListener : IbhlParserListener {
 	/// <param name="context">The parse tree.</param>
 	public virtual void ExitDecl([NotNull] bhlParser.DeclContext context) { }
 	/// <summary>
+	/// Enter a parse tree produced by <see cref="bhlParser.attr"/>.
+	/// <para>The default implementation does nothing.</para>
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	public virtual void EnterAttr([NotNull] bhlParser.AttrContext context) { }
+	/// <summary>
+	/// Exit a parse tree produced by <see cref="bhlParser.attr"/>.
+	/// <para>The default implementation does nothing.</para>
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	public virtual void ExitAttr([NotNull] bhlParser.AttrContext context) { }
+	/// <summary>
 	/// Enter a parse tree produced by <see cref="bhlParser.dotName"/>.
 	/// <para>The default implementation does nothing.</para>
 	/// </summary>
