@@ -5,6 +5,16 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0-beta45]
+
+### Added
+- Attributes: `@name(args)` on classes, interfaces and their methods, enums, functions, fields and
+  global variables. Bindings declare them with `AttrSymbol`, the host reads them from `Symbol.attrs`.
+  Arguments must be constants. Stored at the tail of a compiled module, so an older runtime still
+  loads it
+- LSP: attributes are highlighted, have hover, go to definition and find references, and are
+  suggested after `@`
+
 ## [3.0.0-beta44]
 
 ### Added
