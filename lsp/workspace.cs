@@ -698,6 +698,14 @@ public class Workspace
         return items;
       }
 
+      if(document != null && TryGetAttrPrefix(document, position, out var attr_prefix))
+      {
+        AddAttrCompletions(Types.ns, "", attr_prefix, items);
+        foreach(var m in Types.GetModules())
+          AddAttrCompletions(m.ns, "", attr_prefix, items);
+        return items;
+      }
+
       // Build auto-import edits for source modules not yet imported in the current document.
       // Computed before the dot-trigger branch so both paths can attach them.
       Dictionary<string, TextEdit> import_edits = document != null
@@ -745,6 +753,44 @@ public class Workspace
       AddKeywordCompletions(items);
 
       return items;
+    }
+  }
+
+  // True when the cursor is in an attribute's name ('@ui.ra|'), 'prefix' being its already
+  // typed namespace part ('ui.') - what a client doesn't count as the word being completed
+  static bool TryGetAttrPrefix(BHLDocument document, Position position, out string prefix)
+  {
+    prefix = null;
+
+    int end = document.Index.CalcByteIndex(position.Line, position.Character);
+    if(end > document.Text.Length)
+      return false;
+
+    int start = end;
+    while(start > 0 && (char.IsLetterOrDigit(document.Text[start - 1]) || document.Text[start - 1] == '_' || document.Text[start - 1] == '.'))
+      --start;
+
+    if(start == 0 || document.Text[start - 1] != '@')
+      return false;
+
+    string typed = document.Text.Substring(start, end - start);
+    prefix = typed.Substring(0, typed.LastIndexOf('.') + 1);
+    return true;
+  }
+
+  static void AddAttrCompletions(Namespace ns, string path, string prefix, List<CompletionItem> items)
+  {
+    foreach(var sym in ns.members)
+    {
+      if(sym is Namespace sub)
+        AddAttrCompletions(sub, path + sub.name + ".", prefix, items);
+      else if(sym is AttrSymbol && (path + sym.name).StartsWith(prefix))
+        items.Add(new CompletionItem
+        {
+          Label = (path + sym.name).Substring(prefix.Length),
+          Kind = CompletionItemKind.Keyword,
+          Detail = sym.ToString(),
+        });
     }
   }
 
@@ -1368,6 +1414,10 @@ public class Workspace
     // compiler-internal — the NAME token can't start with '$' (grammar/bhlLexer.g), so BHL
     // source can never reference them by name. Keep them out of completions.
     if(sym.name != null && sym.name.StartsWith("$"))
+      return;
+
+    // only make sense after '@', see AddAttrCompletions
+    if(sym is AttrSymbol)
       return;
 
     if(!seen.Add(sym))

@@ -22,6 +22,14 @@ public class AttrSymbol : Symbol
     this.arg_types = arg_types;
   }
 
+  public override string ToString()
+  {
+    string buf = "@" + name + "(";
+    for(int i = 0; i < arg_types.Length; ++i)
+      buf += (i > 0 ? "," : "") + arg_types[i];
+    return buf + ")";
+  }
+
   public override uint ClassId()
   {
     throw new NotImplementedException();

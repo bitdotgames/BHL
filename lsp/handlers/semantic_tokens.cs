@@ -43,7 +43,8 @@ public class SemanticTokensHandler : SemanticTokensHandlerBase
       SemanticTokenType.Operator,
       SemanticTokenType.Parameter,
       SemanticTokenType.Namespace,
-      SemanticTokenType.Enum
+      SemanticTokenType.Enum,
+      SemanticTokenType.Decorator
     };
 
     IEnumerable<SemanticTokenModifier> tokenModifiers = new []

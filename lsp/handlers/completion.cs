@@ -24,7 +24,7 @@ public class TextDocumentCompletionHandler : CompletionHandlerBase
     return new()
     {
       DocumentSelector = TextDocumentSelector.ForLanguage("bhl"),
-      TriggerCharacters = new Container<string>("."),
+      TriggerCharacters = new Container<string>(".", "@"),
     };
   }
 

@@ -427,12 +427,18 @@ public partial class ANTLR_Processor
 
     string name = ctx.dotName().GetText();
 
+    LSP_AddSemanticToken(ctx.AT(), SemanticToken.Decorator);
+    LSP_AddSemanticToken(ctx.dotName(), SemanticToken.Decorator);
+
     var attr_symb = curr_scope.ResolveSymbolByPath(name) as AttrSymbol;
     if(attr_symb == null)
     {
       AddError(ctx.dotName(), "attribute '" + name + "' not found");
       return;
     }
+
+    var path = ctx.dotName().memberAccess();
+    LSP_SetSymbol(path.Length > 0 ? path[path.Length - 1].NAME() : ctx.dotName().NAME(), attr_symb);
 
     var exps = ctx.exp();
     if(exps.Length != attr_symb.arg_types.Length)

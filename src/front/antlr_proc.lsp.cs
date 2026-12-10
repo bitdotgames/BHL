@@ -25,6 +25,7 @@ public partial class ANTLR_Processor
     Parameter = 9,
     Namespace = 10,
     Enum      = 11,
+    Decorator = 12,
   }
 
   [Flags]
@@ -52,7 +53,8 @@ public partial class ANTLR_Processor
       "operator",
       "parameter",
       "namespace",
-      "enum"
+      "enum",
+      "decorator"
     };
 
     public static string[] modifiers =

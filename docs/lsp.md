@@ -9,6 +9,7 @@ See **[https://github.com/pachanga/BHL-VSCode](https://github.com/pachanga/BHL-V
 - Symbols from the current file and all imported modules are suggested.
 - Symbols from modules not yet imported are also offered; selecting them automatically inserts the required `import` line at the top of the file.
 - Typing inside an `import "..."` string triggers module-name completions, listing all known modules that are not already imported.
+- Typing `@` before a declaration suggests the attributes declared by the bindings, and only there.
 
 ### Import quick fixes
 
