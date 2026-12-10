@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading.Tasks;
 using bhl;
 using Xunit;
 
@@ -130,6 +131,64 @@ public class TestAttrs : BHL_TestBase
     var vm = MakeVM(bhl, BindAttrs);
     Assert.Equal(10, Execute(vm, "test").Stack.Pop().num);
     CommonChecks(vm);
+  }
+
+  //NOTE: a runtime doesn't need the attributes declared, they are checked when compiling
+  static string DumpLoaded(VM vm, string module, string path)
+  {
+    Assert.True(vm.LoadModule(module));
+    return Dump((Symbol)vm.ResolveNamedByPath(path));
+  }
+
+  [Theory]
+  [InlineData(ModuleBinaryFormat.FMT_BIN)]
+  [InlineData(ModuleBinaryFormat.FMT_LZ4)]
+  [InlineData(ModuleBinaryFormat.FMT_LZ4_CHUNKED)]
+  public async Task TestAllFileFormats(ModuleBinaryFormat fmt)
+  {
+    CleanTestDir();
+    var files = new List<string>();
+    NewTestFile("a.bhl", "@rpc(\"a\")\nfunc int A() { return 1 }", ref files);
+    NewTestFile("b.bhl", "class B {\n@range(1, 2)\nfloat hp\n}", ref files);
+
+    var conf = MakeCompileConf(files, BindAttrs);
+    conf.proj.module_fmt = fmt;
+    //both modules in one chunk, so the first one doesn't end where its stream does
+    conf.proj.lz4_chunk_size = 10 * 1024 * 1024;
+
+    var ts = new Types();
+    var vm = new VM(ts, new ModuleLoader(ts, await CompileFiles(conf)));
+
+    Assert.Equal("range(INT:1,INT:2)", DumpLoaded(vm, "b", "B.hp"));
+    Assert.Equal("rpc('a')", DumpLoaded(vm, "a", "A"));
+    Assert.Equal(1, Execute(vm, "A").Stack.Pop().num);
+    CommonChecks(vm);
+  }
+
+  [Fact]
+  public async Task TestCachedModuleKeepsAttrs()
+  {
+    CleanTestDir();
+    var files = new List<string>();
+    NewTestFile("a.bhl", "@rpc(\"a\")\nfunc int A() { return 1 }", ref files);
+    int bidx = NewTestFile("b.bhl", "import \"a\"\n@rpc(\"b\")\nfunc int B() { return A() }", ref files);
+
+    await CompileFiles(new CompilationExecutor(), MakeCompileConf(files, BindAttrs, use_cache: true));
+
+    //only the importer is recompiled, against a module coming from the cache
+    File.WriteAllText(files[bidx], "import \"a\"\n@rpc(\"b2\")\nfunc int B() { return A() + 1 }");
+    File.SetLastWriteTimeUtc(files[bidx], DateTime.UtcNow.AddSeconds(1));
+
+    {
+      var exec = new CompilationExecutor();
+      var ts = new Types();
+      var vm = new VM(ts, new ModuleLoader(ts, await CompileFiles(exec, MakeCompileConf(files, BindAttrs, use_cache: true))));
+      Assert.Equal(1, exec.cache_hits);
+      Assert.Equal(1, exec.cache_miss);
+      Assert.Equal("rpc('a')", DumpLoaded(vm, "a", "A"));
+      Assert.Equal("rpc('b2')", DumpLoaded(vm, "b", "B"));
+      Assert.Equal(2, Execute(vm, "B").Stack.Pop().num);
+    }
   }
 
   [Fact]
