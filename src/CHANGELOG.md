@@ -5,6 +5,22 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0-beta48]
+
+### Changed
+- **Breaking:** new format of compiled files, version 3. Files compiled by earlier versions are
+  rejected and must be recompiled, and an earlier runtime rejects the new ones
+- One `ModuleDeclared.FORMAT_VERSION` replaces `ModuleLoader.COMPILE_FMT` and
+  `ModuleDeclared.STREAM_VERSION`
+- Compiled files can get new trailing fields without another break: a reader skips the ones it
+  doesn't know and keeps defaults for the ones a file doesn't have
+- A compiled file starts with an index of its modules, so opening it no longer reads every module
+- Attributes are stored together with the symbol they are on
+- `bhl dump`: a module has `codec` and `blob` instead of `format`, the file has no `version`
+
+### Fixed
+- Compiled modules were padded with unused bytes: an uncompressed file is about a third smaller
+
 ## [3.0.0-beta47]
 
 ### Added
