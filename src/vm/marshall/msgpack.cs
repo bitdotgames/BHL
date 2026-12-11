@@ -9,9 +9,16 @@ public class MsgPackDataWriter : IWriter
 {
   Stream stream;
   bhl.MsgPack.MsgPackWriter io;
-  //NOTE: fields left to write, or for a container of unspecified size -1 - (fields written so far)
-  Stack<int> space = new Stack<int>();
-  Stack<long> unspecified_pos = new Stack<long>();
+  struct Container
+  {
+    //-1 if it's not known in advance
+    public int size;
+    public int written;
+    //NOTE: where the header is, for a container of unknown size it's patched once the size is known
+    public long header_pos;
+  }
+
+  Stack<Container> containers = new Stack<Container>();
 
   public Stream Stream => stream;
 
@@ -24,33 +31,29 @@ public class MsgPackDataWriter : IWriter
   {
     this.stream = stream;
     io = new bhl.MsgPack.MsgPackWriter(stream);
-    space.Clear();
-    unspecified_pos.Clear();
+    containers.Clear();
     //the top level is not a container, anything can follow
-    space.Push(-1);
+    containers.Push(new Container { size = -1 });
   }
 
-  void DecSpace()
+  void CountField()
   {
-    if(space.Count == 0)
+    var c = containers.Pop();
+    if(c.size != -1 && c.written == c.size)
       throw new Error(ErrorCode.NO_RESERVED_SPACE);
 
-    int left = space.Pop();
-    if(left == 0)
-      throw new Error(ErrorCode.NO_RESERVED_SPACE);
-
-    space.Push(left - 1);
+    ++c.written;
+    containers.Push(c);
   }
 
   public void BeginContainer(int size)
   {
-    DecSpace();
-    space.Push(size);
+    CountField();
+    containers.Push(new Container { size = size, header_pos = stream.Position });
     if(size == -1)
     {
       //NOTE: the amount of fields is patched in once it's known, so a reader can skip the ones
       //      it doesn't know about
-      unspecified_pos.Push(stream.Position);
       stream.WriteByte(0xdc);
       stream.WriteByte(0);
       stream.WriteByte(0);
@@ -61,97 +64,97 @@ public class MsgPackDataWriter : IWriter
 
   public void EndContainer()
   {
-    if(space.Count <= 1)
+    if(containers.Count <= 1)
       throw new Error(ErrorCode.NO_RESERVED_SPACE);
 
-    int left = space.Pop();
-    if(left < 0)
+    var c = containers.Pop();
+    if(c.size != -1)
     {
-      int fields = -1 - left;
-      if(fields > ushort.MaxValue)
-        throw new Error(ErrorCode.NO_RESERVED_SPACE, "Too many fields: " + fields);
-      long end = stream.Position;
-      stream.Position = unspecified_pos.Pop() + 1;
-      stream.WriteByte((byte)(fields >> 8));
-      stream.WriteByte((byte)fields);
-      stream.Position = end;
+      if(c.written != c.size)
+        throw new Error(ErrorCode.DANGLING_DATA, "Not written items amount: " + (c.size - c.written));
       return;
     }
-    if(left != 0)
-      throw new Error(ErrorCode.DANGLING_DATA, "Not written items amount: " + left);
+
+    if(c.written > ushort.MaxValue)
+      throw new Error(ErrorCode.NO_RESERVED_SPACE, "Too many fields: " + c.written);
+    long end = stream.Position;
+    stream.Position = c.header_pos + 1;
+    stream.WriteByte((byte)(c.written >> 8));
+    stream.WriteByte((byte)c.written);
+    stream.Position = end;
   }
 
   public void WriteRaw(byte[] v, int len)
   {
     io.WriteRawHeader(len);
     stream.Write(v, 0, len);
-    DecSpace();
+    CountField();
   }
 
   public void WriteI8(sbyte v)
   {
     io.Write(v);
-    DecSpace();
+    CountField();
   }
 
   public void WriteU8(byte v)
   {
     io.Write(v);
-    DecSpace();
+    CountField();
   }
 
   public void WriteI16(short v)
   {
     io.Write(v);
-    DecSpace();
+    CountField();
   }
 
   public void WriteU16(ushort v)
   {
     io.Write(v);
-    DecSpace();
+    CountField();
   }
 
   public void WriteI32(int v)
   {
     io.Write(v);
-    DecSpace();
+    CountField();
   }
 
   public void WriteU32(uint v)
   {
     io.Write(v);
-    DecSpace();
+    CountField();
   }
 
   public void WriteU64(ulong v)
   {
     io.Write(v);
-    DecSpace();
+    CountField();
   }
 
   public void WriteI64(long v)
   {
     io.Write(v);
-    DecSpace();
+    CountField();
   }
 
   public void WriteBool(bool v)
   {
     io.Write(v ? 1 : 0);
-    DecSpace();
+    CountField();
   }
 
   public void WriteFloat(float v)
   {
     io.Write(v);
-    DecSpace();
+    CountField();
   }
 
   public void WriteDouble(double v)
   {
     io.Write(v);
-    DecSpace();
+    CountField();
   }
 
   public void WriteString(string v)
@@ -160,13 +163,13 @@ public class MsgPackDataWriter : IWriter
       io.Write("");
     else
       io.Write(v);
-    DecSpace();
+    CountField();
   }
 
   public void WriteNil()
   {
     io.WriteNil();
-    DecSpace();
+    CountField();
   }
 }
 
