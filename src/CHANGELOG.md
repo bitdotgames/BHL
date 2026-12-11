@@ -7,13 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [3.0.0-beta51]
 
-### Changed
-- **Breaking:** a method can't be named like its class. In beta50 `func int Foo()` inside
-  `class Foo` was still an ordinary method, now it is a compile error: a constructor can't
-  have a return type
-
-## [3.0.0-beta50]
-
 ### Added
 - Constructors: a method named like its class and declared without a return type, called with
   `new Foo(..)`. Overloads, default and named arguments work as for any call, `new Foo(..) {..}`
@@ -27,8 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   constructor's name is renamed together with its class
 
 ### Changed
-- **Breaking:** `func Foo() {..}` inside `class Foo` used to be a void method callable as
-  `f.Foo()`, now it is a constructor. With a return type it is still an ordinary method
+- **Breaking:** a method can't be named like its class. `func Foo() {..}` inside `class Foo`
+  used to be a void method callable as `f.Foo()`, now it is a constructor, and with a return
+  type it is a compile error
 - **Breaking:** a class with constructors but none without arguments can't be created with
   `new Foo` or `{..}`
 - The table of local variables is kept the way it is stored, lookups by a debugger scan it
