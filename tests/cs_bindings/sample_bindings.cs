@@ -117,6 +117,24 @@ static public partial class SampleCsBindings
         );
         cl.Define(fn);
       }
+      {
+        static Coroutine ctor_SamplePoint_xy(VM.ExecState exec, FuncArgsInfo args_info)
+        {
+#if !BHL_FRONT
+          float y = (float)exec.stack.PopFast().num;
+          float x = (float)exec.stack.PopFast().num;
+          var p = (SamplePoint)exec.stack.Peek().obj;
+          p.x = x;
+          p.y = y;
+#endif
+          return null;
+        }
+        cl.DefineCtor(ctor_SamplePoint_xy,
+          new FuncArgSymbol("x", types.T("float")),
+          new FuncArgSymbol("y", types.T("float"))
+        );
+        cl.DefineCtor(delegate(VM.ExecState exec, FuncArgsInfo args_info) { return null; });
+      }
     }
 
     {

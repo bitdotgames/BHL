@@ -115,6 +115,12 @@ static class Bindings
 
     var sum = (FuncSymbolNative)ts.ns.Resolve("SampleSum");
     Assert.Null(sum.cb);
+
+    //a function's callback has no placeholder
+    var ctors = point.ResolveAll(ClassSymbol.CTOR_NAME);
+    Assert.Equal(2, ctors.Count);
+    foreach(var ctor in ctors)
+      Assert.Null(((FuncSymbolNative)ctor).cb);
   }
 
   [Fact]
@@ -137,6 +143,7 @@ static class Bindings
       p.x = 1.5
       float l = p.len
       SamplePoint p2 = p.Scale(2)
+      SamplePoint p3 = new SamplePoint(1, 2)
       int s = SampleSum(1)
       string str
       []SamplePoint pts
