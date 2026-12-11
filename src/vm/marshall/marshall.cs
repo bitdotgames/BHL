@@ -105,6 +105,23 @@ public static class Marshall
       ctx.writer.WriteDouble(v);
   }
 
+  //NOTE: nothing reads as null. A pooled one comes from ArrayPool and may be longer than what
+  //      was read, returning it is up to the caller
+  static public void SyncRaw(SyncContext ctx, ref byte[] v, bool pooled = false)
+  {
+    if(!ctx.is_read)
+    {
+      ctx.writer.WriteRaw(v ?? Array.Empty<byte>(), v?.Length ?? 0);
+      return;
+    }
+
+    int len = 0;
+    ctx.reader.ReadRawBegin(ref len);
+    var buf = pooled ? System.Buffers.ArrayPool<byte>.Shared.Rent(len) : len > 0 ? new byte[len] : Array.Empty<byte>();
+    ctx.reader.ReadRawEnd(buf);
+    v = len == 0 && !pooled ? null : buf;
+  }
+
   static int BeginArray<T>(SyncContext ctx, List<T> v)
   {
     if(ctx.is_read)

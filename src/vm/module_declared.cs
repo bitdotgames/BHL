@@ -176,75 +176,84 @@ public class ModuleDeclared : INamedResolver
   //      change a reader can't just skip, bytecode included
   public const byte FORMAT_VERSION = 3;
 
+  //NOTE: a module as it is stored. New fields go to the end only: a reader skips the ones it
+  //      doesn't know about and keeps defaults for the ones the data doesn't have
+  struct Stored : IMarshallable
+  {
+    public string name;
+    public string file_path;
+    public int init_func_idx;
+    public List<string> imports;
+    //offsets into type_refs
+    public List<int> type_ref_offsets;
+    //NOTE: MsgPack of the type references and of the namespace, pooled once read
+    public byte[] type_refs;
+    public byte[] symbols;
+    public byte[] initcode;
+    public byte[] bytecode;
+    public Const[] constants;
+    public int total_gvars_num;
+    public int local_gvars_num;
+    public List<int> line_ips;
+    public List<int> line_nums;
+    //null without debug info
+    public byte[] local_var_table;
+
+    public void Sync(SyncContext ctx)
+    {
+      Marshall.Sync(ctx, ref name);
+      Marshall.Sync(ctx, ref file_path);
+      Marshall.Sync(ctx, ref init_func_idx);
+      Marshall.Sync(ctx, imports);
+      Marshall.Sync(ctx, type_ref_offsets);
+      Marshall.SyncRaw(ctx, ref type_refs, pooled: true);
+      Marshall.SyncRaw(ctx, ref symbols, pooled: true);
+      Marshall.SyncRaw(ctx, ref initcode);
+      Marshall.SyncRaw(ctx, ref bytecode);
+      Marshall.Sync(ctx, ref constants);
+      Marshall.Sync(ctx, ref total_gvars_num);
+      Marshall.Sync(ctx, ref local_gvars_num);
+      Marshall.Sync(ctx, line_ips);
+      Marshall.Sync(ctx, line_nums);
+      Marshall.SyncRaw(ctx, ref local_var_table);
+    }
+  }
+
   public void ToStream(Stream dst, bool leave_open = false)
   {
-    var w = new MsgPackDataWriter(dst);
-    var ctx = SyncContext.NewWriter(w);
-
-    w.WriteU8(FORMAT_VERSION);
-
-    //NOTE: new fields go to the end only: a reader skips the ones it doesn't know about and
-    //      keeps defaults for the ones the data doesn't have
-    w.BeginContainer(-1);
-
-    w.WriteString(name);
-    w.WriteString(file_path);
-
-    w.WriteI32(compiled.init_func_idx);
-
-    Marshall.Sync(ctx, compiled.imports);
-
     compiled.type_refs.Index(ns);
 
-    var type_ref_bytes =
-      Marshall.WriteTypeRefs(compiled.type_refs, out var type_ref_offsets);
-    Marshall.Sync(ctx, type_ref_offsets);
-    w.WriteRaw(type_ref_bytes, type_ref_bytes.Length);
-
-    var symb_bytes = Marshall.Obj2Bytes(ns, compiled.type_refs);
-    w.WriteRaw(symb_bytes, symb_bytes.Length);
-
-    WriteRaw(w, compiled.initcode);
-    WriteRaw(w, compiled.bytecode);
-
-    var constants = compiled.constants;
-    Marshall.Sync(ctx, ref constants);
-
-    w.WriteI32(gvar_index.Count);
-    w.WriteI32(local_gvars_num);
-
-    Marshall.Sync(ctx, compiled.ip2src_line.ips);
-    Marshall.Sync(ctx, compiled.ip2src_line.lines);
+    var stored = new Stored
+    {
+      name = name,
+      file_path = file_path,
+      init_func_idx = compiled.init_func_idx,
+      imports = compiled.imports,
+      initcode = compiled.initcode,
+      bytecode = compiled.bytecode,
+      constants = compiled.constants,
+      total_gvars_num = gvar_index.Count,
+      local_gvars_num = local_gvars_num,
+      line_ips = compiled.ip2src_line.ips,
+      line_nums = compiled.ip2src_line.lines,
+    };
+    stored.type_refs = Marshall.WriteTypeRefs(compiled.type_refs, out stored.type_ref_offsets);
+    stored.symbols = Marshall.Obj2Bytes(ns, compiled.type_refs);
 
     if(compiled.local_var_table != null)
     {
       var ms = new MemoryStream();
       using(var bw = new BinaryWriter(ms, System.Text.Encoding.UTF8, true))
         compiled.local_var_table.Write(bw);
-      w.WriteRaw(ms.GetBuffer(), (int)ms.Length);
+      stored.local_var_table = ms.ToArray();
     }
-    else
-      WriteRaw(w, null);
 
-    w.EndContainer();
+    var w = new MsgPackDataWriter(dst);
+    w.WriteU8(FORMAT_VERSION);
+    Marshall.Sync(SyncContext.NewWriter(w), ref stored);
 
     if(!leave_open)
       dst.Dispose();
-  }
-
-  static void WriteRaw(MsgPackDataWriter w, byte[] bytes)
-  {
-    w.WriteRaw(bytes ?? Array.Empty<byte>(), bytes?.Length ?? 0);
-  }
-
-  //NOTE: null if there's nothing
-  static byte[] ReadRaw(MsgPackDataReader r, bool pooled = false)
-  {
-    int len = 0;
-    r.ReadRawBegin(ref len);
-    var buf = pooled ? ArrayPool<byte>.Shared.Rent(len) : new byte[len];
-    r.ReadRawEnd(buf);
-    return len == 0 && !pooled ? null : buf;
   }
 
   public void ToFile(string file)
@@ -262,68 +271,45 @@ public class ModuleDeclared : INamedResolver
 
     var symb_factory = new SymbolFactory(types, resolver);
 
-    string name = "";
-    string file_path = "";
-    int init_func_idx = -1;
-    var imports = new List<string>();
-    int total_gvars_num = 0;
-    int local_gvars_num = 0;
-    Const[] constants = null;
     var type_refs = new TypeRefIndex();
-    List<int> type_refs_offsets = new List<int>();
     var ip2src_line = new Ip2SrcLine();
     LocalVarTable local_var_table = null;
 
+    var stored = new Stored
+    {
+      name = "",
+      file_path = "",
+      init_func_idx = -1,
+      imports = new List<string>(),
+      type_ref_offsets = new List<int>(),
+      line_ips = ip2src_line.ips,
+      line_nums = ip2src_line.lines,
+    };
+
     var r = new MsgPackDataReader(src);
-    var rctx = SyncContext.NewReader(r);
 
     byte version = 0;
     r.ReadU8(ref version);
     if(version != FORMAT_VERSION)
       throw new Exception("Unsupported module format version: " + version + ", expected: " + FORMAT_VERSION);
 
-    r.BeginContainer();
+    Marshall.Sync(SyncContext.NewReader(r), ref stored);
 
-    r.ReadString(ref name);
-    r.ReadString(ref file_path);
-    module.name = name;
-    module.file_path = file_path;
+    module.name = stored.name;
+    module.file_path = stored.file_path;
 
-    r.ReadI32(ref init_func_idx);
-
-    Marshall.Sync(rctx, imports);
-
-    Marshall.Sync(rctx, type_refs_offsets);
-    byte[] type_refs_bytes = ReadRaw(r, pooled: true);
-
-    byte[] symb_bytes = ReadRaw(r, pooled: true);
-
-    byte[] initcode = ReadRaw(r);
-    byte[] bytecode = ReadRaw(r);
-
-    Marshall.Sync(rctx, ref constants);
-
-    r.ReadI32(ref total_gvars_num);
-    r.ReadI32(ref local_gvars_num);
-
-    Marshall.Sync(rctx, ip2src_line.ips);
-    Marshall.Sync(rctx, ip2src_line.lines);
-
-    var local_var_table_bytes = ReadRaw(r);
-    if(local_var_table_bytes != null)
+    if(stored.local_var_table != null)
     {
-      using(var br = new BinaryReader(new MemoryStream(local_var_table_bytes), System.Text.Encoding.UTF8))
+      using(var br = new BinaryReader(new MemoryStream(stored.local_var_table), System.Text.Encoding.UTF8))
         local_var_table = LocalVarTable.Read(br);
     }
 
-    r.EndContainer();
-
-    var reader = new MsgPackDataReader(new MemoryStream(symb_bytes));
+    var reader = new MsgPackDataReader(new MemoryStream(stored.symbols));
     var ctx = SyncContext.NewReader(reader);
     ctx.factory = symb_factory;
     ctx.type_refs = type_refs;
-    ctx.type_refs_reader = new MsgPackDataReader(new MemoryStream(type_refs_bytes));
-    ctx.type_refs_offsets = type_refs_offsets;
+    ctx.type_refs_reader = new MsgPackDataReader(new MemoryStream(stored.type_refs));
+    ctx.type_refs_offsets = stored.type_ref_offsets;
 
     Marshall.ReadTypeRefs(ctx);
 
@@ -332,19 +318,19 @@ public class ModuleDeclared : INamedResolver
     module.ns = module_ns;
 
     module.ns.Link(types.ns);
-    module.local_gvars_mark = local_gvars_num;
+    module.local_gvars_mark = stored.local_gvars_num;
 
-    ArrayPool<byte>.Shared.Return(symb_bytes);
-    ArrayPool<byte>.Shared.Return(type_refs_bytes);
+    ArrayPool<byte>.Shared.Return(stored.symbols);
+    ArrayPool<byte>.Shared.Return(stored.type_refs);
 
     var compiled = new CompiledModule(
-      init_func_idx,
-      imports,
-      total_gvars_num,
-      constants,
+      stored.init_func_idx,
+      stored.imports,
+      stored.total_gvars_num,
+      stored.constants,
       type_refs,
-      initcode,
-      bytecode,
+      stored.initcode,
+      stored.bytecode,
       ip2src_line
     );
     compiled.local_var_table = local_var_table;

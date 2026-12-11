@@ -747,16 +747,29 @@ public class CompilationExecutor
       }
     }
 
-    //NOTE: a blob holds one module or several of them packed together
-    var blobs = new List<(byte[] bytes, byte codec, int unpacked_len)>();
-    var locators = new (int blob, int offset, int len)[module_bytes.Length];
+    var header = new ModuleLoader.Header();
+    //what each of header.blobs holds
+    var blobs_bytes = new List<byte[]>();
+    long blobs_len = 0;
+
+    void AddBlob(byte[] bytes, byte codec, int unpacked_len)
+    {
+      header.blobs.Add(new ModuleLoader.Blob { offset = blobs_len, stored_len = bytes.Length, codec = codec, unpacked_len = unpacked_len });
+      blobs_bytes.Add(bytes);
+      blobs_len += bytes.Length;
+    }
+
+    void AddModule(int idx, int offset)
+    {
+      header.modules.Add(new ModuleLoader.Entry { name = module_names[idx], blob = header.blobs.Count, offset = offset, len = module_bytes[idx].Length });
+    }
 
     if(conf.proj.module_fmt == ModuleBinaryFormat.FMT_BIN)
     {
       for(int i = 0; i < module_bytes.Length; ++i)
       {
-        locators[i] = (blobs.Count, 0, module_bytes[i].Length);
-        blobs.Add((module_bytes[i], ModuleLoader.CODEC_RAW, module_bytes[i].Length));
+        AddModule(i, 0);
+        AddBlob(module_bytes[i], ModuleLoader.CODEC_RAW, module_bytes[i].Length);
       }
     }
 #if (UNITY_EDITOR || BHL_LZ4)
@@ -764,8 +777,8 @@ public class CompilationExecutor
     {
       for(int i = 0; i < module_bytes.Length; ++i)
       {
-        locators[i] = (blobs.Count, 0, module_bytes[i].Length);
-        blobs.Add((EncodeToLZ4(module_bytes[i]), ModuleLoader.CODEC_LZ4, module_bytes[i].Length));
+        AddModule(i, 0);
+        AddBlob(EncodeToLZ4(module_bytes[i]), ModuleLoader.CODEC_LZ4, module_bytes[i].Length);
       }
     }
     else if(conf.proj.module_fmt == ModuleBinaryFormat.FMT_LZ4_CHUNKED)
@@ -777,14 +790,13 @@ public class CompilationExecutor
       var chunk_buffer = new MemoryStream();
       for(int i = 0; i < module_bytes.Length; ++i)
       {
-        var bytes = module_bytes[i];
-        locators[i] = (blobs.Count, (int)chunk_buffer.Position, bytes.Length);
-        chunk_buffer.Write(bytes, 0, bytes.Length);
+        AddModule(i, (int)chunk_buffer.Position);
+        chunk_buffer.Write(module_bytes[i], 0, module_bytes[i].Length);
 
         bool last = i == module_bytes.Length - 1;
         if(chunk_buffer.Position >= conf.proj.lz4_chunk_size || last)
         {
-          blobs.Add((EncodeToLZ4(chunk_buffer.ToArray()), ModuleLoader.CODEC_LZ4, (int)chunk_buffer.Length));
+          AddBlob(EncodeToLZ4(chunk_buffer.ToArray()), ModuleLoader.CODEC_LZ4, (int)chunk_buffer.Length);
           chunk_buffer = new MemoryStream();
         }
       }
@@ -793,62 +805,24 @@ public class CompilationExecutor
     else
       throw new Exception("Unsupported format: " + conf.proj.module_fmt);
 
-    //NOTE: built in memory since recording the size of each container seeks a lot
-    var header = new MemoryStream();
-    var w = new MsgPackDataWriter(header);
-
-    w.WriteU8(ModuleDeclared.FORMAT_VERSION);
-
-    //NOTE: new fields go to the end of a container only, see ModuleLoader
-    w.BeginContainer(-1);
-
     var required_bindings = (conf.bindings as UserBindingsWithInfo)?.info;
-    w.BeginContainer(required_bindings?.Count ?? 0);
     if(required_bindings != null)
     {
       foreach(var rb in required_bindings)
-      {
-        w.BeginContainer(-1);
-        w.WriteString(rb.name);
-        w.WriteString(rb.version);
-        w.EndContainer();
-      }
+        header.required_bindings.Add(new ModuleLoader.RequiredBinding { name = rb.name, version = rb.version });
     }
-    w.EndContainer();
 
-    w.BeginContainer(blobs.Count);
-    long blob_offset = 0;
-    foreach(var blob in blobs)
-    {
-      w.BeginContainer(-1);
-      w.WriteI64(blob_offset);
-      w.WriteI32(blob.bytes.Length);
-      w.WriteU8(blob.codec);
-      w.WriteI32(blob.unpacked_len);
-      w.EndContainer();
-      blob_offset += blob.bytes.Length;
-    }
-    w.EndContainer();
-
-    w.BeginContainer(module_names.Length);
-    for(int i = 0; i < module_names.Length; ++i)
-    {
-      w.BeginContainer(-1);
-      w.WriteString(module_names[i]);
-      w.WriteI32(locators[i].blob);
-      w.WriteI32(locators[i].offset);
-      w.WriteI32(locators[i].len);
-      w.EndContainer();
-    }
-    w.EndContainer();
-
-    w.EndContainer();
+    //NOTE: built in memory since recording the size of each container seeks a lot
+    var header_stream = new MemoryStream();
+    var w = new MsgPackDataWriter(header_stream);
+    w.WriteU8(ModuleDeclared.FORMAT_VERSION);
+    Marshall.Sync(SyncContext.NewWriter(w), ref header);
 
     using(FileStream dfs = new FileStream(file_path, FileMode.Create, System.IO.FileAccess.Write))
     {
-      header.WriteTo(dfs);
-      foreach(var blob in blobs)
-        dfs.Write(blob.bytes, 0, blob.bytes.Length);
+      header_stream.WriteTo(dfs);
+      foreach(var bytes in blobs_bytes)
+        dfs.Write(bytes, 0, bytes.Length);
     }
   }
 

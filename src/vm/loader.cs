@@ -28,23 +28,72 @@ public class ModuleLoader : IModuleLoader
   public const byte CODEC_LZ4 = 1;
 
   //NOTE: a stored run of bytes which holds one module or several of them packed together
-  public class Blob
+  public class Blob : marshall.IMarshallable
   {
     //from the end of the file header
     public long offset;
     public int stored_len;
     public byte codec;
     public int unpacked_len;
+
+    //not stored
     public int modules_num;
     //NOTE: unpacked bytes of a blob shared by several modules, so it's unpacked only once
     internal byte[] unpacked;
+
+    public void Sync(marshall.SyncContext ctx)
+    {
+      marshall.Marshall.Sync(ctx, ref offset);
+      marshall.Marshall.Sync(ctx, ref stored_len);
+      marshall.Marshall.Sync(ctx, ref codec);
+      marshall.Marshall.Sync(ctx, ref unpacked_len);
+    }
   }
 
-  public class Entry
+  public class Entry : marshall.IMarshallable
   {
+    public string name = "";
     public int blob;
+    //in the unpacked blob
     public int offset;
     public int len;
+
+    public void Sync(marshall.SyncContext ctx)
+    {
+      marshall.Marshall.Sync(ctx, ref name);
+      marshall.Marshall.Sync(ctx, ref blob);
+      marshall.Marshall.Sync(ctx, ref offset);
+      marshall.Marshall.Sync(ctx, ref len);
+    }
+  }
+
+  public struct RequiredBinding : marshall.IMarshallable
+  {
+    public string name;
+    public string version;
+
+    public void Sync(marshall.SyncContext ctx)
+    {
+      marshall.Marshall.Sync(ctx, ref name);
+      marshall.Marshall.Sync(ctx, ref version);
+    }
+  }
+
+  //NOTE: what a file starts with, right after the format version. It and everything in it may
+  //      get new fields at the end: a reader skips the ones it doesn't know about and keeps
+  //      defaults for the ones a file doesn't have
+  public class Header : marshall.IMarshallable
+  {
+    public List<RequiredBinding> required_bindings = new List<RequiredBinding>();
+    public List<Blob> blobs = new List<Blob>();
+    public List<Entry> modules = new List<Entry>();
+
+    public void Sync(marshall.SyncContext ctx)
+    {
+      marshall.Marshall.Sync(ctx, required_bindings);
+      marshall.Marshall.Sync(ctx, blobs);
+      marshall.Marshall.Sync(ctx, modules);
+    }
   }
 
   Types types;
@@ -54,7 +103,7 @@ public class ModuleLoader : IModuleLoader
   MemoryStream module_stream = new MemoryStream();
   MemoryStream lz_stream = new MemoryStream();
 
-  List<Blob> blobs = new List<Blob>();
+  List<Blob> blobs;
   public IReadOnlyList<Blob> Blobs => blobs;
 
   Dictionary<string, Entry> name2entry = new Dictionary<string, Entry>();
@@ -72,7 +121,6 @@ public class ModuleLoader : IModuleLoader
   void Init(Stream source_)
   {
     name2entry.Clear();
-    blobs.Clear();
     required_bindings.Clear();
 
     source = source_;
@@ -85,62 +133,26 @@ public class ModuleLoader : IModuleLoader
     if(format_version != ModuleDeclared.FORMAT_VERSION)
       throw new Exception("Unsupported file format version: " + format_version + ", expected: " + ModuleDeclared.FORMAT_VERSION);
 
-    //NOTE: any container here may get new fields at its end: they are skipped by a reader which
-    //      doesn't know about them and keep their defaults if the file doesn't have them
-    reader.BeginContainer();
-
-    int required_bindings_len = reader.BeginContainer();
-    for(int i = 0; i < required_bindings_len; ++i)
-    {
-      string name = "";
-      string version = "";
-      reader.BeginContainer();
-      reader.ReadString(ref name);
-      reader.ReadString(ref version);
-      reader.EndContainer();
-      required_bindings.Add((name, version));
-    }
-    reader.EndContainer();
-
-    int blobs_len = reader.BeginContainer();
-    for(int i = 0; i < blobs_len; ++i)
-    {
-      var blob = new Blob();
-      reader.BeginContainer();
-      reader.ReadI64(ref blob.offset);
-      reader.ReadI32(ref blob.stored_len);
-      reader.ReadU8(ref blob.codec);
-      reader.ReadI32(ref blob.unpacked_len);
-      reader.EndContainer();
-      blobs.Add(blob);
-    }
-    reader.EndContainer();
-
-    int entries_len = reader.BeginContainer();
-    for(int i = 0; i < entries_len; ++i)
-    {
-      string name = "";
-      var ent = new Entry();
-      reader.BeginContainer();
-      reader.ReadString(ref name);
-      reader.ReadI32(ref ent.blob);
-      reader.ReadI32(ref ent.offset);
-      reader.ReadI32(ref ent.len);
-      reader.EndContainer();
-
-      if(ent.blob < 0 || ent.blob >= blobs.Count ||
-         ent.offset < 0 || ent.len < 0 || ent.offset + (long)ent.len > blobs[ent.blob].unpacked_len)
-        throw new Exception("Bad module location: " + name);
-      if(name2entry.ContainsKey(name))
-        throw new Exception("Key already exists: " + name);
-      name2entry.Add(name, ent);
-      ++blobs[ent.blob].modules_num;
-    }
-    reader.EndContainer();
-
-    reader.EndContainer();
+    var header = new Header();
+    marshall.Marshall.Sync(marshall.SyncContext.NewReader(reader), ref header);
 
     data_pos = source.Position;
+
+    foreach(var rb in header.required_bindings)
+      required_bindings.Add((rb.name, rb.version));
+
+    blobs = header.blobs;
+
+    foreach(var ent in header.modules)
+    {
+      if(ent.blob < 0 || ent.blob >= blobs.Count ||
+         ent.offset < 0 || ent.len < 0 || ent.offset + (long)ent.len > blobs[ent.blob].unpacked_len)
+        throw new Exception("Bad module location: " + ent.name);
+      if(name2entry.ContainsKey(ent.name))
+        throw new Exception("Key already exists: " + ent.name);
+      name2entry.Add(ent.name, ent);
+      ++blobs[ent.blob].modules_num;
+    }
   }
 
   public ModuleDeclared Load(string module_name, INamedResolver resolver)

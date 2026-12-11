@@ -28,8 +28,9 @@ Where it lives, all in `src/vm/marshall/msgpack.cs`:
 
 ## Bundle file (`.bhc`)
 
-Written by `CompilationExecutor.WriteCompilationResultToFile` (`src/front/executor.cs`),
-read by `ModuleLoader.Init` (`src/vm/loader.cs`).
+The layout is described once, by the `Sync` methods of `ModuleLoader.Header`, `Blob`, `Entry`
+and `RequiredBinding` (`src/vm/loader.cs`). `CompilationExecutor.WriteCompilationResultToFile`
+(`src/front/executor.cs`) fills a `Header` and writes it, `ModuleLoader.Init` reads one.
 
 ```
 u8      FORMAT_VERSION
@@ -72,8 +73,8 @@ A blob shared by several modules is unpacked once and kept for the loader's life
 
 ## Module stream
 
-Written by `ModuleDeclared.ToStream`, read by `ModuleDeclared.FromStream`
-(`src/vm/module_declared.cs`). Also what the compile cache stores per file, so it is read
+The layout is described once, by `ModuleDeclared.Stored.Sync` (`src/vm/module_declared.cs`);
+`ToStream` fills a `Stored` and writes it, `FromStream` reads one. Also what the compile cache stores per file, so it is read
 outside of a bundle too.
 
 ```
