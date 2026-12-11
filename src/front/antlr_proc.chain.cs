@@ -330,22 +330,11 @@ public partial class ANTLR_Processor
       WalkItem(null, null, _curr_name.Symbol.Line, _write,
         is_leftover: true, is_root: !_narrowed);
 
-      //NOTE: a method reached as a slot rather than called - taking one as a value isn't
-      //      supported, and assigning to one is meaningless. Checked here so the lambda
-      //      tail gets it too: it used to reach the VM, which crashed casting the
-      //      signature to a class
-      if(_curr_symb is FuncSymbol m && _scope is ClassSymbol)
+      //NOTE: a method reached as a slot rather than called: assigning to one is meaningless
+      if(_curr_symb is FuncSymbol && _scope is ClassSymbol && _write)
       {
-        if(_write)
-        {
-          _proc.AddError(place, "invalid assignment");
-          return false;
-        }
-        if(!m.attribs.HasFlag(FuncAttrib.Static))
-        {
-          _proc.AddError(place, "method pointers not supported");
-          return false;
-        }
+        _proc.AddError(place, "invalid assignment");
+        return false;
       }
 
       return true;
@@ -518,7 +507,28 @@ public partial class ANTLR_Processor
           }
           else if(func_symb != null)
           {
-            ast       = new AST_GetFuncAddr(line, func_symb, _curr_name);
+            //NOTE: of several signatures under the name it's the one the value is expected to have
+            if(_proc.PeekJsonType() is FuncSignature expected)
+            {
+              foreach(var cand in _proc.FindOverloads(_scope, nameText, func_symb))
+              {
+                if(Types.Is(cand.signature, expected))
+                {
+                  func_symb = cand;
+                  _curr_symb = cand;
+                  _proc.LSP_SetSymbol(_curr_name, cand);
+                  break;
+                }
+              }
+            }
+
+            if(!write && _scope is IInstantiable && !func_symb.attribs.HasFlag(FuncAttrib.Static))
+            {
+              if(!_proc.AddMethodPtr(_curr_name, func_symb))
+                return;
+            }
+            else
+              ast = new AST_GetFuncAddr(line, func_symb, _curr_name);
             _curr_type = func_symb.signature;
           }
           else if(name_symb is EnumSymbol enum_symb)

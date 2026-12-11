@@ -3264,8 +3264,10 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     //NOTE: look forward at expression and push json type
     //      if it's a json-init-expression
     bool pop_json_type = false;
+    //NOTE: a func type is pushed as well, it picks the overload a func name stands for
     if((assign_exp.exp() is bhlParser.ExpJsonObjContext ||
-        assign_exp.exp() is bhlParser.ExpJsonArrContext))
+        assign_exp.exp() is bhlParser.ExpJsonArrContext) ||
+       (vars_num == 1 && var_ann.eval_type is FuncSignature))
     {
       if(vars_num != 1)
       {

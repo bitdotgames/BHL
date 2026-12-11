@@ -1165,33 +1165,6 @@ public class TestClass : BHL_TestBase
   }
 
   [Fact]
-  public void TestGettingMethodPtrsNotAllowedYet()
-  {
-    string bhl = @"
-
-    class Foo {
-      func void foo() {
-      }
-    }
-
-    func test()
-    {
-      Foo f = {}
-      func() ptr = f.foo
-    }
-    ";
-
-    AssertError<Exception>(
-      delegate() { Compile(bhl); },
-      "method pointers not supported",
-      new PlaceAssert(bhl, @"
-      func() ptr = f.foo
----------------------^"
-      )
-    );
-  }
-
-  [Fact]
   public void TestStaticMethodPtrs()
   {
     string bhl = @"

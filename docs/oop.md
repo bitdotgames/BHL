@@ -149,6 +149,41 @@ A method can't be named like its class: declared with a return type it is a comp
 
 A class bound from C# can have constructors too, see [C# bindings](csharp-bindings.md#constructors-with-arguments).
 
+### Method Pointers
+
+A method taken as a value, without calling it, gives a function pointer bound to its object.
+Its type is the method's signature:
+
+```bhl
+class Unit {
+    int hp
+
+    func void Hit(int dmg) {
+        this.hp = this.hp - dmg
+    }
+}
+
+Unit u = {hp: 100}
+func void(int) hit = u.Hit   // captures the object u refers to
+hit(10)                      // same as u.Hit(10)
+```
+
+It can be stored, returned and passed like any other function pointer:
+
+```bhl
+button.on_click = this.OnClick
+timer.Every(1.0, unit.Regen)
+```
+
+Rules:
+1. The object is captured when the pointer is taken and is kept alive by it. An object that
+   stores a pointer to its own method keeps itself alive, the same as with a lambda using `this`
+2. Virtual and interface methods are dispatched on the captured object, so its override runs
+3. A method with several signatures gives the one matching the type it is assigned or passed to
+4. All arguments are passed explicitly, default values and `...` do not apply through a pointer
+5. Not supported: methods with `ref` arguments, `base.Method` as a value, and taking a pointer
+   outside a function (in a global variable's initializer)
+
 ### Base Class Access
 
 In derived classes, you can use the `base` keyword to access members of the base class:

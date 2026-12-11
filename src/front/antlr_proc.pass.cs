@@ -717,6 +717,77 @@ public partial class ANTLR_Processor
     return null;
   }
 
+  int method_ptrs_num;
+
+  //NOTE: 'obj.Method' as a value is a hidden lambda calling the method on the object, which
+  //      is on the stack by now and gets captured
+  bool AddMethodPtr(Antlr4.Runtime.Tree.ITerminalNode place, FuncSymbol method)
+  {
+    if(PeekFuncDecl() == null)
+    {
+      AddError(place, "method pointers are only allowed inside functions");
+      return false;
+    }
+
+    int args_num = method.GetTotalArgsNum();
+    for(int i = 0; i < args_num; ++i)
+    {
+      if(method.GetArg(i).is_ref)
+      {
+        AddError(place, "pointers to methods with 'ref' arguments are not supported");
+        return false;
+      }
+    }
+
+    int line = place.Symbol.Line;
+    string suffix = Hash.CRC32(module.name) + "_mptr_" + line + "_" + place.Symbol.Column + "_" + (method_ptrs_num++);
+
+    var self = new VariableSymbol(Annotate(place), "$self_" + suffix, new ProxyType((IType)method.scope));
+    curr_scope.Define(self);
+    PeekAST().AddChild(new AST_VarWrite(line, self));
+
+    var upvals = new List<AST_UpVal>();
+    var lmb = new LambdaSymbol(
+      Annotate(place), "$_" + suffix, method.signature,
+      upvals, new Dictionary<VariableSymbol, UpvalMode>(), func_decl_stack
+    );
+    lmb.scope = curr_scope;
+
+    var call = new AST_CallMethod(line, method, FuncArgsInfo.GetBits(args_num));
+    for(int i = 0; i < args_num; ++i)
+    {
+      var arg = new FuncArgSymbol(method.GetArg(i).name, method.signature.arg_types[i]);
+      lmb.Define(arg);
+      call.AddChild(new AST_VarRead(line, arg));
+    }
+
+    //the captured object goes right after the arguments
+    var captured = new VariableSymbol(self.origin, self.name, self.type);
+    captured._upvalue = self;
+    captured._upvalue_mode = UpvalMode.COPY;
+    captured.scope = lmb;
+    captured.scope_idx = lmb._local_vars_num++;
+    upvals.Add(new AST_UpVal(captured, self, UpvalMode.COPY, line));
+
+    var ast = new AST_LambdaDecl(lmb, false, upvals, line);
+    AST_Tree body = new AST_FuncBody();
+    ast.block().AddChild(body);
+
+    var ret_type = method.GetReturnType();
+    if(ret_type != Types.Void)
+    {
+      var ret = new AST_Return(line);
+      ret.num = ret_type is TupleType tuple ? tuple.Count : 1;
+      body.AddChild(ret);
+      body = ret;
+    }
+    body.AddChild(new AST_VarRead(line, captured));
+    body.AddChild(call);
+
+    PeekAST().AddChild(ast);
+    return true;
+  }
+
   //NOTE: goes right after the instance is created, cargs is null for 'new Foo' and '{..}'
   void AddCtorCall(ParserRuleContext ctx, IType type, bhlParser.CallArgsContext cargs)
   {
