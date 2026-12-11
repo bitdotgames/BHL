@@ -1724,17 +1724,12 @@ public class TestClass : BHL_TestBase
         return 2
       }
     }
-
-    func int test()
-    {
-      Foo f = {}
-      return f.Foo()
-    }
     ";
 
-    var vm = MakeVM(bhl);
-    Assert.Equal(2, Execute(vm, "test").Stack.Pop().num);
-    CommonChecks(vm);
+    AssertError<Exception>(
+      delegate() { Compile(bhl); },
+      "constructor can't have a return type, and a method can't be named like its class"
+    );
   }
 
   [Fact]
@@ -1771,7 +1766,7 @@ public class TestClass : BHL_TestBase
 
         int a
 
-        func int Foo()
+        func int Get()
         {
           int a = 1
           return this.a + a
@@ -1782,7 +1777,7 @@ public class TestClass : BHL_TestBase
       {
         Foo f = {}
         f.a = 10
-        return f.Foo()
+        return f.Get()
       }
     ";
 

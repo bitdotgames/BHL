@@ -650,8 +650,7 @@ public partial class ANTLR_Processor
   static string MethodName(bhlParser.FuncDeclContext fd, string class_name)
   {
     string name = fd.NAME().GetText();
-    //NOTE: with a return type it's an ordinary method, which was allowed before constructors
-    return name == class_name && fd.retType() == null ? ClassSymbol.CTOR_NAME : name;
+    return name == class_name ? ClassSymbol.CTOR_NAME : name;
   }
 
   static bool IsCtor(FuncSymbol fs)
@@ -1170,6 +1169,8 @@ public partial class ANTLR_Processor
         var func_attribs = fd.funcAttribs();
         if(func_symb.name == ClassSymbol.CTOR_NAME)
         {
+          if(fd.retType() != null)
+            AddError(fd.retType(), "constructor can't have a return type, and a method can't be named like its class");
           if(func_attribs.Length > 0)
             AddError(func_attribs[0], "constructor can't have attributes");
           func_attribs = new bhlParser.FuncAttribsContext[0];

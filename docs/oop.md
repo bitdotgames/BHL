@@ -145,7 +145,7 @@ class Boss : Unit {
 }
 ```
 
-A method named like its class but declared *with* a return type is an ordinary method.
+A method can't be named like its class: declared with a return type it is a compile error.
 
 A class bound from C# can have constructors too, see [C# bindings](csharp-bindings.md#constructors-with-arguments).
 

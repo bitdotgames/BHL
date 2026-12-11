@@ -323,6 +323,8 @@ public class TestCtor : BHL_TestBase
     Bad("class Foo { } class Sub : Foo { func Sub() { base() } }", "base class has no constructor");
     Bad("class Foo { } func test() { var f = new Foo(1) }", "type 'Foo' has no constructor");
     Bad("class Foo { static func Foo() { } }", "constructor can't have attributes");
+    Bad("class Foo { func int Foo() { return 1 } }", "constructor can't have a return type, and a method can't be named like its class");
+    Bad("class Foo { func void Foo() { } }", "constructor can't have a return type, and a method can't be named like its class");
     Bad("class Foo { func Foo() { return 1 } }", "constructor can't return a value");
     Bad("class Foo { func Foo(int a) { } func Foo(int b) { } }", "already defined symbol");
   }
