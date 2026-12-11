@@ -5,6 +5,18 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0-beta49]
+
+### Changed
+- **Breaking:** format 3 of compiled files changed without a new number: name paths and the
+  table of local variables are stored differently. Files compiled by beta48 must be recompiled,
+  and a beta48 runtime can't read the new ones
+- `Marshall.Sync` throws if an object of a derived type is written as its base, such an object
+  needs `SyncGeneric`
+
+### Fixed
+- Loading a module no longer allocates for an empty set of interfaces or an empty array of constants
+
 ## [3.0.0-beta48]
 
 ### Changed
