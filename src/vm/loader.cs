@@ -24,35 +24,44 @@ public interface IModuleLoader
 
 public class ModuleLoader : IModuleLoader
 {
-  public const byte COMPILE_FMT = 2;
+  public const byte CODEC_RAW = 0;
+  public const byte CODEC_LZ4 = 1;
 
-  //NOTE: reserved module-name prefix (a NUL can never appear in a real
-  //      file-path-derived module name) marking an entry as a FMT_LZ4_CHUNKED
-  //      compressed chunk rather than a loadable module
-  public const string CHUNK_ENTRY_NAME_PREFIX = "\0chunk";
-
-  Types types;
-  Stream source;
-  marshall.MsgPackDataReader reader;
-  Lz4DecoderStream decoder = new Lz4DecoderStream();
-  MemoryStream module_stream = new MemoryStream();
-  MemoryStream lz_stream = new MemoryStream();
-  MemoryStream lz_dst_stream = new MemoryStream();
+  //NOTE: a stored run of bytes which holds one module or several of them packed together
+  public class Blob
+  {
+    //from the end of the file header
+    public long offset;
+    public int stored_len;
+    public byte codec;
+    public int unpacked_len;
+    public int modules_num;
+    //NOTE: unpacked bytes of a blob shared by several modules, so it's unpacked only once
+    internal byte[] unpacked;
+  }
 
   public class Entry
   {
-    public ModuleBinaryFormat format;
-    public long stream_pos;
+    public int blob;
+    public int offset;
+    public int len;
   }
 
-  Dictionary<string, Entry> name2entry = new Dictionary<string, Entry>();
+  Types types;
+  Stream source;
+  long data_pos;
+  Lz4DecoderStream decoder = new Lz4DecoderStream();
+  MemoryStream module_stream = new MemoryStream();
+  MemoryStream lz_stream = new MemoryStream();
 
-  //NOTE: chunk index -> stream position of its (still compressed) raw blob
-  Dictionary<int, long> chunk_stream_pos = new Dictionary<int, long>();
-  //NOTE: chunk index -> decompressed bytes, populated lazily and kept for
-  //      the lifetime of this loader so that N modules sharing a chunk only
-  //      pay for decompressing it once
-  Dictionary<int, byte[]> chunk_cache = new Dictionary<int, byte[]>();
+  List<Blob> blobs = new List<Blob>();
+  public IReadOnlyList<Blob> Blobs => blobs;
+
+  Dictionary<string, Entry> name2entry = new Dictionary<string, Entry>();
+  public IReadOnlyDictionary<string, Entry> Entries => name2entry;
+
+  List<(string name, string version)> required_bindings = new List<(string name, string version)>();
+  public IEnumerable<(string name, string version)> RequiredBindings => required_bindings;
 
   public ModuleLoader(Types types, Stream source)
   {
@@ -63,188 +72,132 @@ public class ModuleLoader : IModuleLoader
   void Init(Stream source_)
   {
     name2entry.Clear();
-    chunk_stream_pos.Clear();
-    chunk_cache.Clear();
+    blobs.Clear();
+    required_bindings.Clear();
 
     source = source_;
     source.Position = 0;
 
-    reader = new marshall.MsgPackDataReader(source);
+    var reader = new marshall.MsgPackDataReader(source);
 
-    byte file_format = 0;
-    reader.ReadU8(ref file_format);
-    if(file_format != COMPILE_FMT)
-      throw new Exception("Bad file format");
+    byte format_version = 0;
+    reader.ReadU8(ref format_version);
+    if(format_version != ModuleDeclared.FORMAT_VERSION)
+      throw new Exception("Unsupported file format version: " + format_version + ", expected: " + ModuleDeclared.FORMAT_VERSION);
 
-    uint file_version = 0;
-    reader.ReadU32(ref file_version);
-    if(file_version != 1)
-      throw new Exception("Bad file version");
+    //NOTE: any container here may get new fields at its end: they are skipped by a reader which
+    //      doesn't know about them and keep their defaults if the file doesn't have them
+    reader.BeginContainer();
 
-    int num_entries = 0;
-    reader.ReadI32(ref num_entries);
-
-    //TODO: don't store binary blobs alongside entries
-    while(num_entries-- > 0)
+    int required_bindings_len = reader.BeginContainer();
+    for(int i = 0; i < required_bindings_len; ++i)
     {
-      int format = 0;
-      reader.ReadI32(ref format);
-
       string name = "";
+      string version = "";
+      reader.BeginContainer();
       reader.ReadString(ref name);
-
-      if(name.StartsWith(CHUNK_ENTRY_NAME_PREFIX))
-      {
-        int chunk_index = int.Parse(name.Substring(CHUNK_ENTRY_NAME_PREFIX.Length));
-        chunk_stream_pos[chunk_index] = source.Position;
-      }
-      else
-      {
-        var ent = new Entry();
-        ent.format = (ModuleBinaryFormat)format;
-        ent.stream_pos = source.Position;
-        if(name2entry.ContainsKey(name))
-          throw new Exception("Key already exists: " + name);
-        name2entry.Add(name, ent);
-      }
-
-      //skipping binary blob
-      int tmp_buf_len = 0;
-      reader.ReadRawBegin(ref tmp_buf_len);
-      var tmp_buf = ArrayPool<byte>.Shared.Rent(tmp_buf_len);
-      reader.ReadRawEnd(tmp_buf);
-      ArrayPool<byte>.Shared.Return(tmp_buf);
+      reader.ReadString(ref version);
+      reader.EndContainer();
+      required_bindings.Add((name, version));
     }
+    reader.EndContainer();
 
-    required_bindings.Clear();
-    //NOTE: trailing/optional - absent in bundles written before this section existed
-    if(source.Position < source.Length)
+    int blobs_len = reader.BeginContainer();
+    for(int i = 0; i < blobs_len; ++i)
     {
-      int required_bindings_len = 0;
-      reader.ReadI32(ref required_bindings_len);
-      for(int i = 0; i < required_bindings_len; ++i)
-      {
-        string name = "";
-        reader.ReadString(ref name);
-        string version = "";
-        reader.ReadString(ref version);
-        required_bindings.Add((name, version));
-      }
+      var blob = new Blob();
+      reader.BeginContainer();
+      reader.ReadI64(ref blob.offset);
+      reader.ReadI32(ref blob.stored_len);
+      reader.ReadU8(ref blob.codec);
+      reader.ReadI32(ref blob.unpacked_len);
+      reader.EndContainer();
+      blobs.Add(blob);
     }
-  }
+    reader.EndContainer();
 
-  List<(string name, string version)> required_bindings = new List<(string name, string version)>();
-  public IEnumerable<(string name, string version)> RequiredBindings => required_bindings;
+    int entries_len = reader.BeginContainer();
+    for(int i = 0; i < entries_len; ++i)
+    {
+      string name = "";
+      var ent = new Entry();
+      reader.BeginContainer();
+      reader.ReadString(ref name);
+      reader.ReadI32(ref ent.blob);
+      reader.ReadI32(ref ent.offset);
+      reader.ReadI32(ref ent.len);
+      reader.EndContainer();
+
+      if(ent.blob < 0 || ent.blob >= blobs.Count ||
+         ent.offset < 0 || ent.len < 0 || ent.offset + (long)ent.len > blobs[ent.blob].unpacked_len)
+        throw new Exception("Bad module location: " + name);
+      if(name2entry.ContainsKey(name))
+        throw new Exception("Key already exists: " + name);
+      name2entry.Add(name, ent);
+      ++blobs[ent.blob].modules_num;
+    }
+    reader.EndContainer();
+
+    reader.EndContainer();
+
+    data_pos = source.Position;
+  }
 
   public ModuleDeclared Load(string module_name, INamedResolver resolver)
   {
     if(!name2entry.TryGetValue(module_name, out var entry))
       return null;
 
-    DecodeBin(entry, out var bytes, out var bytes_len, out var return_to_pool);
+    var blob = blobs[entry.blob];
 
-    module_stream.SetData(bytes, 0, bytes_len);
-
-    var decl = ModuleDeclared.FromStream(types, module_stream, resolver);
-
-    if(return_to_pool)
+    if(blob.codec == CODEC_RAW)
+    {
+      var bytes = ArrayPool<byte>.Shared.Rent(entry.len);
+      ReadAll(source, data_pos + blob.offset + entry.offset, bytes, entry.len);
+      module_stream.SetData(bytes, 0, entry.len);
       ArrayPool<byte>.Shared.Return(bytes);
-
-    return decl;
-  }
-
-  void DecodeBin(Entry ent, out byte[] bytes, out int bytes_len, out bool return_to_pool)
-  {
-    if(ent.format == ModuleBinaryFormat.FMT_BIN)
-    {
-      int tmp_buf_len = 0;
-      reader.SetPos(ent.stream_pos);
-      reader.ReadRawBegin(ref tmp_buf_len);
-      var tmp_buf = ArrayPool<byte>.Shared.Rent(tmp_buf_len);
-      reader.ReadRawEnd(tmp_buf);
-      bytes = tmp_buf;
-      bytes_len = tmp_buf_len;
-      return_to_pool = true;
     }
-    else if(ent.format == ModuleBinaryFormat.FMT_LZ4)
+    else if(blob.codec == CODEC_LZ4)
     {
-      int lz_buf_len = 0;
-      reader.SetPos(ent.stream_pos);
-      reader.ReadRawBegin(ref lz_buf_len);
-      var lz_buf = ArrayPool<byte>.Shared.Rent(lz_buf_len);
-      reader.ReadRawEnd(lz_buf);
+      var unpacked = blob.unpacked;
+      if(unpacked == null)
+      {
+        var lz_buf = ArrayPool<byte>.Shared.Rent(blob.stored_len);
+        ReadAll(source, data_pos + blob.offset, lz_buf, blob.stored_len);
+        lz_stream.SetData(lz_buf, 0, blob.stored_len);
+        ArrayPool<byte>.Shared.Return(lz_buf);
 
-      var lz_size = (int)BitConverter.ToUInt32(lz_buf, 0);
-      var dst_buf = ArrayPool<byte>.Shared.Rent(lz_size);
+        bool shared = blob.modules_num > 1;
+        unpacked = shared ? new byte[blob.unpacked_len] : ArrayPool<byte>.Shared.Rent(blob.unpacked_len);
+        decoder.Reset(lz_stream);
+        ReadAll(decoder, -1, unpacked, blob.unpacked_len);
+        if(shared)
+          blob.unpacked = unpacked;
+      }
 
-      lz_dst_stream.SetData(dst_buf, 0, dst_buf.Length);
-      //NOTE: uncompressed size is only added by PHP implementation
-      //taking into account first 4 bytes which store uncompressed size
-      //lz_stream.SetData(lz_buf, 4, lz_buf_len-4);
-      lz_stream.SetData(lz_buf, 0, lz_buf_len);
-      decoder.Reset(lz_stream);
-      decoder.CopyTo(lz_dst_stream);
-      bytes = lz_dst_stream.GetBuffer();
-      bytes_len = (int)lz_dst_stream.Position;
-      return_to_pool = false;
-
-      ArrayPool<byte>.Shared.Return(lz_buf);
-      ArrayPool<byte>.Shared.Return(dst_buf);
-    }
-    else if(ent.format == ModuleBinaryFormat.FMT_LZ4_CHUNKED)
-    {
-      reader.SetPos(ent.stream_pos);
-      int loc_len = 0;
-      reader.ReadRawBegin(ref loc_len);
-      var loc_buf = ArrayPool<byte>.Shared.Rent(loc_len);
-      reader.ReadRawEnd(loc_buf);
-
-      int chunk_index = BitConverter.ToInt32(loc_buf, 0);
-      int chunk_offset = BitConverter.ToInt32(loc_buf, 4);
-      int module_len = BitConverter.ToInt32(loc_buf, 8);
-      ArrayPool<byte>.Shared.Return(loc_buf);
-
-      var chunk_buf = GetDecompressedChunk(chunk_index);
-
-      var module_buf = new byte[module_len];
-      Array.Copy(chunk_buf, chunk_offset, module_buf, 0, module_len);
-
-      bytes = module_buf;
-      bytes_len = module_len;
-      return_to_pool = false;
+      module_stream.SetData(unpacked, entry.offset, entry.len);
+      if(blob.unpacked == null)
+        ArrayPool<byte>.Shared.Return(unpacked);
     }
     else
-      throw new Exception("Unknown format: " + ent.format);
+      throw new Exception("Unknown codec: " + blob.codec);
+
+    return ModuleDeclared.FromStream(types, module_stream, resolver);
   }
 
-  byte[] GetDecompressedChunk(int chunk_index)
+  static void ReadAll(Stream src, long pos, byte[] dst, int len)
   {
-    if(chunk_cache.TryGetValue(chunk_index, out var cached))
-      return cached;
+    if(pos != -1)
+      src.Position = pos;
 
-    reader.SetPos(chunk_stream_pos[chunk_index]);
-    int lz_buf_len = 0;
-    reader.ReadRawBegin(ref lz_buf_len);
-    var lz_buf = ArrayPool<byte>.Shared.Rent(lz_buf_len);
-    reader.ReadRawEnd(lz_buf);
-
-    var lz_size = (int)BitConverter.ToUInt32(lz_buf, 0);
-    //NOTE: unlike the single-module FMT_LZ4 path, this buffer is cached for
-    //      the loader's lifetime, so it must be its own dedicated array
-    //      rather than a pooled/shared one
-    var dst_buf = new byte[lz_size];
-
-    using(var dst_stream = new MemoryStream(dst_buf, 0, dst_buf.Length, true))
+    int total = 0;
+    while(total < len)
     {
-      lz_stream.SetData(lz_buf, 0, lz_buf_len);
-      decoder.Reset(lz_stream);
-      decoder.CopyTo(dst_stream);
+      int read = src.Read(dst, total, len - total);
+      if(read <= 0)
+        throw new Exception("Unexpected end of data");
+      total += read;
     }
-
-    ArrayPool<byte>.Shared.Return(lz_buf);
-
-    chunk_cache[chunk_index] = dst_buf;
-    return dst_buf;
   }
 }
 

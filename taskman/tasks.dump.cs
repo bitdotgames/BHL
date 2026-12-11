@@ -89,47 +89,25 @@ public static partial class Tasks
 
     using(var fs = new FileStream(path, FileMode.Open, FileAccess.Read))
     {
-      var reader = new MsgPackDataReader(fs);
+      var loader = new ModuleLoader(new Types(), fs);
 
-      byte file_format = 0;
-      reader.ReadU8(ref file_format);
-      if(file_format != ModuleLoader.COMPILE_FMT)
-        throw new Exception("bad file format: " + file_format);
-      root["format"] = file_format;
+      root["format"] = ModuleDeclared.FORMAT_VERSION;
+      root["modules_count"] = loader.Entries.Count;
+      root["blobs_count"] = loader.Blobs.Count;
 
-      uint file_version = 0;
-      reader.ReadU32(ref file_version);
-      root["version"] = file_version;
-
-      int num_entries = 0;
-      reader.ReadI32(ref num_entries);
-      root["modules_count"] = num_entries;
-
-      while(num_entries-- > 0)
+      foreach(var kv in loader.Entries)
       {
-        int format = 0;
-        reader.ReadI32(ref format);
-
-        string name = "";
-        reader.ReadString(ref name);
-
-        int blob_len = 0;
-        reader.ReadRawBegin(ref blob_len);
-        var blob = ArrayPool<byte>.Shared.Rent(blob_len);
-        reader.ReadRawEnd(blob);
-
-        var mod_fmt = (ModuleBinaryFormat)format;
+        var blob = loader.Blobs[kv.Value.blob];
 
         var mod = new JObject();
-        mod["name"] = name;
-        mod["format"] = mod_fmt.ToString();
-        mod["size"] = blob_len;
-
-        ArrayPool<byte>.Shared.Return(blob);
+        mod["name"] = kv.Key;
+        mod["codec"] = blob.codec == ModuleLoader.CODEC_RAW ? "raw" : blob.codec == ModuleLoader.CODEC_LZ4 ? "lz4" : blob.codec.ToString();
+        mod["blob"] = kv.Value.blob;
+        mod["size"] = kv.Value.len;
 
         modules.Add(mod);
-        name2mod[name] = mod;
-        module_names.Add(name);
+        name2mod[kv.Key] = mod;
+        module_names.Add(kv.Key);
       }
     }
 

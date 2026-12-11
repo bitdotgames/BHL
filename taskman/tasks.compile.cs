@@ -289,7 +289,7 @@ public static partial class Tasks
     var conf = new CompileConf();
     conf.proj = a.proj;
     conf.logger = logger;
-    conf.args_signature = string.Join(";", args) + ";sv=" + ModuleDeclared.STREAM_VERSION;
+    conf.args_signature = string.Join(";", args) + ";sv=" + ModuleDeclared.FORMAT_VERSION;
     conf.self_file = BuildUtils.GetSelfFile();
     conf.files = BuildUtils.NormalizeFilePaths(a.files);
     conf.global_file_deps.AddRange(a.proj.CollectBindingsFileDeps());

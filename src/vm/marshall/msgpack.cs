@@ -9,7 +9,9 @@ public class MsgPackDataWriter : IWriter
 {
   Stream stream;
   bhl.MsgPack.MsgPackWriter io;
+  //NOTE: fields left to write, or for a container of unspecified size -1 - (fields written so far)
   Stack<int> space = new Stack<int>();
+  Stack<long> unspecified_pos = new Stack<long>();
 
   public Stream Stream => stream;
 
@@ -23,7 +25,9 @@ public class MsgPackDataWriter : IWriter
     this.stream = stream;
     io = new bhl.MsgPack.MsgPackWriter(stream);
     space.Clear();
-    space.Push(1);
+    unspecified_pos.Clear();
+    //the top level is not a container, anything can follow
+    space.Push(-1);
   }
 
   void DecSpace()
@@ -32,24 +36,25 @@ public class MsgPackDataWriter : IWriter
       throw new Error(ErrorCode.NO_RESERVED_SPACE);
 
     int left = space.Pop();
-    //special 'unspecified' case
-    if(left != -1)
-    {
-      left--;
-      if(left < 0)
-        throw new Error(ErrorCode.NO_RESERVED_SPACE);
-    }
+    if(left == 0)
+      throw new Error(ErrorCode.NO_RESERVED_SPACE);
 
-    space.Push(left);
+    space.Push(left - 1);
   }
 
   public void BeginContainer(int size)
   {
     DecSpace();
     space.Push(size);
-    //special 'unspecified' case
     if(size == -1)
-      io.Write(-1);
+    {
+      //NOTE: the amount of fields is patched in once it's known, so a reader can skip the ones
+      //      it doesn't know about
+      unspecified_pos.Push(stream.Position);
+      stream.WriteByte(0xdc);
+      stream.WriteByte(0);
+      stream.WriteByte(0);
+    }
     else
       io.WriteArrayHeader(size);
   }
@@ -60,11 +65,27 @@ public class MsgPackDataWriter : IWriter
       throw new Error(ErrorCode.NO_RESERVED_SPACE);
 
     int left = space.Pop();
-    //special 'unspecifed' case 
-    if(left == -1)
+    if(left < 0)
+    {
+      int fields = -1 - left;
+      if(fields > ushort.MaxValue)
+        throw new Error(ErrorCode.NO_RESERVED_SPACE, "Too many fields: " + fields);
+      long end = stream.Position;
+      stream.Position = unspecified_pos.Pop() + 1;
+      stream.WriteByte((byte)(fields >> 8));
+      stream.WriteByte((byte)fields);
+      stream.Position = end;
       return;
+    }
     if(left != 0)
       throw new Error(ErrorCode.DANGLING_DATA, "Not written items amount: " + left);
+  }
+
+  public void WriteRaw(byte[] v, int len)
+  {
+    io.WriteRawHeader(len);
+    stream.Write(v, 0, len);
+    DecSpace();
   }
 
   public void WriteI8(sbyte v)
@@ -160,13 +181,20 @@ public class MsgPackDataReader : IReader
   {
     public int max;
     public int curr;
+    //set for a container the data doesn't have at all
+    public bool missing;
+    public long jump_back_pos;
 
     public StructPos(int max)
     {
       this.max = max;
       curr = 0;
+      missing = false;
+      jump_back_pos = 0;
     }
   }
+
+  bool raw_pending;
 
   Stack<StructPos> structs_pos = new Stack<StructPos>();
 
@@ -188,17 +216,44 @@ public class MsgPackDataReader : IReader
     structs_pos.Clear();
   }
 
-  void Next()
+  //NOTE: data written before a field existed simply has fewer fields, such a field keeps the
+  //      value it had
+  bool AtContainerEnd()
   {
+    if(structs_pos.Count == 0)
+      return false;
+    var ap = structs_pos.Peek();
+    return ap.curr >= ap.max;
+  }
+
+  bool Next()
+  {
+    if(AtContainerEnd())
+      return false;
+
     if(!io.Read())
       throw new Error(ErrorCode.IO_READ);
 
     MoveSpaceCursor();
+    return true;
   }
 
-  int NextInt()
+  //NOTE: reads elsewhere in the stream, which must not count as fields of the container being read
+  public void BeginJump(long pos)
   {
-    Next();
+    structs_pos.Push(new StructPos(int.MaxValue) { jump_back_pos = stream.Position });
+    stream.Position = pos;
+  }
+
+  public void EndJump()
+  {
+    stream.Position = structs_pos.Pop().jump_back_pos;
+  }
+
+  int NextInt(int v)
+  {
+    if(!Next())
+      return v;
 
     if(io.IsSigned())
       return io.ValueSigned;
@@ -208,9 +263,10 @@ public class MsgPackDataReader : IReader
       throw new Error(ErrorCode.TYPE_MISMATCH, "Got type: " + io.Type);
   }
 
-  bool NextBool()
+  bool NextBool(bool v)
   {
-    Next();
+    if(!Next())
+      return v;
 
     if(io.IsUnsigned())
       return io.ValueUnsigned != 0;
@@ -222,9 +278,10 @@ public class MsgPackDataReader : IReader
       throw new Error(ErrorCode.TYPE_MISMATCH, "Got type: " + io.Type);
   }
 
-  long NextLong()
+  long NextLong(long v)
   {
-    Next();
+    if(!Next())
+      return v;
 
     if(io.IsUnsigned())
       return (long)io.ValueUnsigned;
@@ -240,52 +297,53 @@ public class MsgPackDataReader : IReader
 
   public void ReadI8(ref sbyte v)
   {
-    v = (sbyte)NextInt();
+    v = (sbyte)NextInt(v);
   }
 
   public void ReadI16(ref short v)
   {
-    v = (short)NextInt();
+    v = (short)NextInt(v);
   }
 
   public void ReadI32(ref int v)
   {
-    v = NextInt();
+    v = NextInt(v);
   }
 
   public void ReadU8(ref byte v)
   {
-    v = (byte)NextInt();
+    v = (byte)NextInt(v);
   }
 
   public void ReadU16(ref ushort v)
   {
-    v = (ushort)NextInt();
+    v = (ushort)NextInt(v);
   }
 
   public void ReadU32(ref uint v)
   {
-    v = (uint)NextInt();
+    v = (uint)NextInt((int)v);
   }
 
   public void ReadU64(ref ulong v)
   {
-    v = (ulong)NextLong();
+    v = (ulong)NextLong((long)v);
   }
 
   public void ReadI64(ref long v)
   {
-    v = NextLong();
+    v = NextLong(v);
   }
 
   public void ReadBool(ref bool v)
   {
-    v = NextBool();
+    v = NextBool(v);
   }
 
   public void ReadFloat(ref float v)
   {
-    Next();
+    if(!Next())
+      return;
 
     if(io.IsUnsigned())
     {
@@ -319,7 +377,8 @@ public class MsgPackDataReader : IReader
 
   public void ReadDouble(ref double v)
   {
-    Next();
+    if(!Next())
+      return;
 
     if(io.IsUnsigned())
     {
@@ -353,7 +412,9 @@ public class MsgPackDataReader : IReader
 
   public void ReadRawBegin(ref int vlen)
   {
-    Next();
+    raw_pending = Next();
+    if(!raw_pending)
+      return;
 
     if(!io.IsRaw())
       throw new Error(ErrorCode.TYPE_MISMATCH, "Got type: " + io.Type);
@@ -363,6 +424,10 @@ public class MsgPackDataReader : IReader
 
   public void ReadRawEnd(byte[] v)
   {
+    if(!raw_pending)
+      return;
+    raw_pending = false;
+
     if(!io.IsRaw())
       throw new Error(ErrorCode.TYPE_MISMATCH, "Got type: " + io.Type);
 
@@ -371,7 +436,8 @@ public class MsgPackDataReader : IReader
 
   public void ReadString(ref string v)
   {
-    Next();
+    if(!Next())
+      return;
 
     if(!io.IsRaw())
       throw new Error(ErrorCode.TYPE_MISMATCH, "Got type: " + io.Type);
@@ -384,20 +450,17 @@ public class MsgPackDataReader : IReader
 
   public int BeginContainer()
   {
+    if(AtContainerEnd())
+    {
+      structs_pos.Push(new StructPos(0) { missing = true });
+      return 0;
+    }
+
     if(!io.Read())
       throw new Error(ErrorCode.IO_READ);
 
     if(!io.IsArray())
-    {
-      //special 'unspecified' case
-      if(io.IsSigned() && io.ValueSigned == -1)
-      {
-        structs_pos.Push(new StructPos(-1));
-        return -1;
-      }
-      else
-        throw new Error(ErrorCode.TYPE_MISMATCH, "Got type: " + io.Type);
-    }
+      throw new Error(ErrorCode.TYPE_MISMATCH, "Got type: " + io.Type);
 
     int len = (int)io.Length;
     structs_pos.Push(new StructPos(len));
@@ -435,31 +498,17 @@ public class MsgPackDataReader : IReader
       SkipField();
   }
 
-  void SkipTrailingFields()
+  public void EndContainer()
   {
-    while(SpaceLeft() > -1)
+    //fields written by a newer version
+    while(!AtContainerEnd())
     {
       SkipField();
       MoveSpaceCursor();
     }
-  }
 
-  public void EndContainer()
-  {
-    SkipTrailingFields();
-    structs_pos.Pop();
-    MoveSpaceCursor();
-  }
-
-  int SpaceLeft()
-  {
-    if(structs_pos.Count == 0)
-      return 0;
-    var ap = structs_pos.Peek();
-    //special 'unspecified' case
-    if(ap.max == -1)
-      return -1;
-    return ap.max - ap.curr - 1;
+    if(!structs_pos.Pop().missing)
+      MoveSpaceCursor();
   }
 
   void MoveSpaceCursor()

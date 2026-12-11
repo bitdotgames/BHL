@@ -12,7 +12,7 @@ public enum ConstType
   NIL        = 5,
 }
 
-public struct Const : IEquatable<Const>
+public struct Const : IEquatable<Const>, marshall.IMarshallable
 {
   public ConstType type;
   public double num;
@@ -23,6 +23,22 @@ public struct Const : IEquatable<Const>
     this.type = type;
     this.num = num;
     this.str = str;
+  }
+
+  public void Sync(marshall.SyncContext ctx)
+  {
+    byte tmp = (byte)type;
+    marshall.Marshall.Sync(ctx, ref tmp);
+    type = (ConstType)tmp;
+
+    if(type == ConstType.STR)
+      marshall.Marshall.Sync(ctx, ref str);
+    else
+    {
+      marshall.Marshall.Sync(ctx, ref num);
+      if(ctx.is_read)
+        str = "";
+    }
   }
 
   public Const(int num)

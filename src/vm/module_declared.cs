@@ -172,95 +172,79 @@ public class ModuleDeclared : INamedResolver
     return ns.ResolveSymbolByPath(path);
   }
 
-  public const uint STREAM_VERSION = 2;
-  //NOTE: trailing sections are optional: marker, byte length, payload. Unknown ones are skipped
-  //'ATTR'
-  const uint ATTRS_MARKER = 0x52545441;
+  //NOTE: the only version there is: of a module and of a file with modules. Bump it for any
+  //      change a reader can't just skip, bytecode included
+  public const byte FORMAT_VERSION = 3;
 
   public void ToStream(Stream dst, bool leave_open = false)
   {
-    using(BinaryWriter w = new BinaryWriter(dst, System.Text.Encoding.UTF8, leave_open))
+    var w = new MsgPackDataWriter(dst);
+    var ctx = SyncContext.NewWriter(w);
+
+    w.WriteU8(FORMAT_VERSION);
+
+    //NOTE: new fields go to the end only: a reader skips the ones it doesn't know about and
+    //      keeps defaults for the ones the data doesn't have
+    w.BeginContainer(-1);
+
+    w.WriteString(name);
+    w.WriteString(file_path);
+
+    w.WriteI32(compiled.init_func_idx);
+
+    Marshall.Sync(ctx, compiled.imports);
+
+    compiled.type_refs.Index(ns);
+
+    var type_ref_bytes =
+      Marshall.WriteTypeRefs(compiled.type_refs, out var type_ref_offsets);
+    Marshall.Sync(ctx, type_ref_offsets);
+    w.WriteRaw(type_ref_bytes, type_ref_bytes.Length);
+
+    var symb_bytes = Marshall.Obj2Bytes(ns, compiled.type_refs);
+    w.WriteRaw(symb_bytes, symb_bytes.Length);
+
+    WriteRaw(w, compiled.initcode);
+    WriteRaw(w, compiled.bytecode);
+
+    var constants = compiled.constants;
+    Marshall.Sync(ctx, ref constants);
+
+    w.WriteI32(gvar_index.Count);
+    w.WriteI32(local_gvars_num);
+
+    Marshall.Sync(ctx, compiled.ip2src_line.ips);
+    Marshall.Sync(ctx, compiled.ip2src_line.lines);
+
+    if(compiled.local_var_table != null)
     {
-      w.Write(STREAM_VERSION);
-
-      w.Write(name);
-      w.Write(file_path);
-
-      w.Write(compiled.init_func_idx);
-
-      w.Write(compiled.imports.Count);
-      foreach(var import in compiled.imports)
-        w.Write(import);
-
-      compiled.type_refs.Index(ns);
-
-      var type_ref_bytes =
-        Marshall.WriteTypeRefs(compiled.type_refs, out var type_ref_offsets);
-      w.Write(type_ref_offsets.Count);
-      foreach(int offset in type_ref_offsets)
-        w.Write(offset);
-      w.Write(type_ref_bytes.Length);
-      w.Write(type_ref_bytes, 0, type_ref_bytes.Length);
-
-      var symb_bytes = Marshall.Obj2Bytes(ns, compiled.type_refs);
-      w.Write(symb_bytes.Length);
-      w.Write(symb_bytes, 0, symb_bytes.Length);
-
-      w.Write(compiled.initcode == null ? (int)0 : compiled.initcode.Length);
-      if(compiled.initcode != null)
-        w.Write(compiled.initcode, 0, compiled.initcode.Length);
-
-      w.Write(compiled.bytecode == null ? (int)0 : compiled.bytecode.Length);
-      if(compiled.bytecode != null)
-        w.Write(compiled.bytecode, 0, compiled.bytecode.Length);
-
-      var constant_bytes = WriteConstants(compiled.constants);
-      w.Write(constant_bytes.Length);
-      if(constant_bytes.Length > 0)
-        w.Write(constant_bytes, 0, constant_bytes.Length);
-
-      w.Write(gvar_index.Count);
-      w.Write(local_gvars_num);
-
-      w.Write(compiled.ip2src_line.ips.Count);
-      for(int i = 0; i < compiled.ip2src_line.ips.Count; ++i)
-      {
-        w.Write(compiled.ip2src_line.ips[i]);
-        w.Write(compiled.ip2src_line.lines[i]);
-      }
-
-      bool has_local_var_table = compiled.local_var_table != null;
-      w.Write(has_local_var_table);
-      if(has_local_var_table)
-        compiled.local_var_table.Write(w);
-
-      var attrs = new List<(string scope, int idx, List<SymbolAttr> attrs)>();
-      CollectAttrs(ns.members, "", attrs);
-      if(attrs.Count > 0)
-      {
-        var section = new MemoryStream();
-        using(var sw = new BinaryWriter(section, System.Text.Encoding.UTF8, true))
-        {
-          sw.Write(attrs.Count);
-          foreach(var item in attrs)
-          {
-            sw.Write(item.scope);
-            sw.Write(item.idx);
-            sw.Write(item.attrs.Count);
-            foreach(var attr in item.attrs)
-            {
-              sw.Write(attr.name);
-              sw.Write(attr.args.Length);
-              foreach(var arg in attr.args)
-                WriteConst(sw, arg);
-            }
-          }
-        }
-        w.Write(ATTRS_MARKER);
-        w.Write((int)section.Length);
-        w.Write(section.GetBuffer(), 0, (int)section.Length);
-      }
+      var ms = new MemoryStream();
+      using(var bw = new BinaryWriter(ms, System.Text.Encoding.UTF8, true))
+        compiled.local_var_table.Write(bw);
+      w.WriteRaw(ms.GetBuffer(), (int)ms.Length);
     }
+    else
+      WriteRaw(w, null);
+
+    w.EndContainer();
+
+    if(!leave_open)
+      dst.Dispose();
+  }
+
+  static void WriteRaw(MsgPackDataWriter w, byte[] bytes)
+  {
+    w.WriteRaw(bytes ?? Array.Empty<byte>(), bytes?.Length ?? 0);
+  }
+
+  //NOTE: null if there's nothing
+  static byte[] ReadRaw(MsgPackDataReader r, bool pooled = false)
+  {
+    int len = 0;
+    r.ReadRawBegin(ref len);
+    var buf = pooled ? ArrayPool<byte>.Shared.Rent(len) : new byte[len];
+    r.ReadRawEnd(buf);
+    return len == 0 && !pooled ? null : buf;
   }
 
   public void ToFile(string file)
@@ -282,115 +266,57 @@ public class ModuleDeclared : INamedResolver
     string file_path = "";
     int init_func_idx = -1;
     var imports = new List<string>();
-    int constants_len = 0;
     int total_gvars_num = 0;
     int local_gvars_num = 0;
-    byte[] constant_bytes = null;
+    Const[] constants = null;
     var type_refs = new TypeRefIndex();
     List<int> type_refs_offsets = new List<int>();
-    byte[] type_refs_bytes = null;
-    byte[] symb_bytes = null;
-    byte[] initcode = null;
-    byte[] bytecode = null;
     var ip2src_line = new Ip2SrcLine();
     LocalVarTable local_var_table = null;
-    List<(string scope, int idx, List<SymbolAttr> attrs)> attrs = null;
 
-    using(BinaryReader r = new BinaryReader(src, System.Text.Encoding.UTF8, true /*leave open*/))
+    var r = new MsgPackDataReader(src);
+    var rctx = SyncContext.NewReader(r);
+
+    byte version = 0;
+    r.ReadU8(ref version);
+    if(version != FORMAT_VERSION)
+      throw new Exception("Unsupported module format version: " + version + ", expected: " + FORMAT_VERSION);
+
+    r.BeginContainer();
+
+    r.ReadString(ref name);
+    r.ReadString(ref file_path);
+    module.name = name;
+    module.file_path = file_path;
+
+    r.ReadI32(ref init_func_idx);
+
+    Marshall.Sync(rctx, imports);
+
+    Marshall.Sync(rctx, type_refs_offsets);
+    byte[] type_refs_bytes = ReadRaw(r, pooled: true);
+
+    byte[] symb_bytes = ReadRaw(r, pooled: true);
+
+    byte[] initcode = ReadRaw(r);
+    byte[] bytecode = ReadRaw(r);
+
+    Marshall.Sync(rctx, ref constants);
+
+    r.ReadI32(ref total_gvars_num);
+    r.ReadI32(ref local_gvars_num);
+
+    Marshall.Sync(rctx, ip2src_line.ips);
+    Marshall.Sync(rctx, ip2src_line.lines);
+
+    var local_var_table_bytes = ReadRaw(r);
+    if(local_var_table_bytes != null)
     {
-      uint version = r.ReadUInt32();
-      if(version != STREAM_VERSION)
-        throw new Exception("Unsupported version: " + version);
-
-
-      name = r.ReadString();
-      file_path = r.ReadString();
-      module.name = name;
-      module.file_path = file_path;
-
-      init_func_idx = r.ReadInt32();
-
-      int imports_len = r.ReadInt32();
-      for(int i = 0; i < imports_len; ++i)
-        imports.Add(r.ReadString());
-
-      int type_refs_offsets_len = r.ReadInt32();
-      for(int i = 0; i < type_refs_offsets_len; ++i)
-        type_refs_offsets.Add(r.ReadInt32());
-
-      int type_refs_len = r.ReadInt32();
-      type_refs_bytes = ArrayPool<byte>.Shared.Rent(type_refs_len);
-      r.Read(type_refs_bytes, 0, type_refs_len);
-
-      int symb_len = r.ReadInt32();
-      symb_bytes = ArrayPool<byte>.Shared.Rent(symb_len);
-      r.Read(symb_bytes, 0, symb_len);
-
-      int initcode_len = r.ReadInt32();
-      if(initcode_len > 0)
-        initcode = r.ReadBytes(initcode_len);
-
-      int bytecode_len = r.ReadInt32();
-      if(bytecode_len > 0)
-        bytecode = r.ReadBytes(bytecode_len);
-
-      constants_len = r.ReadInt32();
-      if(constants_len > 0)
-      {
-        constant_bytes = ArrayPool<byte>.Shared.Rent(constants_len);
-        r.Read(constant_bytes, 0, constants_len);
-      }
-
-      total_gvars_num = r.ReadInt32();
-      local_gvars_num = r.ReadInt32();
-
-      int ip2src_line_len = r.ReadInt32();
-      ip2src_line.EnsureCapacity(ip2src_line_len);
-      for(int i = 0; i < ip2src_line_len; ++i)
-        ip2src_line.Add(r.ReadInt32(), r.ReadInt32());
-
-      // Read optional trailing debug section if present.
-      if(r.BaseStream.Position < r.BaseStream.Length)
-      {
-        bool has_local_var_table = r.ReadBoolean();
-        if(has_local_var_table)
-          local_var_table = LocalVarTable.Read(r);
-      }
-
-      while(r.BaseStream.Length - r.BaseStream.Position >= 2 * sizeof(int))
-      {
-        uint marker = r.ReadUInt32();
-        int section_len = r.ReadInt32();
-        long section_end = r.BaseStream.Position + section_len;
-        //NOTE: zero padding or junk past the module's end
-        if(marker == 0 || section_len < 0 || section_end > r.BaseStream.Length)
-          break;
-        if(marker != ATTRS_MARKER)
-        {
-          r.BaseStream.Position = section_end;
-          continue;
-        }
-
-        int attrs_len = r.ReadInt32();
-        attrs = new List<(string, int, List<SymbolAttr>)>(attrs_len);
-        for(int i = 0; i < attrs_len; ++i)
-        {
-          string scope = r.ReadString();
-          int idx = r.ReadInt32();
-          int symb_attrs_len = r.ReadInt32();
-          var symb_attrs = new List<SymbolAttr>(symb_attrs_len);
-          for(int j = 0; j < symb_attrs_len; ++j)
-          {
-            var attr = new SymbolAttr { name = r.ReadString(), args = new Const[r.ReadInt32()] };
-            for(int k = 0; k < attr.args.Length; ++k)
-              attr.args[k] = ReadConst(r);
-            symb_attrs.Add(attr);
-          }
-          attrs.Add((scope, idx, symb_attrs));
-        }
-        r.BaseStream.Position = section_end;
-      }
+      using(var br = new BinaryReader(new MemoryStream(local_var_table_bytes), System.Text.Encoding.UTF8))
+        local_var_table = LocalVarTable.Read(br);
     }
+
+    r.EndContainer();
 
     var reader = new MsgPackDataReader(new MemoryStream(symb_bytes));
     var ctx = SyncContext.NewReader(reader);
@@ -405,33 +331,8 @@ public class ModuleDeclared : INamedResolver
     Marshall.Sync(ctx, ref module_ns);
     module.ns = module_ns;
 
-    if(attrs != null)
-    {
-      foreach(var item in attrs)
-      {
-        var members = module.ns.members;
-        if(item.scope.Length > 0)
-        {
-          foreach(var part in item.scope.Split('.'))
-            members = MembersOf(members?.Find(part));
-        }
-        if(members == null || item.idx >= members.Count)
-          throw new Exception("Bad attributes target: " + item.scope + "#" + item.idx);
-        members[item.idx].attrs = item.attrs;
-      }
-    }
-
     module.ns.Link(types.ns);
     module.local_gvars_mark = local_gvars_num;
-
-    Const[] constants;
-    if(constants_len > 0)
-    {
-      ReadConstants(constant_bytes, out constants);
-      ArrayPool<byte>.Shared.Return(constant_bytes);
-    }
-    else
-      constants = Array.Empty<Const>();
 
     ArrayPool<byte>.Shared.Return(symb_bytes);
     ArrayPool<byte>.Shared.Return(type_refs_bytes);
@@ -458,85 +359,6 @@ public class ModuleDeclared : INamedResolver
   {
     using(FileStream rfs = new FileStream(file, FileMode.Open, FileAccess.Read))
       return FromStream(types, rfs);
-  }
-
-  static void ReadConstants(byte[] constant_bytes, out Const[] constants)
-  {
-    var src = new MemoryStream(constant_bytes);
-    using(BinaryReader r = new BinaryReader(src, System.Text.Encoding.UTF8))
-    {
-      int constants_num = r.ReadInt32();
-      constants = new Const[constants_num];
-      for(int i = 0; i < constants_num; ++i)
-      {
-        constants[i] = ReadConst(r);
-      }
-    }
-  }
-
-  static Const ReadConst(BinaryReader r)
-  {
-    var cn_type = (ConstType)r.Read();
-    if(cn_type == ConstType.STR)
-      return new Const(r.ReadString());
-    else if(cn_type == ConstType.FLT ||
-            cn_type == ConstType.INT ||
-            cn_type == ConstType.BOOL ||
-            cn_type == ConstType.NIL)
-      return new Const(cn_type, r.ReadDouble(), "");
-    else
-      throw new Exception("Unknown type: " + cn_type);
-  }
-
-  static void WriteConst(BinaryWriter w, Const cn)
-  {
-    w.Write((byte)cn.type);
-    if(cn.type == ConstType.STR)
-      w.Write(cn.str);
-    else if(cn.type == ConstType.FLT ||
-            cn.type == ConstType.INT ||
-            cn.type == ConstType.BOOL ||
-            cn.type == ConstType.NIL)
-      w.Write(cn.num);
-    else
-      throw new Exception("Unknown type: " + cn.type);
-  }
-
-  static SymbolsStorage MembersOf(Symbol s)
-  {
-    if(s is Namespace ns)
-      return ns.indirectness == 0 ? ns.members : null;
-    else if(s is ClassSymbol cs)
-      return cs.members;
-    else if(s is InterfaceSymbol ifs)
-      return ifs.members;
-    return null;
-  }
-
-  static void CollectAttrs(SymbolsStorage members, string scope, List<(string, int, List<SymbolAttr>)> res)
-  {
-    for(int i = 0; i < members.Count; ++i)
-    {
-      var m = members[i];
-      if(m.attrs != null)
-        res.Add((scope, i, m.attrs));
-
-      var sub = MembersOf(m);
-      if(sub != null)
-        CollectAttrs(sub, scope.Length == 0 ? m.name : scope + "." + m.name, res);
-    }
-  }
-
-  static byte[] WriteConstants(Const[] constants)
-  {
-    var dst = new MemoryStream();
-    using(BinaryWriter w = new BinaryWriter(dst, System.Text.Encoding.UTF8))
-    {
-      w.Write(constants.Length);
-      foreach(var cn in constants)
-        WriteConst(w, cn);
-    }
-    return dst.GetBuffer();
   }
 }
 

@@ -530,6 +530,7 @@ public class FuncSymbolScript : FuncSymbol
     marshall.Marshall.Sync(ctx, ref _local_vars_num);
     marshall.Marshall.Sync(ctx, ref _default_args_num);
     marshall.Marshall.Sync(ctx, ref _ip_addr);
+    SyncAttrs(ctx);
   }
 }
 

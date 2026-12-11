@@ -57,7 +57,6 @@ public class CompilationResult
 
 public class CompilationExecutor
 {
-  const uint FILE_VERSION = 1;
   const int MAX_THREADS = 6;
 
   public int cache_hits { get; private set; }
@@ -728,91 +727,10 @@ public class CompilationExecutor
 
   void WriteCompilationResultToFile(CompileConf conf, List<ProcAndCompileWorker> compiler_workers, string file_path)
   {
-    using(FileStream dfs = new FileStream(file_path, FileMode.Create, System.IO.FileAccess.Write))
-    {
-      var mwriter = new MsgPack.MsgPackWriter(dfs);
-
-      mwriter.Write(ModuleLoader.COMPILE_FMT);
-      mwriter.Write(FILE_VERSION);
-
-      if(conf.proj.module_fmt == ModuleBinaryFormat.FMT_LZ4_CHUNKED)
-      {
-#if (UNITY_EDITOR || BHL_LZ4)
-        WriteChunkedModules(conf, compiler_workers, mwriter);
-        WriteRequiredBindings(conf, mwriter);
-        return;
-#else
-        throw new Exception("Unsupported format: " + conf.proj.module_fmt);
-#endif
-      }
-
-      int total_modules = conf.files.Count;
-      mwriter.Write(total_modules);
-
-      //NOTE: we'd like to write file binary modules in the same order they were added
-      for(int file_idx = 0; file_idx < conf.files.Count; ++file_idx)
-      {
-        var file = conf.files[file_idx];
-
-        foreach(var cw in compiler_workers)
-        {
-          if(file_idx >= cw.start && file_idx < cw.start + cw.count)
-          {
-            var interim = cw.file2interim[file];
-            var path = interim.module_path;
-
-            mwriter.Write((byte)conf.proj.module_fmt);
-            mwriter.Write(path.name);
-
-            if(conf.proj.module_fmt == ModuleBinaryFormat.FMT_BIN)
-              mwriter.Write(interim.compiled_bytes);
-#if (UNITY_EDITOR || BHL_LZ4)
-            else if(conf.proj.module_fmt == ModuleBinaryFormat.FMT_LZ4)
-              mwriter.Write(EncodeToLZ4(interim.compiled_bytes));
-#endif
-            else
-              throw new Exception("Unsupported format: " + conf.proj.module_fmt);
-
-            break;
-          }
-        }
-      }
-
-      WriteRequiredBindings(conf, mwriter);
-    }
-  }
-
-  //NOTE: trailing/optional, appended after all module entries - old readers (which stop
-  //      once they've read the declared entry count) simply never reach these bytes, so
-  //      no COMPILE_FMT/FILE_VERSION bump is needed
-  static void WriteRequiredBindings(CompileConf conf, MsgPack.MsgPackWriter mwriter)
-  {
-    var info = (conf.bindings as UserBindingsWithInfo)?.info;
-
-    mwriter.Write(info?.Count ?? 0);
-    if(info == null)
-      return;
-
-    foreach(var rb in info)
-    {
-      mwriter.Write(rb.name);
-      mwriter.Write(rb.version);
-    }
-  }
-
-#if (UNITY_EDITOR || BHL_LZ4)
-  //NOTE: modules are grouped into chunks (never splitting a single module
-  //      across two chunks) and each chunk is LZ4-compressed as a whole,
-  //      since compressing many small modules together compacts noticeably
-  //      better than LZ4-ing each one individually
-  void WriteChunkedModules(CompileConf conf, List<ProcAndCompileWorker> compiler_workers, MsgPack.MsgPackWriter mwriter)
-  {
     var module_names = new string[conf.files.Count];
     var module_bytes = new byte[conf.files.Count][];
 
-    //NOTE: chunk boundaries depend on the cumulative size across the whole
-    //      file list, not on any single worker's own slice, so we need
-    //      every module's bytes gathered up-front before we can chunk them
+    //NOTE: we'd like to write file binary modules in the same order they were added
     for(int file_idx = 0; file_idx < conf.files.Count; ++file_idx)
     {
       var file = conf.files[file_idx];
@@ -829,50 +747,110 @@ public class CompilationExecutor
       }
     }
 
-    var locators = new (int chunk_index, int offset, int length)[module_bytes.Length];
-    var chunks = new List<byte[]>();
+    //NOTE: a blob holds one module or several of them packed together
+    var blobs = new List<(byte[] bytes, byte codec, int unpacked_len)>();
+    var locators = new (int blob, int offset, int len)[module_bytes.Length];
 
-    var chunk_buffer = new MemoryStream();
-    for(int i = 0; i < module_bytes.Length; ++i)
+    if(conf.proj.module_fmt == ModuleBinaryFormat.FMT_BIN)
     {
-      var bytes = module_bytes[i];
-      locators[i] = (chunks.Count, (int)chunk_buffer.Position, bytes.Length);
-      chunk_buffer.Write(bytes, 0, bytes.Length);
-
-      bool last = i == module_bytes.Length - 1;
-      if(chunk_buffer.Position >= conf.proj.lz4_chunk_size || last)
+      for(int i = 0; i < module_bytes.Length; ++i)
       {
-        chunks.Add(EncodeToLZ4(chunk_buffer.ToArray()));
-        chunk_buffer = new MemoryStream();
+        locators[i] = (blobs.Count, 0, module_bytes[i].Length);
+        blobs.Add((module_bytes[i], ModuleLoader.CODEC_RAW, module_bytes[i].Length));
       }
     }
-
-    mwriter.Write(module_bytes.Length + chunks.Count);
-
-    for(int i = 0; i < module_bytes.Length; ++i)
+#if (UNITY_EDITOR || BHL_LZ4)
+    else if(conf.proj.module_fmt == ModuleBinaryFormat.FMT_LZ4)
     {
-      mwriter.Write((byte)ModuleBinaryFormat.FMT_LZ4_CHUNKED);
-      mwriter.Write(module_names[i]);
-      mwriter.Write(EncodeChunkLocator(locators[i]));
+      for(int i = 0; i < module_bytes.Length; ++i)
+      {
+        locators[i] = (blobs.Count, 0, module_bytes[i].Length);
+        blobs.Add((EncodeToLZ4(module_bytes[i]), ModuleLoader.CODEC_LZ4, module_bytes[i].Length));
+      }
     }
-
-    for(int i = 0; i < chunks.Count; ++i)
+    else if(conf.proj.module_fmt == ModuleBinaryFormat.FMT_LZ4_CHUNKED)
     {
-      mwriter.Write((byte)ModuleBinaryFormat.FMT_LZ4_CHUNKED);
-      mwriter.Write(ModuleLoader.CHUNK_ENTRY_NAME_PREFIX + i);
-      mwriter.Write(chunks[i]);
-    }
-  }
+      //NOTE: modules are grouped into chunks (never splitting a single module
+      //      across two chunks) and each chunk is LZ4-compressed as a whole,
+      //      since compressing many small modules together compacts noticeably
+      //      better than LZ4-ing each one individually
+      var chunk_buffer = new MemoryStream();
+      for(int i = 0; i < module_bytes.Length; ++i)
+      {
+        var bytes = module_bytes[i];
+        locators[i] = (blobs.Count, (int)chunk_buffer.Position, bytes.Length);
+        chunk_buffer.Write(bytes, 0, bytes.Length);
 
-  static byte[] EncodeChunkLocator((int chunk_index, int offset, int length) loc)
-  {
-    var bytes = new byte[12];
-    Buffer.BlockCopy(BitConverter.GetBytes(loc.chunk_index), 0, bytes, 0, 4);
-    Buffer.BlockCopy(BitConverter.GetBytes(loc.offset), 0, bytes, 4, 4);
-    Buffer.BlockCopy(BitConverter.GetBytes(loc.length), 0, bytes, 8, 4);
-    return bytes;
-  }
+        bool last = i == module_bytes.Length - 1;
+        if(chunk_buffer.Position >= conf.proj.lz4_chunk_size || last)
+        {
+          blobs.Add((EncodeToLZ4(chunk_buffer.ToArray()), ModuleLoader.CODEC_LZ4, (int)chunk_buffer.Length));
+          chunk_buffer = new MemoryStream();
+        }
+      }
+    }
 #endif
+    else
+      throw new Exception("Unsupported format: " + conf.proj.module_fmt);
+
+    //NOTE: built in memory since recording the size of each container seeks a lot
+    var header = new MemoryStream();
+    var w = new MsgPackDataWriter(header);
+
+    w.WriteU8(ModuleDeclared.FORMAT_VERSION);
+
+    //NOTE: new fields go to the end of a container only, see ModuleLoader
+    w.BeginContainer(-1);
+
+    var required_bindings = (conf.bindings as UserBindingsWithInfo)?.info;
+    w.BeginContainer(required_bindings?.Count ?? 0);
+    if(required_bindings != null)
+    {
+      foreach(var rb in required_bindings)
+      {
+        w.BeginContainer(-1);
+        w.WriteString(rb.name);
+        w.WriteString(rb.version);
+        w.EndContainer();
+      }
+    }
+    w.EndContainer();
+
+    w.BeginContainer(blobs.Count);
+    long blob_offset = 0;
+    foreach(var blob in blobs)
+    {
+      w.BeginContainer(-1);
+      w.WriteI64(blob_offset);
+      w.WriteI32(blob.bytes.Length);
+      w.WriteU8(blob.codec);
+      w.WriteI32(blob.unpacked_len);
+      w.EndContainer();
+      blob_offset += blob.bytes.Length;
+    }
+    w.EndContainer();
+
+    w.BeginContainer(module_names.Length);
+    for(int i = 0; i < module_names.Length; ++i)
+    {
+      w.BeginContainer(-1);
+      w.WriteString(module_names[i]);
+      w.WriteI32(locators[i].blob);
+      w.WriteI32(locators[i].offset);
+      w.WriteI32(locators[i].len);
+      w.EndContainer();
+    }
+    w.EndContainer();
+
+    w.EndContainer();
+
+    using(FileStream dfs = new FileStream(file_path, FileMode.Create, System.IO.FileAccess.Write))
+    {
+      header.WriteTo(dfs);
+      foreach(var blob in blobs)
+        dfs.Write(blob.bytes, 0, blob.bytes.Length);
+    }
+  }
 
   void WriteCacheBlob(CompileConf conf, List<ProcAndCompileWorker> workers)
   {

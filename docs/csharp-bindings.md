@@ -159,8 +159,7 @@ foreach(var attr in symbol.attrs)
     Console.WriteLine(attr.name + " " + attr.args.Length); // args are Const: .num or .str
 ```
 
-Attributes are stored at the tail of a compiled module, so a runtime which predates them still
-loads the module and just doesn't see them.
+Attributes are stored in the compiled module together with the symbol they are on.
 
 ## Important rules
 

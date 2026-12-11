@@ -9,6 +9,129 @@ using Xunit;
 
 public class TestMarshall : BHL_TestBase
 {
+  struct ItemV1 : IMarshallable
+  {
+    public int x;
+
+    public void Sync(SyncContext ctx)
+    {
+      Marshall.Sync(ctx, ref x);
+    }
+  }
+
+  struct ItemV2 : IMarshallable
+  {
+    public int x;
+    public string tag;
+    public List<int> nums;
+
+    public void Sync(SyncContext ctx)
+    {
+      Marshall.Sync(ctx, ref x);
+      Marshall.Sync(ctx, ref tag);
+      Marshall.Sync(ctx, nums);
+    }
+  }
+
+  [Fact]
+  public void TestFieldsFromNewerVersionAreSkipped()
+  {
+    var s = new MemoryStream();
+    var wctx = SyncContext.NewWriter(new MsgPackDataWriter(s));
+    var a = new ItemV2 { x = 1, tag = "a", nums = new List<int> { 10, 20 } };
+    var b = new ItemV2 { x = 2, tag = "b", nums = new List<int>() };
+    Marshall.Sync(wctx, ref a);
+    Marshall.Sync(wctx, ref b);
+
+    s.Position = 0;
+    var rctx = SyncContext.NewReader(new MsgPackDataReader(s));
+    var a1 = new ItemV1();
+    var b1 = new ItemV1();
+    Marshall.Sync(rctx, ref a1);
+    Marshall.Sync(rctx, ref b1);
+
+    Assert.Equal(1, a1.x);
+    Assert.Equal(2, b1.x);
+    Assert.Equal(s.Length, s.Position);
+  }
+
+  [Fact]
+  public void TestFieldsMissingInOlderVersionKeepDefaults()
+  {
+    var s = new MemoryStream();
+    var wctx = SyncContext.NewWriter(new MsgPackDataWriter(s));
+    var a = new ItemV1 { x = 1 };
+    var b = new ItemV1 { x = 2 };
+    Marshall.Sync(wctx, ref a);
+    Marshall.Sync(wctx, ref b);
+
+    s.Position = 0;
+    var rctx = SyncContext.NewReader(new MsgPackDataReader(s));
+    var a2 = new ItemV2 { tag = "default", nums = new List<int>() };
+    var b2 = new ItemV2 { tag = "default", nums = new List<int>() };
+    Marshall.Sync(rctx, ref a2);
+    Marshall.Sync(rctx, ref b2);
+
+    Assert.Equal(1, a2.x);
+    Assert.Equal("default", a2.tag);
+    Assert.Empty(a2.nums);
+    //the missing fields were not taken from what follows
+    Assert.Equal(2, b2.x);
+    Assert.Equal("default", b2.tag);
+    Assert.Equal(s.Length, s.Position);
+  }
+
+  static byte[] ModuleBytes(out int fields)
+  {
+    var ms = new MemoryStream();
+    var m = new ModuleDeclared("dummy");
+    m.ns.Link(new Types().ns);
+    m.ns.Define(new VariableSymbol(new Origin(), "foo", Types.Int));
+    m.ToStream(ms, leave_open: true);
+
+    var bytes = ms.ToArray();
+    //the version, then the header of the container all the module's fields are in
+    Assert.Equal(ModuleDeclared.FORMAT_VERSION, bytes[0]);
+    Assert.Equal(0xdc, bytes[1]);
+    fields = (bytes[2] << 8) | bytes[3];
+    return bytes;
+  }
+
+  [Fact]
+  public void TestModuleWithFieldFromNewerVersion()
+  {
+    var bytes = ModuleBytes(out int fields).ToList();
+    bytes[3] = (byte)(fields + 1);
+    //some integer
+    bytes.Add(42);
+
+    var m = ModuleDeclared.FromStream(new Types(), new MemoryStream(bytes.ToArray()));
+    Assert.NotNull(m.ns.Resolve("foo"));
+  }
+
+  [Fact]
+  public void TestModuleWithoutFieldAddedLater()
+  {
+    var bytes = ModuleBytes(out int fields).ToList();
+    //the last field is the empty table of local variables
+    Assert.Equal(0xa0, bytes[bytes.Count - 1]);
+    bytes[3] = (byte)(fields - 1);
+    bytes.RemoveAt(bytes.Count - 1);
+
+    var m = ModuleDeclared.FromStream(new Types(), new MemoryStream(bytes.ToArray()));
+    Assert.NotNull(m.ns.Resolve("foo"));
+  }
+
+  [Fact]
+  public void TestModuleOfOtherVersionIsRejected()
+  {
+    var bytes = ModuleBytes(out _);
+    bytes[0] = (byte)(ModuleDeclared.FORMAT_VERSION + 1);
+
+    var e = Assert.ThrowsAny<Exception>(() => ModuleDeclared.FromStream(new Types(), new MemoryStream(bytes)));
+    Assert.Contains("Unsupported module format version", e.Message);
+  }
+
   [Fact]
   public void TestSerializeModuleSymbols()
   {

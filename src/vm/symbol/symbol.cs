@@ -4,11 +4,17 @@ using System.Collections.Generic;
 namespace bhl
 {
 
-public struct SymbolAttr
+public struct SymbolAttr : marshall.IMarshallable
 {
   //full path of the AttrSymbol it was checked against
   public string name;
   public Const[] args;
+
+  public void Sync(marshall.SyncContext ctx)
+  {
+    marshall.Marshall.Sync(ctx, ref name);
+    marshall.Marshall.Sync(ctx, ref args);
+  }
 }
 
 //NOTE: declares an '@name(args)' attribute for scripts, native only for now
@@ -57,6 +63,33 @@ public abstract class Symbol : INamed, ITypeRefIndexable, marshall.IMarshallable
 
   //null if there are none
   public List<SymbolAttr> attrs;
+
+  protected void SyncAttrs(marshall.SyncContext ctx)
+  {
+    if(!ctx.is_read)
+    {
+      int count = attrs?.Count ?? 0;
+      ctx.writer.BeginContainer(count);
+      for(int i = 0; i < count; ++i)
+      {
+        var attr = attrs[i];
+        marshall.Marshall.Sync(ctx, ref attr);
+      }
+      ctx.writer.EndContainer();
+      return;
+    }
+
+    int size = ctx.reader.BeginContainer();
+    if(size > 0)
+      attrs = new List<SymbolAttr>(size);
+    for(int i = 0; i < size; ++i)
+    {
+      var attr = new SymbolAttr();
+      marshall.Marshall.Sync(ctx, ref attr);
+      attrs.Add(attr);
+    }
+    ctx.reader.EndContainer();
+  }
 
   public Symbol(Origin origin, string name)
   {

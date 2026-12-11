@@ -38,6 +38,8 @@ public interface IReader
   void ReadRawEnd(byte[] v);
   int BeginContainer();
   void EndContainer();
+  void BeginJump(long pos);
+  void EndJump();
 }
 
 public interface IWriter
@@ -57,6 +59,7 @@ public interface IWriter
   void WriteDouble(double v);
 
   void WriteString(string v);
+  void WriteRaw(byte[] v, int len);
 
   //NOTE: -1 means 'unspecified'
   void BeginContainer(int len);

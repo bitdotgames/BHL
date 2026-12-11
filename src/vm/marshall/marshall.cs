@@ -318,9 +318,9 @@ public static class Marshall
   {
     if(ctx.is_read)
     {
+      //NOTE: no data at all for it reads as null
+      uint clid = 0xFFFFFFFF;
       ctx.reader.BeginContainer();
-
-      uint clid = 0;
       ctx.reader.ReadU32(ref clid);
 
       //check for null
@@ -384,6 +384,26 @@ public static class Marshall
     }
   }
 
+  static public void Sync<T>(SyncContext ctx, ref T[] v) where T : IMarshallable
+  {
+    int size = v?.Length ?? 0;
+    if(ctx.is_read)
+    {
+      size = ctx.reader.BeginContainer();
+      v = new T[size];
+    }
+    else
+      ctx.writer.BeginContainer(size);
+
+    for(int i = 0; i < size; ++i)
+      Sync(ctx, ref v[i]);
+
+    if(ctx.is_read)
+      ctx.reader.EndContainer();
+    else
+      ctx.writer.EndContainer();
+  }
+
   static public ProxyType ReadTypeRefAt(SyncContext ctx, int idx)
   {
     if(!ctx.type_refs.IsValid(idx))
@@ -392,13 +412,12 @@ public static class Marshall
       var ctx_tmp = ctx;
       ctx_tmp.reader = ctx.type_refs_reader;
 
-      var old_pos = ctx_tmp.reader.Stream.Position;
-      ctx_tmp.reader.Stream.Position = ctx.type_refs_offsets[idx];
+      ctx_tmp.reader.BeginJump(ctx.type_refs_offsets[idx]);
 
       var tmp = new ProxyType();
       Sync(ctx_tmp, ref tmp);
 
-      ctx_tmp.reader.Stream.Position = old_pos;
+      ctx_tmp.reader.EndJump();
 
       ctx.type_refs.SetAt(idx, tmp);
     }
@@ -482,7 +501,7 @@ public static class Marshall
 
     EndArray(ctx, refs.all);
 
-    return dst.GetBuffer();
+    return dst.ToArray();
   }
 
   public static void ReadTypeRefs(SyncContext ctx)
@@ -500,7 +519,7 @@ public static class Marshall
     var writer = new MsgPackDataWriter(dst);
     var ctx = SyncContext.NewWriter(writer, null, refs);
     Sync(ctx, ref obj);
-    return dst.GetBuffer();
+    return dst.ToArray();
   }
 
   static public void Obj2File<T>(T obj, string file) where T : IMarshallable

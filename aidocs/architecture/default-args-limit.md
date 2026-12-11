@@ -32,7 +32,7 @@ d = 20)` defaults `c` in the middle — so it cannot collapse to a count.
 
 Every option therefore needs: `bits` → `ulong`, 64-bit popcount constants
 (the hand-rolled `0x55555555…` block at `func.cs:118-133`), and a
-`ModuleLoader.COMPILE_FMT` bump 2→3 (checked at `src/vm/loader.cs:76`) — which
+`ModuleDeclared.FORMAT_VERSION` bump (`src/vm/module_declared.cs`) — which
 **rejects every existing `.bhc`**. `FuncArgsInfo` is also public API, handed to
 every native binding callback, so external C# bindings recompile too.
 
