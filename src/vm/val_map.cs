@@ -255,7 +255,9 @@ public class ValMap : IDictionary<Val, Val>, IRefcounted
     {
       ++vm.vmaps_pool.miss;
       map = new ValMap(vm);
+#if BHL_TRACK_LEAKS
       vm.vmaps_pool.tracked?.Add(map);
+#endif
     }
     else
     {

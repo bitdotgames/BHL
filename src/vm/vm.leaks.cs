@@ -6,6 +6,11 @@ namespace bhl
 
 public partial class VM : INamedResolver
 {
+#if !BHL_TRACK_LEAKS
+  //NOTE: both do nothing unless built with BHL_TRACK_LEAKS
+  public void TrackLeaks() {}
+  public string DumpLeaks(int max_items = 50) { return ""; }
+#else
   //NOTE: off by default since it keeps every pooled object referenced: otherwise a leaked
   //      cycle is collected by .NET, it's only the pool that never gets it back
   public void TrackLeaks()
@@ -167,6 +172,7 @@ public partial class VM : INamedResolver
 
     return sb.ToString();
   }
+#endif
 }
 
 }

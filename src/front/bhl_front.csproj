@@ -3,7 +3,7 @@
     <AssemblyName>bhl_front</AssemblyName>
     <OutputType>Library</OutputType>
     <RootNamespace>bhl</RootNamespace>
-    <DefineConstants>BHL_PARSER;BHL_LZ4;BHL_DEBUGGER</DefineConstants>
+    <DefineConstants>BHL_PARSER;BHL_LZ4;BHL_DEBUGGER;BHL_TRACK_LEAKS</DefineConstants>
     <DefineConstants Condition="'$(BhlProfiler)' == 'true'">$(DefineConstants);BHL_PROFILER</DefineConstants>
     <IntermediateOutputPath Condition="'$(BhlProfiler)' == 'true'">$(BaseIntermediateOutputPath)prof\$(Configuration)\</IntermediateOutputPath>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>

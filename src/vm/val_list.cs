@@ -228,7 +228,9 @@ public class ValList : IList<Val>, IList, IRefcounted
     {
       ++vm.vlsts_pool.miss;
       lst = new ValList(vm);
+#if BHL_TRACK_LEAKS
       vm.vlsts_pool.tracked?.Add(lst);
+#endif
     }
     else
     {

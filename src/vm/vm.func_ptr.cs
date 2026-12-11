@@ -43,7 +43,9 @@ public partial class VM : INamedResolver
       {
         ++vm.fptrs_pool.miss;
         ptr = new FuncPtr(vm);
+#if BHL_TRACK_LEAKS
         vm.fptrs_pool.tracked?.Add(ptr);
+#endif
       }
       else
       {

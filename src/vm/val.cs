@@ -463,7 +463,9 @@ public class ValRef : IRefcounted
     {
       ++vm.vrefs_pool.miss;
       vr = new ValRef(vm);
+#if BHL_TRACK_LEAKS
       vm.vrefs_pool.tracked?.Add(vr);
+#endif
     }
     else
     {
