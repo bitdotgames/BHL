@@ -7,82 +7,93 @@ namespace bhl
 
 public class LocalVarTable
 {
-  Dictionary<int, Dictionary<int, string>> _data = new Dictionary<int, Dictionary<int, string>>();
+  struct Slot : marshall.IMarshallable
+  {
+    public int idx;
+    public string name;
+
+    public void Sync(marshall.SyncContext ctx)
+    {
+      marshall.Marshall.Sync(ctx, ref idx);
+      marshall.Marshall.Sync(ctx, ref name);
+    }
+  }
+
+  class Func : marshall.IMarshallable
+  {
+    public int ip;
+    public List<Slot> slots = new List<Slot>();
+
+    public void Sync(marshall.SyncContext ctx)
+    {
+      marshall.Marshall.Sync(ctx, ref ip);
+      marshall.Marshall.Sync(ctx, slots);
+    }
+  }
+
+  //NOTE: kept the way it's stored. Lookups scan it: only a debugger does them
+  List<Func> funcs = new List<Func>();
+
+  Func Find(int func_ip)
+  {
+    //the function being compiled is the last one
+    for(int i = funcs.Count; i-- > 0;)
+    {
+      if(funcs[i].ip == func_ip)
+        return funcs[i];
+    }
+    return null;
+  }
 
   public void Add(int func_ip, int slot_idx, string name)
   {
-    if(!_data.TryGetValue(func_ip, out var slots))
-      _data[func_ip] = slots = new Dictionary<int, string>();
-    slots[slot_idx] = name;
+    var func = Find(func_ip);
+    if(func == null)
+      funcs.Add(func = new Func { ip = func_ip });
+
+    var slot = new Slot { idx = slot_idx, name = name };
+    for(int i = 0; i < func.slots.Count; ++i)
+    {
+      if(func.slots[i].idx == slot_idx)
+      {
+        func.slots[i] = slot;
+        return;
+      }
+    }
+    func.slots.Add(slot);
   }
 
   public string TryGet(int func_ip, int slot_idx)
   {
-    if(_data.TryGetValue(func_ip, out var slots) && slots.TryGetValue(slot_idx, out var name))
-      return name;
+    var func = Find(func_ip);
+    if(func != null)
+    {
+      foreach(var slot in func.slots)
+        if(slot.idx == slot_idx)
+          return slot.name;
+    }
     return null;
   }
 
   public int TryGetSlot(int func_ip, string name)
   {
-    if(_data.TryGetValue(func_ip, out var slots))
-      foreach(var kv in slots)
-        if(kv.Value == name)
-          return kv.Key;
+    var func = Find(func_ip);
+    if(func != null)
+    {
+      foreach(var slot in func.slots)
+        if(slot.name == name)
+          return slot.idx;
+    }
     return -1;
   }
 
   //NOTE: null and an empty one are the same thing
   public static void Sync(marshall.SyncContext ctx, ref LocalVarTable v)
   {
+    var funcs = v?.funcs;
+    marshall.Marshall.Sync(ctx, ref funcs);
     if(ctx.is_read)
-    {
-      int funcs_num = ctx.reader.BeginContainer();
-      if(funcs_num > 0)
-        v = new LocalVarTable();
-      for(int i = 0; i < funcs_num; ++i)
-      {
-        int func_ip = 0;
-        ctx.reader.BeginContainer();
-        ctx.reader.ReadI32(ref func_ip);
-        int slots_num = ctx.reader.BeginContainer();
-        for(int j = 0; j < slots_num; ++j)
-        {
-          int slot_idx = 0;
-          string name = "";
-          ctx.reader.BeginContainer();
-          ctx.reader.ReadI32(ref slot_idx);
-          ctx.reader.ReadString(ref name);
-          ctx.reader.EndContainer();
-          v.Add(func_ip, slot_idx, name);
-        }
-        ctx.reader.EndContainer();
-        ctx.reader.EndContainer();
-      }
-      ctx.reader.EndContainer();
-      return;
-    }
-
-    ctx.writer.BeginContainer(v?._data.Count ?? 0);
-    if(v != null)
-    {
-      foreach(var kv in v._data)
-      {
-        ctx.writer.BeginContainer(-1);
-        ctx.writer.WriteI32(kv.Key);
-        ctx.writer.BeginContainer(kv.Value.Count);
-        foreach(var slot in kv.Value)
-        {
-          ctx.writer.BeginContainer(-1);
-          ctx.writer.WriteI32(slot.Key);
-          ctx.writer.WriteString(slot.Value);
-          ctx.writer.EndContainer();
-        }
-        ctx.writer.EndContainer();
-        ctx.writer.EndContainer();
-      }
-    }
-    ctx.writer.EndContainer();
+      v = funcs == null ? null : new LocalVarTable { funcs = funcs };
   }
 }
 
