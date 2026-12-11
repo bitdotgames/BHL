@@ -463,6 +463,7 @@ public class ValRef : IRefcounted
     {
       ++vm.vrefs_pool.miss;
       vr = new ValRef(vm);
+      vm.vrefs_pool.tracked?.Add(vr);
     }
     else
     {

@@ -206,6 +206,34 @@ Color white = Color.White()
 
 For the full working example see `example/gameplay/bindings.cs`.
 
+## Finding leaked objects
+
+Script objects are reference-counted, so objects referring to each other in a cycle are never
+released. The usual case is an object storing a callback that captures it:
+`this.btn.on_click = this.OnClick`. To find such objects, turn tracking on right after
+creating the VM and ask for a report when the scripts are expected to hold nothing:
+
+```csharp
+var vm = new VM(types, loader);
+vm.TrackLeaks();
+// ... run, stop the fibers, vm.UnloadModules() ...
+string leaks = vm.DumpLeaks(); // empty if there are none
+```
+
+```
+Leaked objects: 3
+  Panel (refs 1) held by: func ptr game:11 (captured)
+  Button (refs 1) held by: Panel.btn
+  func ptr game:11 (refs 1) held by: Button.on_click
+Cycle: Panel.btn -> Button.on_click -> func ptr game:11 (captured) -> Panel
+```
+
+`func ptr game:11` is a function pointer made in module `game` at line 11. An object that
+nothing in the report holds is still referenced from a global, a running fiber or native code.
+
+Keep tracking for development builds: it keeps every created object referenced, so memory of
+a leaked cycle, which .NET would otherwise collect, is never returned.
+
 ## Reading bindings sources without compiling them
 
 A `bindings` entry of `bhl.proj` may list C# registration sources directly. Without an explicit

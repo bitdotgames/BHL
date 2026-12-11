@@ -228,6 +228,7 @@ public class ValList : IList<Val>, IList, IRefcounted
     {
       ++vm.vlsts_pool.miss;
       lst = new ValList(vm);
+      vm.vlsts_pool.tracked?.Add(lst);
     }
     else
     {

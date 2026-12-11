@@ -732,6 +732,7 @@ public class BHL_TestBase
     var decl = ModuleDeclared.FromStream(ts, new MemoryStream(ms.GetBuffer()));
 
     var vm = new VM(ts);
+    vm.TrackLeaks();
     vm.LoadModule(new bhl.Module(decl));
     return vm;
   }
@@ -756,6 +757,7 @@ public class BHL_TestBase
 
     var loader = new ModuleLoader(ts, stream);
     var vm = new VM(ts, loader);
+    vm.TrackLeaks();
     return vm;
   }
 
@@ -769,6 +771,7 @@ public class BHL_TestBase
       await CompileFiles(files, ts_fn, use_cache: use_cache, show_bytes: show_bytes, executor: executor)
       );
     var vm = new VM(ts, loader);
+    vm.TrackLeaks();
     return vm;
   }
 
@@ -898,6 +901,9 @@ public class BHL_TestBase
 
     if(vm.last_fiber != null)
       CommonChecks(vm.last_fiber, check_frames, check_obj_nulls);
+
+    string leaks = vm.DumpLeaks();
+    Assert.True(leaks == "", leaks);
 
     Assert.Equal(0, vm.vrefs_pool.BusyCount);
     Assert.Equal(0, vm.vlsts_pool.BusyCount);

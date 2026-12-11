@@ -255,6 +255,7 @@ public class ValMap : IDictionary<Val, Val>, IRefcounted
     {
       ++vm.vmaps_pool.miss;
       map = new ValMap(vm);
+      vm.vmaps_pool.tracked?.Add(map);
     }
     else
     {

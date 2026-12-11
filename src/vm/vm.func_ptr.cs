@@ -43,6 +43,7 @@ public partial class VM : INamedResolver
       {
         ++vm.fptrs_pool.miss;
         ptr = new FuncPtr(vm);
+        vm.fptrs_pool.tracked?.Add(ptr);
       }
       else
       {
