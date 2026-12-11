@@ -5,6 +5,15 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0-beta52]
+
+### Added
+- Method pointers: `obj.Method` taken as a value is a func pointer bound to the object, which
+  it captures and keeps alive: `func void(int) hit = unit.Hit`. Virtual, interface, native and
+  coroutine methods are supported, methods with `ref` arguments are not. See `docs/oop.md`
+- A func name with several signatures used as a value gives the one of the type it is assigned
+  or passed to. It used to give the first one
+
 ## [3.0.0-beta51]
 
 ### Added
