@@ -384,6 +384,29 @@ public static class Marshall
     }
   }
 
+  //NOTE: for a list which is null when it's empty: nothing is allocated for an empty one
+  static public void Sync<T>(SyncContext ctx, ref List<T> v) where T : IMarshallable, new()
+  {
+    int size = v?.Count ?? 0;
+    if(ctx.is_read)
+    {
+      size = ctx.reader.BeginContainer();
+      v = size > 0 ? new List<T>(size) : null;
+    }
+    else
+      ctx.writer.BeginContainer(size);
+
+    for(int i = 0; i < size; ++i)
+    {
+      var tmp = ctx.is_read ? new T() : v[i];
+      Sync(ctx, ref tmp);
+      if(ctx.is_read)
+        v.Add(tmp);
+    }
+
+    EndArray(ctx, v);
+  }
+
   static public void Sync<T>(SyncContext ctx, ref T[] v) where T : IMarshallable
   {
     int size = v?.Length ?? 0;

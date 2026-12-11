@@ -110,7 +110,7 @@ public class EnumSymbolScript : EnumSymbol
         item.scope = this;
       }
     }
-    SyncAttrs(ctx);
+    marshall.Marshall.Sync(ctx, ref attrs);
   }
 }
 

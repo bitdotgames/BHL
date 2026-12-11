@@ -64,33 +64,6 @@ public abstract class Symbol : INamed, ITypeRefIndexable, marshall.IMarshallable
   //null if there are none
   public List<SymbolAttr> attrs;
 
-  protected void SyncAttrs(marshall.SyncContext ctx)
-  {
-    if(!ctx.is_read)
-    {
-      int count = attrs?.Count ?? 0;
-      ctx.writer.BeginContainer(count);
-      for(int i = 0; i < count; ++i)
-      {
-        var attr = attrs[i];
-        marshall.Marshall.Sync(ctx, ref attr);
-      }
-      ctx.writer.EndContainer();
-      return;
-    }
-
-    int size = ctx.reader.BeginContainer();
-    if(size > 0)
-      attrs = new List<SymbolAttr>(size);
-    for(int i = 0; i < size; ++i)
-    {
-      var attr = new SymbolAttr();
-      marshall.Marshall.Sync(ctx, ref attr);
-      attrs.Add(attr);
-    }
-    ctx.reader.EndContainer();
-  }
-
   public Symbol(Origin origin, string name)
   {
     this.origin = origin;

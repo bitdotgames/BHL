@@ -157,7 +157,7 @@ public class InterfaceSymbolScript : InterfaceSymbol
     marshall.Marshall.Sync(ctx, ref name);
     marshall.Marshall.Sync(ctx, ref inherits);
     marshall.Marshall.Sync(ctx, ref members);
-    SyncAttrs(ctx);
+    marshall.Marshall.Sync(ctx, ref attrs);
   }
 }
 

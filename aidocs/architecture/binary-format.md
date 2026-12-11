@@ -129,8 +129,9 @@ attrs      = array [ record { str name, array args [ constant record ] } ]
 
 Class ids are the `CLASS_ID` constants, resolved by `SymbolFactory`
 (`src/vm/symbol/factory.cs`). Native symbols are not persisted at all. Attributes
-(`Symbol.attrs`, see `docs/csharp-bindings.md`) are written by `Symbol.SyncAttrs` with the
-symbol they are on; an empty list costs one byte.
+(`Symbol.attrs`, see `docs/csharp-bindings.md`) are written with the symbol they are on by the
+`Marshall.Sync(ctx, ref List<T>)` overload, which reads an empty list back as `null`; an
+empty list costs one byte.
 
 ## When to bump `FORMAT_VERSION`
 

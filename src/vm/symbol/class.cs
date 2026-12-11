@@ -480,7 +480,7 @@ public class ClassSymbolScript : ClassSymbol
     marshall.Marshall.SyncTypeRef(ctx, ref _super_class);
     marshall.Marshall.Sync(ctx, ref members);
     marshall.Marshall.Sync(ctx, ref implements);
-    SyncAttrs(ctx);
+    marshall.Marshall.Sync(ctx, ref attrs);
   }
 }
 

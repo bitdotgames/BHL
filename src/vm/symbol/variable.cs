@@ -70,7 +70,7 @@ public class VariableSymbol : Symbol, ITyped, IScopeIndexed
     marshall.Marshall.Sync(ctx, ref name);
     marshall.Marshall.SyncTypeRef(ctx, ref type);
     marshall.Marshall.Sync(ctx, ref _scope_idx);
-    SyncAttrs(ctx);
+    marshall.Marshall.Sync(ctx, ref attrs);
   }
 
   public override string ToString()
