@@ -522,6 +522,14 @@ public class ClassSymbolNative : ClassSymbol, INativeType
   //      null exec: a default is made outside execution (an instance's fields, a hot reload)
   public VM.ClassCreator default_init;
 
+  //NOTE: runs after 'creator': the callback pops its arguments and leaves the instance on the stack
+  public FuncSymbolNative DefineCtor(FuncSymbolNative.Cb cb, params FuncArgSymbol[] args)
+  {
+    var ctor = new FuncSymbolNative(origin, CTOR_NAME, new ProxyType(this), cb, args);
+    Define(ctor);
+    return ctor;
+  }
+
   public ClassSymbolNative(
     Origin origin,
     string name,

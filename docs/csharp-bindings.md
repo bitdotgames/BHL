@@ -99,6 +99,32 @@ cl.Define(new FuncSymbolNative(new Origin(), "Lerp", Types.Void,
 ));
 ```
 
+### Constructors with arguments
+
+`new Color` and `Color c = {}` only need the creator delegate. To accept arguments, as in
+`new Color(1, 0.5)`, add constructors with `DefineCtor`. The creator still runs first, then the
+constructor picked by the arguments: it pops them and leaves the instance on the stack.
+
+```csharp
+cl.DefineCtor(
+    delegate(VM.ExecState exec, FuncArgsInfo args_info)
+    {
+        float g   = (float)exec.stack.PopFast().num; // arguments are popped in reverse order
+        float r   = (float)exec.stack.PopFast().num;
+        var color = (Color)exec.stack.Peek().obj;    // the instance stays on the stack
+        color.r = r;
+        color.g = g;
+        return null;
+    },
+    new FuncArgSymbol("r", Types.Float),
+    new FuncArgSymbol("g", Types.Float)
+);
+```
+
+Several constructors may be defined as long as their arguments differ. Once a class has any,
+`new Color` without arguments needs one that takes none, the same as for a
+[script class](oop.md#constructors).
+
 ### Static methods
 
 Static methods do not access `self`:

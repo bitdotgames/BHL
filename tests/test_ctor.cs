@@ -234,6 +234,70 @@ public class TestCtor : BHL_TestBase
     CommonChecks(vm);
   }
 
+  class Color
+  {
+    public double r, g;
+  }
+
+  static void BindColor(Types ts)
+  {
+    var cl = new ClassSymbolNative(new Origin(), "Color",
+      delegate(VM.ExecState exec, ref Val v, IType type) { v.SetObj(new Color(), type); }
+    );
+    cl.Define(new FieldSymbol(new Origin(), "r", ts.T("float"),
+      delegate(VM.ExecState exec, Val ctx, ref Val v, FieldSymbol fld) { v.SetFlt(((Color)ctx.obj).r); },
+      delegate(VM.ExecState exec, ref Val ctx, Val v, FieldSymbol fld) { ((Color)ctx.obj).r = v.num; }
+    ));
+    cl.Define(new FieldSymbol(new Origin(), "g", ts.T("float"),
+      delegate(VM.ExecState exec, Val ctx, ref Val v, FieldSymbol fld) { v.SetFlt(((Color)ctx.obj).g); },
+      delegate(VM.ExecState exec, ref Val ctx, Val v, FieldSymbol fld) { ((Color)ctx.obj).g = v.num; }
+    ));
+    cl.DefineCtor(
+      delegate(VM.ExecState exec, FuncArgsInfo args_info)
+      {
+        var g = exec.stack.PopRelease().num;
+        var r = exec.stack.PopRelease().num;
+        var self = (Color)exec.stack.Peek().obj;
+        self.r = r;
+        self.g = g;
+        return null;
+      },
+      new FuncArgSymbol("r", ts.T("float")),
+      new FuncArgSymbol("g", ts.T("float"))
+    );
+    cl.DefineCtor(
+      delegate(VM.ExecState exec, FuncArgsInfo args_info)
+      {
+        var gray = exec.stack.PopRelease().num;
+        ((Color)exec.stack.Peek().obj).r = gray * 10;
+        return null;
+      },
+      new FuncArgSymbol("gray", ts.T("int"))
+    );
+    cl.Setup();
+    ts.ns.Define(cl);
+  }
+
+  [Fact]
+  public void TestNativeCtors()
+  {
+    string bhl = @"
+    func float test() {
+      var a = new Color(1, 2)
+      var b = new Color(3)
+      var c = new Color(g: 5, r: 4) {r: 100}
+      return a.r + a.g + b.r + c.r + c.g
+    }
+    ";
+
+    var vm = MakeVM(bhl, BindColor);
+    Assert.Equal(1 + 2 + 30 + 100 + 5, Execute(vm, "test").Stack.Pop().num);
+    CommonChecks(vm);
+
+    AssertError<Exception>(delegate() { Compile("func test() { var c = new Color }", BindColor); },
+      "type 'Color' has no constructor without arguments");
+  }
+
   void Bad(string body, string msg)
   {
     AssertError<Exception>(delegate() { Compile(body); }, msg);

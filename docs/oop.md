@@ -147,6 +147,8 @@ class Boss : Unit {
 
 A method named like its class but declared *with* a return type is an ordinary method.
 
+A class bound from C# can have constructors too, see [C# bindings](csharp-bindings.md#constructors-with-arguments).
+
 ### Base Class Access
 
 In derived classes, you can use the `base` keyword to access members of the base class:

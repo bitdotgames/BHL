@@ -674,7 +674,7 @@ public partial class ANTLR_Processor
     {
       var res = new List<FuncSymbol>();
       foreach(var s in cl.members.FindAll(ClassSymbol.CTOR_NAME))
-        if(s is FuncSymbolScript fs)
+        if(s is FuncSymbol fs)
           res.Add(fs);
       if(res.Count > 0)
         return res;
