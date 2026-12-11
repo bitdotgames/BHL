@@ -210,6 +210,21 @@ public class TestAttrs : BHL_TestBase
   }
 
   [Fact]
+  public void TestUnknownTrailingSectionIsNotAttrs()
+  {
+    var ms = new MemoryStream();
+    Compile("func test() {}", BindAttrs).ToStream(ms, leave_open: true);
+    //what the attributes looked like before they got a marker: a bare count
+    ms.Write(BitConverter.GetBytes(1));
+    ms.Write(BitConverter.GetBytes(12345));
+
+    var ts = new Types();
+    BindAttrs(ts);
+    var m = ModuleDeclared.FromStream(ts, new MemoryStream(ms.ToArray()));
+    Assert.Null(m.ns.Resolve("test").attrs);
+  }
+
+  [Fact]
   public void TestUnknownAttr()
   {
     string bhl = @"

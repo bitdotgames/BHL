@@ -173,6 +173,8 @@ public class ModuleDeclared : INamedResolver
   }
 
   public const uint STREAM_VERSION = 2;
+  //'ATTR'
+  const uint ATTRS_MARKER = 0x52545441;
 
   public void ToStream(Stream dst, bool leave_open = false)
   {
@@ -236,6 +238,7 @@ public class ModuleDeclared : INamedResolver
       CollectAttrs(ns.members, "", attrs);
       if(attrs.Count > 0)
       {
+        w.Write(ATTRS_MARKER);
         w.Write(attrs.Count);
         foreach(var item in attrs)
         {
@@ -348,8 +351,8 @@ public class ModuleDeclared : INamedResolver
           local_var_table = LocalVarTable.Read(r);
       }
 
-      //NOTE: a stream may be zero padded past the module's end, which reads as no attributes
-      if(r.BaseStream.Length - r.BaseStream.Position >= sizeof(int))
+      //NOTE: zero padding or an unknown section past the module's end reads as no attributes
+      if(r.BaseStream.Length - r.BaseStream.Position >= sizeof(uint) && r.ReadUInt32() == ATTRS_MARKER)
       {
         int attrs_len = r.ReadInt32();
         attrs = new List<(string, int, List<SymbolAttr>)>(attrs_len);
