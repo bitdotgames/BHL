@@ -228,3 +228,11 @@ Added the drm `BHL_OPCODE_STATS` breakdown and its conclusion (glue workload, no
 ## [2026-12-08] ingest | Time profile of drm
 
 Added the drm `BHL_PROFILER` breakdown (79% of script-side time is inside natives) to `architecture/interpreter-perf-fib.md`.
+
+## [2026-12-11] ingest | Binary format, version 3
+
+New page `architecture/binary-format.md`: the bundle and module layouts after the format
+rework (`1e671d51`), the "append a field to a counted record" rule, the table of what needs
+a `FORMAT_VERSION` bump, and the gotchas (seekable writer, `BeginJump` for nested reads,
+append only). Also records what was considered and dropped: trailing sections, a critical
+flag, a minor version, and a per-module runtime level.
