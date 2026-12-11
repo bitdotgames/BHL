@@ -225,6 +225,27 @@ public class TestAttrs : BHL_TestBase
   }
 
   [Fact]
+  public void TestUnknownSectionBeforeAttrsIsSkipped()
+  {
+    var plain = new MemoryStream();
+    Compile("func test() {}", BindAttrs).ToStream(plain, leave_open: true);
+    var with_attr = new MemoryStream();
+    Compile("@export func test() {}", BindAttrs).ToStream(with_attr, leave_open: true);
+
+    var ms = new MemoryStream();
+    ms.Write(plain.ToArray());
+    ms.Write(BitConverter.GetBytes(0x12345678));
+    ms.Write(BitConverter.GetBytes(3));
+    ms.Write(new byte[] { 1, 2, 3 });
+    ms.Write(with_attr.ToArray().AsSpan((int)plain.Length));
+
+    var ts = new Types();
+    BindAttrs(ts);
+    var m = ModuleDeclared.FromStream(ts, new MemoryStream(ms.ToArray()));
+    Assert.Equal("export", m.ns.Resolve("test").attrs[0].name);
+  }
+
+  [Fact]
   public void TestUnknownAttr()
   {
     string bhl = @"

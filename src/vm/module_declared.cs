@@ -173,6 +173,7 @@ public class ModuleDeclared : INamedResolver
   }
 
   public const uint STREAM_VERSION = 2;
+  //NOTE: trailing sections are optional: marker, byte length, payload. Unknown ones are skipped
   //'ATTR'
   const uint ATTRS_MARKER = 0x52545441;
 
@@ -233,26 +234,31 @@ public class ModuleDeclared : INamedResolver
       if(has_local_var_table)
         compiled.local_var_table.Write(w);
 
-      //NOTE: trailing and optional: readers which don't know about it stop before it
       var attrs = new List<(string scope, int idx, List<SymbolAttr> attrs)>();
       CollectAttrs(ns.members, "", attrs);
       if(attrs.Count > 0)
       {
-        w.Write(ATTRS_MARKER);
-        w.Write(attrs.Count);
-        foreach(var item in attrs)
+        var section = new MemoryStream();
+        using(var sw = new BinaryWriter(section, System.Text.Encoding.UTF8, true))
         {
-          w.Write(item.scope);
-          w.Write(item.idx);
-          w.Write(item.attrs.Count);
-          foreach(var attr in item.attrs)
+          sw.Write(attrs.Count);
+          foreach(var item in attrs)
           {
-            w.Write(attr.name);
-            w.Write(attr.args.Length);
-            foreach(var arg in attr.args)
-              WriteConst(w, arg);
+            sw.Write(item.scope);
+            sw.Write(item.idx);
+            sw.Write(item.attrs.Count);
+            foreach(var attr in item.attrs)
+            {
+              sw.Write(attr.name);
+              sw.Write(attr.args.Length);
+              foreach(var arg in attr.args)
+                WriteConst(sw, arg);
+            }
           }
         }
+        w.Write(ATTRS_MARKER);
+        w.Write((int)section.Length);
+        w.Write(section.GetBuffer(), 0, (int)section.Length);
       }
     }
   }
@@ -351,9 +357,20 @@ public class ModuleDeclared : INamedResolver
           local_var_table = LocalVarTable.Read(r);
       }
 
-      //NOTE: zero padding or an unknown section past the module's end reads as no attributes
-      if(r.BaseStream.Length - r.BaseStream.Position >= sizeof(uint) && r.ReadUInt32() == ATTRS_MARKER)
+      while(r.BaseStream.Length - r.BaseStream.Position >= 2 * sizeof(int))
       {
+        uint marker = r.ReadUInt32();
+        int section_len = r.ReadInt32();
+        long section_end = r.BaseStream.Position + section_len;
+        //NOTE: zero padding or junk past the module's end
+        if(marker == 0 || section_len < 0 || section_end > r.BaseStream.Length)
+          break;
+        if(marker != ATTRS_MARKER)
+        {
+          r.BaseStream.Position = section_end;
+          continue;
+        }
+
         int attrs_len = r.ReadInt32();
         attrs = new List<(string, int, List<SymbolAttr>)>(attrs_len);
         for(int i = 0; i < attrs_len; ++i)
@@ -371,6 +388,7 @@ public class ModuleDeclared : INamedResolver
           }
           attrs.Add((scope, idx, symb_attrs));
         }
+        r.BaseStream.Position = section_end;
       }
     }
 
