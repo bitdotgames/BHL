@@ -48,7 +48,7 @@ public class TextDocumentDefinitionHandler : DefinitionHandlerBase
 
     if(document != null)
     {
-      var symb = document.FindSymbol(request.Position);
+      var symb = document.FindDefinitionSymbol(request.Position);
       if(symb != null)
       {
         return new LocationOrLocationLinks(

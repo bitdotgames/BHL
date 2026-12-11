@@ -1406,7 +1406,7 @@ public class Workspace
   {
     if(scope is IEnumerable<Symbol> ies)
       foreach(var sym in ies)
-        if(static_only ? sym.IsStatic() : !sym.IsStatic())
+        if((static_only ? sym.IsStatic() : !sym.IsStatic()) && sym.name != ClassSymbol.CTOR_NAME)
           AddCompletionItem(items, seen, sym, sym.name, import_edits);
   }
 

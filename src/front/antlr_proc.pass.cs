@@ -735,7 +735,11 @@ public partial class ANTLR_Processor
       AddError(ctx, "type '" + type.GetName() + "' has no constructor without arguments");
       return;
     }
-    PeekAST().AddChild(PickOverload(ctors, cargs, is_method: true, ctx.Start.Line));
+    var call = PickOverload(ctors, cargs, is_method: true, ctx.Start.Line);
+    //NOTE: the type's name stays a reference to the class, go-to-definition looks here
+    if(cargs != null)
+      LSP_SetSymbol(cargs, call.symbol);
+    PeekAST().AddChild(call);
   }
 
   //NOTE: cargs is null for the call a constructor makes when it has no 'base(..)' of its own
@@ -757,7 +761,10 @@ public partial class ANTLR_Processor
     }
 
     PeekAST().AddChild(new AST_VarRead(ctx.Start.Line, ctor.Resolve("this")));
-    PeekAST().AddChild(PickOverload(ctors, cargs, is_method: true, ctx.Start.Line));
+    var call = PickOverload(ctors, cargs, is_method: true, ctx.Start.Line);
+    if(cargs != null)
+      LSP_SetSymbol(cargs, call.symbol);
+    PeekAST().AddChild(call);
 
     if(cargs == null)
       PeekAST().AddChild(new AST_PopValue());

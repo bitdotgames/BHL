@@ -71,4 +71,26 @@ public class TestLSPCtor : TestLSPShared, IDisposable
     Assert.Equal("func Unit(int hp,string name)", result.Signatures.First().Label);
     Assert.Equal(1, result.ActiveParameter);
   }
+
+  [Fact]
+  public async Task go_to_definition_leads_to_picked_ctor()
+  {
+    await SendInit(srv);
+
+    Assert.Equal(4, (await GoToDefinition(srv, uri, "nit(42) //use1")).First().Location.Range.Start.Line);
+    Assert.Equal(8, (await GoToDefinition(srv, uri, "nit(\"a\") //use2")).First().Location.Range.Start.Line);
+    Assert.Equal(4, (await GoToDefinition(srv, uri, "ase(1000)")).First().Location.Range.Start.Line);
+    //no (..), so it's the class
+    Assert.Equal(14, (await GoToDefinition(srv, uri, "oss //use3")).First().Location.Range.Start.Line);
+  }
+
+  [Fact]
+  public async Task ctor_is_not_a_member_in_completions()
+  {
+    await SendInit(srv);
+
+    var labels = (await GetMemberCompletionsInDoc(srv, uri, " u.")).Items.Select(i => i.Label).ToList();
+    Assert.Contains("Get", labels);
+    Assert.DoesNotContain("new", labels);
+  }
 }

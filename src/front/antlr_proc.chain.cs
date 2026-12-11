@@ -167,7 +167,10 @@ public partial class ANTLR_Processor
         if(_chain.ctx != _proc.base_ctor_call)
           _proc.AddError(_curr_name, "base(..) is only allowed as the first statement of a constructor");
         else
+        {
           _proc.AddBaseCtorCall(_chain.ctx, ctor_args);
+          _proc.LSP_SetSymbol(_curr_name, _proc.FindAnnotated(ctor_args)?.lsp_symbol);
+        }
         ++_offset;
         _curr_name = null;
         return;

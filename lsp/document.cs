@@ -80,6 +80,21 @@ public class BHLDocument
     return annotated.lsp_symbol;
   }
 
+  //NOTE: on the class in 'new Foo(..)' it is the constructor that was picked
+  public Symbol FindDefinitionSymbol(Position pos)
+  {
+    var symb = FindSymbol(pos);
+    if(symb is ClassSymbol)
+    {
+      IParseTree node = FindTerminalNode(pos.Line, pos.Character);
+      for(int i = 0; i < 4 && node != null && !(node is bhlParser.NewExpContext); ++i)
+        node = node.Parent;
+      if(node is bhlParser.NewExpContext ne && ne.callArgs() != null)
+        symb = Processed.FindAnnotated(ne.callArgs())?.lsp_symbol ?? symb;
+    }
+    return symb;
+  }
+
   public static void GetTerminalNodes(IParseTree tree, List<TerminalNodeImpl> nodes)
   {
     //Log.Logger.Debug("TREE " + tree.GetType().Name + " " + tree.GetText());
