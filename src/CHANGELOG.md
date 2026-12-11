@@ -5,6 +5,27 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0-beta50]
+
+### Added
+- Constructors: a method named like its class and declared without a return type, called with
+  `new Foo(..)`. Overloads, default and named arguments work as for any call, `new Foo(..) {..}`
+  runs the constructor first. See `docs/oop.md`
+- `base(..)` as the first statement of a constructor calls a constructor of the base class, the
+  one without arguments is called automatically. A class declaring no constructors is created
+  by its base's
+- `ClassSymbolNative.DefineCtor` gives a class bound from C# constructors with arguments, also
+  in bindings read from sources. See `docs/csharp-bindings.md`
+- LSP: signature help after `new Foo(`, go-to-definition leads to the constructor picked, a
+  constructor's name is renamed together with its class
+
+### Changed
+- **Breaking:** `func Foo() {..}` inside `class Foo` used to be a void method callable as
+  `f.Foo()`, now it is a constructor. With a return type it is still an ordinary method
+- **Breaking:** a class with constructors but none without arguments can't be created with
+  `new Foo` or `{..}`
+- The table of local variables is kept the way it is stored, lookups by a debugger scan it
+
 ## [3.0.0-beta49]
 
 ### Changed
