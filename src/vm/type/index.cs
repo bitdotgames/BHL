@@ -144,14 +144,7 @@ public class TypeSet<T> : IMarshallable where T : class, IType
 
   public void Sync(SyncContext ctx)
   {
-    if(ctx.is_read && list == null)
-      list = new List<ProxyType>();
-
-    Marshall.SyncTypeRefs(ctx, list);
-
-    //let's not occupy memory if it's not really required
-    if(ctx.is_read && list.Count == 0)
-      list = null;
+    Marshall.SyncTypeRefs(ctx, ref list);
   }
 }
 

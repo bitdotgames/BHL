@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using System.Collections;
 using System.Collections.Generic;
@@ -118,6 +119,23 @@ public static class Marshall
     else
     {
       int size = v == null ? 0 : v.Count;
+      ctx.writer.BeginContainer(size);
+      return size;
+    }
+  }
+
+  //NOTE: for a list which is null when it's empty: nothing is allocated for an empty one
+  static int BeginArray<T>(SyncContext ctx, ref List<T> v)
+  {
+    if(ctx.is_read)
+    {
+      int size = ctx.reader.BeginContainer();
+      v = size > 0 ? new List<T>(size) : null;
+      return size;
+    }
+    else
+    {
+      int size = v?.Count ?? 0;
       ctx.writer.BeginContainer(size);
       return size;
     }
@@ -384,18 +402,9 @@ public static class Marshall
     }
   }
 
-  //NOTE: for a list which is null when it's empty: nothing is allocated for an empty one
   static public void Sync<T>(SyncContext ctx, ref List<T> v) where T : IMarshallable, new()
   {
-    int size = v?.Count ?? 0;
-    if(ctx.is_read)
-    {
-      size = ctx.reader.BeginContainer();
-      v = size > 0 ? new List<T>(size) : null;
-    }
-    else
-      ctx.writer.BeginContainer(size);
-
+    int size = BeginArray(ctx, ref v);
     for(int i = 0; i < size; ++i)
     {
       var tmp = ctx.is_read ? new T() : v[i];
@@ -413,7 +422,7 @@ public static class Marshall
     if(ctx.is_read)
     {
       size = ctx.reader.BeginContainer();
-      v = new T[size];
+      v = size > 0 ? new T[size] : Array.Empty<T>();
     }
     else
       ctx.writer.BeginContainer(size);
@@ -466,6 +475,20 @@ public static class Marshall
   static public void SyncTypeRefs(SyncContext ctx, List<ProxyType> v)
   {
     int size = BeginArray(ctx, v);
+    for(int i = 0; i < size; ++i)
+    {
+      var tmp = ctx.is_read ? new ProxyType() : v[i];
+      SyncTypeRef(ctx, ref tmp);
+      if(ctx.is_read)
+        v.Add(tmp);
+    }
+
+    EndArray(ctx, v);
+  }
+
+  static public void SyncTypeRefs(SyncContext ctx, ref List<ProxyType> v)
+  {
+    int size = BeginArray(ctx, ref v);
     for(int i = 0; i < size; ++i)
     {
       var tmp = ctx.is_read ? new ProxyType() : v[i];
