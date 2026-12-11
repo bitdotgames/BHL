@@ -33,6 +33,33 @@ public class TestMarshall : BHL_TestBase
     }
   }
 
+  class Shape : IMarshallable
+  {
+    public int x;
+
+    public virtual void Sync(SyncContext ctx)
+    {
+      Marshall.Sync(ctx, ref x);
+    }
+  }
+
+  class Circle : Shape
+  {
+  }
+
+  [Fact]
+  public void TestDerivedObjectCantBeWrittenAsItsBase()
+  {
+    var ctx = SyncContext.NewWriter(new MsgPackDataWriter(new MemoryStream()));
+
+    var shape = new Shape();
+    Marshall.Sync(ctx, ref shape);
+
+    Shape circle = new Circle();
+    var e = Assert.Throws<Error>(() => Marshall.Sync(ctx, ref circle));
+    Assert.Equal(ErrorCode.TYPE_MISMATCH, e.code);
+  }
+
   [Fact]
   public void TestFieldsFromNewerVersionAreSkipped()
   {
