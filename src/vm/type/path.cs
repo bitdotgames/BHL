@@ -44,10 +44,15 @@ public struct NamePath : IEnumerable<string>, IEquatable<NamePath>, IMarshallabl
     return Count == 1 ? this[0] : string.Join('.', this);
   }
 
+  //NOTE: an array of names
   public void Sync(SyncContext ctx)
   {
     int count = Count;
-    Marshall.Sync(ctx, ref count);
+    if(ctx.is_read)
+      count = ctx.reader.BeginContainer();
+    else
+      ctx.writer.BeginContainer(count);
+
     for(int i = 0; i < count; ++i)
     {
       string item = ctx.is_read ? "" : this[i];
@@ -55,6 +60,11 @@ public struct NamePath : IEnumerable<string>, IEquatable<NamePath>, IMarshallabl
       if(ctx.is_read)
         Add(item);
     }
+
+    if(ctx.is_read)
+      ctx.reader.EndContainer();
+    else
+      ctx.writer.EndContainer();
   }
 
   public override bool Equals(object o)

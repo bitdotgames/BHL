@@ -1,7 +1,8 @@
 # Binary format of compiled files (version 3)
 
 Describes the `.bhc` bundle and the module stream inside it, as of format version 3
-(2026-12-11, first released in `v3.0.0-beta48`). Answers "how is X stored", "can I add a
+(2026-12-11). `v3.0.0-beta48` wrote an earlier form of format 3 under the same number and
+is not compatible with what is described here. Answers "how is X stored", "can I add a
 field without breaking old runtimes" and "do I need to bump the version". On any conflict
 the code wins; re-verify before acting.
 
@@ -94,7 +95,9 @@ record  module {
   i32    local_gvars_num
   array  line_ips  [ i32 ]          // line table, two parallel arrays
   array  line_nums [ i32 ]
-  raw    local_var_table            // empty without debug info
+  array  local_var_table [          // empty without debug info
+    record { i32 func_ip, array slots [ record { i32 slot, str name } ] }
+  ]
 }
 ```
 
@@ -102,8 +105,8 @@ Debug information:
 
 - The line table is always written: runtime error traces need it.
 - `local_var_table` is filled only when `CompileConf.add_debug_info` is on; otherwise it is
-  an empty raw block (the single byte `a0`) and reads back as `null`. Inside it is still
-  plain `BinaryWriter` data (`LocalVarTable.Write` in `src/vm/compiled.cs`).
+  an empty array (the single byte `90`) and reads back as `null` (`LocalVarTable.Sync` in
+  `src/vm/compiled.cs`).
 - Both are inline, so debug info can't be stripped from a compiled file and is always read
   on load.
 
@@ -114,7 +117,7 @@ Debug information:
 
 ```
 object     = record { u32 class_id, ...fields of that class }
-null       = record { u32 0xFFFFFFFF }
+null       = record { }              // no fields, one byte
 
 namespace  { name, members, indirectness }
 function   { name, attribs, signature, scope_idx, members,
@@ -124,7 +127,7 @@ interface  { name, inherits, members, attrs }
 enum       { name, members, attrs }
 variable   { name, type (type ref), scope_idx, attrs, ...fields of the subclass }
 
-type ref   = record { bool is_ephemeral, object | path }
+type ref   = record { bool is_ephemeral, object | array path [ str ] }
 attrs      = array [ record { str name, array args [ constant record ] } ]
 ```
 
@@ -187,9 +190,9 @@ Measured on a synthetic 3000-module project (one run, not a benchmark suite):
 
 | `module_fmt` | Version 2 | Version 3 |
 |---|---|---|
-| `FMT_BIN` | 5.10 MB | 3.28 MB |
-| `FMT_LZ4` | 2.81 MB | 2.59 MB |
-| `FMT_LZ4_CHUNKED` | 339 KB | 308 KB |
+| `FMT_BIN` | 5.10 MB | 3.20 MB |
+| `FMT_LZ4` | 2.81 MB | 2.55 MB |
+| `FMT_LZ4_CHUNKED` | 339 KB | 307 KB |
 
 Most of the uncompressed drop is three buffers per module (type refs, symbols, constants)
 that used to be written at their allocated capacity. Loading all 3000 modules took the

@@ -32,33 +32,57 @@ public class LocalVarTable
     return -1;
   }
 
-  public void Write(System.IO.BinaryWriter w)
+  //NOTE: null and an empty one are the same thing
+  public static void Sync(marshall.SyncContext ctx, ref LocalVarTable v)
   {
-    w.Write(_data.Count);
-    foreach(var kv in _data)
+    if(ctx.is_read)
     {
-      w.Write(kv.Key);
-      w.Write(kv.Value.Count);
-      foreach(var slot in kv.Value)
+      int funcs_num = ctx.reader.BeginContainer();
+      if(funcs_num > 0)
+        v = new LocalVarTable();
+      for(int i = 0; i < funcs_num; ++i)
       {
-        w.Write(slot.Key);
-        w.Write(slot.Value);
+        int func_ip = 0;
+        ctx.reader.BeginContainer();
+        ctx.reader.ReadI32(ref func_ip);
+        int slots_num = ctx.reader.BeginContainer();
+        for(int j = 0; j < slots_num; ++j)
+        {
+          int slot_idx = 0;
+          string name = "";
+          ctx.reader.BeginContainer();
+          ctx.reader.ReadI32(ref slot_idx);
+          ctx.reader.ReadString(ref name);
+          ctx.reader.EndContainer();
+          v.Add(func_ip, slot_idx, name);
+        }
+        ctx.reader.EndContainer();
+        ctx.reader.EndContainer();
+      }
+      ctx.reader.EndContainer();
+      return;
+    }
+
+    ctx.writer.BeginContainer(v?._data.Count ?? 0);
+    if(v != null)
+    {
+      foreach(var kv in v._data)
+      {
+        ctx.writer.BeginContainer(-1);
+        ctx.writer.WriteI32(kv.Key);
+        ctx.writer.BeginContainer(kv.Value.Count);
+        foreach(var slot in kv.Value)
+        {
+          ctx.writer.BeginContainer(-1);
+          ctx.writer.WriteI32(slot.Key);
+          ctx.writer.WriteString(slot.Value);
+          ctx.writer.EndContainer();
+        }
+        ctx.writer.EndContainer();
+        ctx.writer.EndContainer();
       }
     }
-  }
-
-  public static LocalVarTable Read(System.IO.BinaryReader r)
-  {
-    var t = new LocalVarTable();
-    int func_count = r.ReadInt32();
-    for(int i = 0; i < func_count; ++i)
-    {
-      int func_ip = r.ReadInt32();
-      int slot_count = r.ReadInt32();
-      for(int j = 0; j < slot_count; ++j)
-        t.Add(func_ip, r.ReadInt32(), r.ReadString());
-    }
-    return t;
+    ctx.writer.EndContainer();
   }
 }
 

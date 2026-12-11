@@ -141,7 +141,7 @@ public class TestMarshall : BHL_TestBase
   {
     var bytes = ModuleBytes(out int fields).ToList();
     //the last field is the empty table of local variables
-    Assert.Equal(0xa0, bytes[bytes.Count - 1]);
+    Assert.Equal(0x90, bytes[bytes.Count - 1]);
     bytes[3] = (byte)(fields - 1);
     bytes.RemoveAt(bytes.Count - 1);
 

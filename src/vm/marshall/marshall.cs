@@ -353,7 +353,7 @@ public static class Marshall
   {
     if(ctx.is_read)
     {
-      //NOTE: no data at all for it reads as null
+      //NOTE: stays as it is if there's no class id, which is how null is stored
       uint clid = 0xFFFFFFFF;
       ctx.reader.BeginContainer();
       ctx.reader.ReadU32(ref clid);
@@ -376,14 +376,13 @@ public static class Marshall
     }
     else
     {
-      int fields_num = v == null ? 0 : -1 /*unspecified*/;
-      //class id
-      if(fields_num != -1)
-        ++fields_num;
-      ctx.writer.BeginContainer(fields_num);
-      ctx.writer.WriteU32(v == null ? 0xFFFFFFFF : v.ClassId());
+      //null is an empty one
+      ctx.writer.BeginContainer(v == null ? 0 : -1 /*unspecified*/);
       if(v != null)
+      {
+        ctx.writer.WriteU32(v.ClassId());
         v.Sync(ctx);
+      }
       ctx.writer.EndContainer();
     }
   }

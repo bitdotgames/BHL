@@ -197,7 +197,7 @@ public class ModuleDeclared : INamedResolver
     public List<int> line_ips;
     public List<int> line_nums;
     //null without debug info
-    public byte[] local_var_table;
+    public LocalVarTable local_var_table;
 
     public void Sync(SyncContext ctx)
     {
@@ -215,7 +215,7 @@ public class ModuleDeclared : INamedResolver
       Marshall.Sync(ctx, ref local_gvars_num);
       Marshall.Sync(ctx, line_ips);
       Marshall.Sync(ctx, line_nums);
-      Marshall.SyncRaw(ctx, ref local_var_table);
+      LocalVarTable.Sync(ctx, ref local_var_table);
     }
   }
 
@@ -236,17 +236,10 @@ public class ModuleDeclared : INamedResolver
       local_gvars_num = local_gvars_num,
       line_ips = compiled.ip2src_line.ips,
       line_nums = compiled.ip2src_line.lines,
+      local_var_table = compiled.local_var_table,
     };
     stored.type_refs = Marshall.WriteTypeRefs(compiled.type_refs, out stored.type_ref_offsets);
     stored.symbols = Marshall.Obj2Bytes(ns, compiled.type_refs);
-
-    if(compiled.local_var_table != null)
-    {
-      var ms = new MemoryStream();
-      using(var bw = new BinaryWriter(ms, System.Text.Encoding.UTF8, true))
-        compiled.local_var_table.Write(bw);
-      stored.local_var_table = ms.ToArray();
-    }
 
     var w = new MsgPackDataWriter(dst);
     w.WriteU8(FORMAT_VERSION);
@@ -273,8 +266,6 @@ public class ModuleDeclared : INamedResolver
 
     var type_refs = new TypeRefIndex();
     var ip2src_line = new Ip2SrcLine();
-    LocalVarTable local_var_table = null;
-
     var stored = new Stored
     {
       name = "",
@@ -297,12 +288,6 @@ public class ModuleDeclared : INamedResolver
 
     module.name = stored.name;
     module.file_path = stored.file_path;
-
-    if(stored.local_var_table != null)
-    {
-      using(var br = new BinaryReader(new MemoryStream(stored.local_var_table), System.Text.Encoding.UTF8))
-        local_var_table = LocalVarTable.Read(br);
-    }
 
     var reader = new MsgPackDataReader(new MemoryStream(stored.symbols));
     var ctx = SyncContext.NewReader(reader);
@@ -333,7 +318,7 @@ public class ModuleDeclared : INamedResolver
       stored.bytecode,
       ip2src_line
     );
-    compiled.local_var_table = local_var_table;
+    compiled.local_var_table = stored.local_var_table;
 
     module.InitWithCompiled(compiled);
     module.AssignId();

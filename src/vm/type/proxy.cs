@@ -138,7 +138,7 @@ public class ProxyType : IMarshallable, IEquatable<ProxyType>
         SetResolved((IType)eph);
     }
     else
-      marshall.Marshall.Sync(ctx, ref path);
+      path.Sync(ctx);
   }
 
   public override string ToString()
