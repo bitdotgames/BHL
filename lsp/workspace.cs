@@ -906,6 +906,10 @@ public class Workspace
             ?? FindSymbolInAllModules(path2proc, document.Processed.types, name_tok);
     }
 
+    //'new Foo(' is a call of a constructor
+    if(sym is ClassSymbol cls && name_idx >= 1 && tokens[name_idx - 1].GetText() == "new")
+      sym = cls.Resolve(ClassSymbol.CTOR_NAME);
+
     if(sym is not FuncSymbol func_sym)
       return null;
 
@@ -933,7 +937,10 @@ public class Workspace
     // Build the label string the same way FuncSymbol.ToString() does, but using
     // the correct arg names (via GetArg) rather than members[i] directly.
     string coro = func_sym.signature.attribs.HasFlag(FuncSignatureAttrib.Coro) ? "coro " : "";
-    string label = $"{coro}func {func_sym.signature.return_type} {func_sym.name}({string.Join(",", param_labels)})";
+    string name = func_sym.name == ClassSymbol.CTOR_NAME && func_sym.scope is ClassSymbol
+      ? func_sym.signature.return_type.ToString()
+      : func_sym.signature.return_type + " " + func_sym.name;
+    string label = $"{coro}func {name}({string.Join(",", param_labels)})";
 
     var sig = new SignatureInformation
     {

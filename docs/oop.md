@@ -101,6 +101,52 @@ class Employee : Person {
 
 Single inheritance only; no self-inheritance. Use `base` to access parent members.
 
+### Constructors
+
+A constructor is a method named like its class and declared without a return type. It runs
+when an object is created, and a class may have several of them as long as their arguments
+differ:
+
+```bhl
+class Unit {
+    string name
+    int hp
+
+    func Unit(string name, int hp = 100) {
+        this.name = name
+        this.hp = hp
+    }
+
+    func Unit(UnitConf conf) {
+        this.name = conf.name
+        this.hp = conf.hp
+    }
+}
+
+var a = new Unit("orc")
+var b = new Unit(hp: 7, name: "rat")
+var c = new Unit(conf) {name: "boss"}   // the constructor runs first, then {..} is applied
+```
+
+Rules:
+1. `new Unit`, `new Unit()` and `{..}` call the constructor that needs no arguments. If the
+   class has constructors but none of them fits, that is a compile error
+2. A constructor can't be `coro`, `static`, `virtual` or `override`, and can't return a value
+   (a bare `return` is fine)
+3. A class that declares no constructors is created by the constructors of its base class
+4. A constructor of a derived class first runs the base constructor that needs no arguments.
+   To run another one, call it with `base(..)` as the first statement:
+
+```bhl
+class Boss : Unit {
+    func Boss(string name) {
+        base(name, 1000)
+    }
+}
+```
+
+A method named like its class but declared *with* a return type is an ordinary method.
+
 ### Base Class Access
 
 In derived classes, you can use the `base` keyword to access members of the base class:

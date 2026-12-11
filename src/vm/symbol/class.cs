@@ -31,6 +31,9 @@ public abstract class ClassSymbol : Symbol, IInstantiable, IEnumerable<Symbol>
   internal SymbolsStorage members;
 
   //all 'flattened' members including all parents
+  //NOTE: a constructor is a method under this name, which no member can take
+  public const string CTOR_NAME = "new";
+
   internal Symbol[] _all_members;
 
   // we want to prevent resolving of attributes and methods at some point
@@ -342,6 +345,9 @@ public abstract class ClassSymbol : Symbol, IInstantiable, IEnumerable<Symbol>
 
           vsym.AddOverride(curr_class, fss);
         }
+        else if (fss.name == CTOR_NAME)
+          //not inherited by name, it only takes a slot
+          all_members.list.Add(fss);
         else
           all_members.Add(fss);
       }

@@ -647,6 +647,122 @@ public partial class ANTLR_Processor
     return null;
   }
 
+  static string MethodName(bhlParser.FuncDeclContext fd, string class_name)
+  {
+    string name = fd.NAME().GetText();
+    //NOTE: with a return type it's an ordinary method, which was allowed before constructors
+    return name == class_name && fd.retType() == null ? ClassSymbol.CTOR_NAME : name;
+  }
+
+  static bool IsCtor(FuncSymbol fs)
+  {
+    return fs != null && fs.name == ClassSymbol.CTOR_NAME && fs.scope is ClassSymbol;
+  }
+
+  static bool IsBaseCtorCall(bhlParser.StatementContext stm)
+  {
+    var chain = (stm as bhlParser.StmChainExpContext)?.chainExp();
+    return chain?.name()?.GetText() == "base" && chain.chainExpItem().Length > 0 &&
+           chain.chainExpItem()[0].callArgs() != null;
+  }
+
+  //NOTE: constructors of the nearest class that declares any: a class without its own
+  //      is created by its base's
+  static List<FuncSymbol> FindCtors(ClassSymbol cl)
+  {
+    for(; cl != null; cl = cl.super_class)
+    {
+      var res = new List<FuncSymbol>();
+      foreach(var s in cl.members.FindAll(ClassSymbol.CTOR_NAME))
+        if(s is FuncSymbolScript fs)
+          res.Add(fs);
+      if(res.Count > 0)
+        return res;
+    }
+    return null;
+  }
+
+  AST_Return CtorReturn(FuncSymbol ctor, int line)
+  {
+    var ret = new AST_Return(line);
+    ret.num = 1;
+    ret.AddChild(new AST_VarRead(line, ctor.Resolve("this")));
+    return ret;
+  }
+
+  //NOTE: a name carrying several signatures is tried one at a time and the first that takes
+  //      these arguments wins, the last one reports its errors so a call matching nothing says why
+  AST_Invoke PickOverload(
+    List<FuncSymbol> candidates, bhlParser.CallArgsContext cargs,
+    bool is_method, int line, Antlr4.Runtime.Tree.ITerminalNode name = null, VariableSymbol ctx_var = null)
+  {
+    for(int ci = 0; ci < candidates.Count; ++ci)
+    {
+      var cand = candidates[ci];
+
+      AST_Invoke attempt;
+      if(is_method)
+        //NOTE: attach receiver variable for proper method dispatch
+        attempt = new AST_CallMethod(line, cand, 0, name) { ctx_var = ctx_var };
+      else
+        attempt = new AST_CallFunc(line, cand, 0, name);
+
+      int errors_before = ErrorsCount;
+      AddCallArgs(cand, cargs, attempt);
+
+      if(ErrorsCount == errors_before || ci == candidates.Count - 1)
+        return attempt;
+
+      TruncateErrors(errors_before);
+    }
+    return null;
+  }
+
+  //NOTE: goes right after the instance is created, cargs is null for 'new Foo' and '{..}'
+  void AddCtorCall(ParserRuleContext ctx, IType type, bhlParser.CallArgsContext cargs)
+  {
+    var ctors = FindCtors(type as ClassSymbol);
+    if(ctors == null)
+    {
+      if(cargs?.callArgsList() != null)
+        AddError(cargs, "type '" + type.GetName() + "' has no constructor");
+      return;
+    }
+
+    //NOTE: without (..) there's no place to report an argument at
+    if(cargs == null && ctors.RemoveAll(c => c.GetRequiredArgsNum() > 0) > 0 && ctors.Count == 0)
+    {
+      AddError(ctx, "type '" + type.GetName() + "' has no constructor without arguments");
+      return;
+    }
+    PeekAST().AddChild(PickOverload(ctors, cargs, is_method: true, ctx.Start.Line));
+  }
+
+  //NOTE: cargs is null for the call a constructor makes when it has no 'base(..)' of its own
+  void AddBaseCtorCall(ParserRuleContext ctx, bhlParser.CallArgsContext cargs)
+  {
+    var ctor = PeekFuncDecl();
+    var ctors = FindCtors((ctor.scope as ClassSymbol)?.super_class);
+    if(ctors == null)
+    {
+      if(cargs != null)
+        AddError(cargs, "base class has no constructor");
+      return;
+    }
+
+    if(cargs == null && ctors.RemoveAll(c => c.GetRequiredArgsNum() > 0) > 0 && ctors.Count == 0)
+    {
+      AddError(ctx, "base class has no constructor without arguments, call one with base(..)");
+      return;
+    }
+
+    PeekAST().AddChild(new AST_VarRead(ctx.Start.Line, ctor.Resolve("this")));
+    PeekAST().AddChild(PickOverload(ctors, cargs, is_method: true, ctx.Start.Line));
+
+    if(cargs == null)
+      PeekAST().AddChild(new AST_PopValue());
+  }
+
   void CheckSignatureIsFree(FuncSymbol fs, Antlr4.Runtime.Tree.IParseTree name)
   {
     //NOTE: an override is meant to repeat its base's signature
@@ -673,6 +789,10 @@ public partial class ANTLR_Processor
       //      a second time rather than where it was first used
       if(other.scope == fs.scope &&
          other is IScopeIndexed oi && fs is IScopeIndexed fi && oi.scope_idx > fi.scope_idx)
+        continue;
+
+      //NOTE: constructors are not inherited by name
+      if(IsCtor(fs) && other.scope != fs.scope)
         continue;
 
       if(SymbolsStorage.SameSignature(other, fs))
@@ -728,11 +848,22 @@ public partial class ANTLR_Processor
   void ParseFuncBlock(ParserRuleContext ctx, bhlParser.BlockContext block_ctx, bhlParser.RetTypeContext ret_ctx,
     AST_FuncDecl func_ast)
   {
+    bool is_ctor = IsCtor(func_ast.symbol);
+
     PushAST(func_ast.block());
+    if(is_ctor)
+    {
+      var stms = block_ctx?.statement();
+      base_ctor_call = stms?.Length > 0 && IsBaseCtorCall(stms[0]) ? stms[0] : null;
+      if(base_ctor_call == null)
+        AddBaseCtorCall(ctx, null);
+    }
     ProcBlock(new AST_FuncBody(), block_ctx?.statement());
+    if(is_ctor)
+      PeekAST().AddChild(CtorReturn(func_ast.symbol, func_ast.last_line_num));
     PopAST();
 
-    if(func_ast.symbol.GetReturnType() != Types.Void && !return_found.Contains(func_ast.symbol))
+    if(!is_ctor && func_ast.symbol.GetReturnType() != Types.Void && !return_found.Contains(func_ast.symbol))
       AddError(ret_ctx, "matching 'return' statement not found");
 
     if(func_ast.symbol.attribs.HasFlag(FuncAttrib.Coro) && !has_yield_calls.Contains(func_ast.symbol))
@@ -1026,10 +1157,16 @@ public partial class ANTLR_Processor
         var func_symb = new FuncSymbolScript(
           Annotate(fd),
           new FuncSignature(),
-          fd.NAME().GetText()
+          MethodName(fd, name)
         );
 
         var func_attribs = fd.funcAttribs();
+        if(func_symb.name == ClassSymbol.CTOR_NAME)
+        {
+          if(func_attribs.Length > 0)
+            AddError(func_attribs[0], "constructor can't have attributes");
+          func_attribs = new bhlParser.FuncAttribsContext[0];
+        }
         for(int f = 0; f < func_attribs.Length; ++f)
         {
           var attr = func_attribs[f];
@@ -1068,7 +1205,8 @@ public partial class ANTLR_Processor
         if(!pass.class_symb.TryDefine(func_symb, out SymbolError symb_err))
           AddError(fd.NAME(), symb_err.Message);
 
-        LSP_SetSymbol(fd.NAME(), func_symb);
+        //NOTE: a constructor's name is the class's, renaming one must rename the other
+        LSP_SetSymbol(fd.NAME(), func_symb.name == ClassSymbol.CTOR_NAME ? pass.class_symb : func_symb);
         OutlineAttrs(fd, func_symb);
 
         var func_ast = new AST_FuncDecl(func_symb, fd.Stop.Line);
@@ -1124,7 +1262,7 @@ public partial class ANTLR_Processor
       var fd = cm.funcDecl();
       if(fd != null)
       {
-        string fd_name = fd.NAME().GetText();
+        string fd_name = MethodName(fd, pass.class_symb.name);
         seen_funcs.TryGetValue(fd_name, out int fd_nth);
         seen_funcs[fd_name] = fd_nth + 1;
 
@@ -1133,7 +1271,10 @@ public partial class ANTLR_Processor
           break;
 
         var func_attribs = fd.funcAttribs();
-        func_symb.signature = ParseFuncSignature(
+        //NOTE: a constructor returns 'this', so 'new' is the instance followed by a method call
+        func_symb.signature = IsCtor(func_symb)
+          ? ParseFuncSignature(false, new ProxyType(pass.class_symb), fd.funcParams())
+          : ParseFuncSignature(
           func_attribs.Length > 0 && func_attribs[0].CORO() != null,
           ParseType(fd.retType()),
           fd.funcParams()
@@ -1258,7 +1399,7 @@ public partial class ANTLR_Processor
       {
         LSP_AddSemanticToken(fd.FUNC(), SemanticToken.Keyword);
 
-        string fd_name = fd.NAME().GetText();
+        string fd_name = MethodName(fd, pass.class_symb.name);
         seen_bodies.TryGetValue(fd_name, out int fd_nth);
         seen_bodies[fd_name] = fd_nth + 1;
 

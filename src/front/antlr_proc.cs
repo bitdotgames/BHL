@@ -95,6 +95,11 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
 
   HashSet<FuncSymbol> return_found = new HashSet<FuncSymbol>();
 
+  //the only statement of the constructor being parsed that may call base(..)
+  bhlParser.StatementContext base_ctor_call;
+  //arguments of 'new Foo(..) {..}' on their way to the {..} visitor
+  bhlParser.CallArgsContext json_ctor_args;
+
   HashSet<FuncSymbol> has_yield_calls = new HashSet<FuncSymbol>();
 
   Dictionary<FuncSymbol, List<AST_Block>> func2blocks = new Dictionary<FuncSymbol, List<AST_Block>>();
@@ -743,7 +748,7 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
       norm_cargs[total_args_num - 1].variadic = true;
 
     //1. filling normalized call args
-    var call_args = cargs.callArgsList()?.callArg();
+    var call_args = cargs?.callArgsList()?.callArg();
     for(int ci = 0; ci < call_args?.Length; ++ci)
     {
       var ca = call_args[ci];
@@ -944,7 +949,7 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
             return;
           }
 
-          var varg_ast = new AST_JsonArr(varg_arr_type, cargs.Start.Line);
+          var varg_ast = new AST_JsonArr(varg_arr_type, cargs?.Start.Line ?? call.line_num);
 
           PushAST(varg_ast);
           PushJsonType(varg_type);
@@ -1081,7 +1086,7 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
 
   IParseTree FindNextCallArg(bhlParser.CallArgsContext cargs, IParseTree curr)
   {
-    var call_args = cargs.callArgsList()?.callArg();
+    var call_args = cargs?.callArgsList()?.callArg();
     for(int i = 0; i < call_args?.Length; ++i)
     {
       if(call_args[i] == curr && (i + 1) < call_args.Length)
@@ -1464,7 +1469,11 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
 
     var ast = new AST_JsonObj(curr_type, ctx.Start.Line);
 
+    var ctor_args = json_ctor_args;
+    json_ctor_args = null;
+
     PushAST(ast);
+    AddCtorCall(ctx, curr_type, ctor_args);
     var pairs = ctx.jsonPair();
     for(int i = 0; i < pairs.Length; ++i)
     {
@@ -1716,14 +1725,20 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     if(ctx.newExp().type().nsName() != null)
       LSP_SetSymbol(ctx.newExp().type().nsName().dotName().NAME(), cl as Symbol);
 
+    var cargs = ctx.newExp().callArgs();
+
     if (ctx.newExp().jsonObject() != null)
     {
       PushJsonType(cl);
+      json_ctor_args = cargs;
       TryVisit(ctx.newExp().jsonObject());
+      json_ctor_args = null;
       PopJsonType();
     }
     else if (ctx.newExp().jsonArray() != null)
     {
+      if(cargs != null)
+        AddError(cargs, "type '" + cl?.GetName() + "' has no constructor");
       PushJsonType(cl);
       TryVisit(ctx.newExp().jsonArray());
       PopJsonType();
@@ -1731,6 +1746,9 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     else
     {
       var ast = new AST_New(cl, ctx.Start.Line);
+      PushAST(ast);
+      AddCtorCall(ctx, cl, cargs);
+      PopAST();
       PeekAST().AddChild(ast);
     }
 
@@ -2548,6 +2566,15 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     if(func_symb == null)
     {
       AddError(ctx, "return statement is not in function");
+      return null;
+    }
+
+    if(IsCtor(func_symb))
+    {
+      if(ret_val != null)
+        AddError(ctx, "constructor can't return a value");
+      else
+        PeekAST().AddChild(CtorReturn(func_symb, ctx.Start.Line));
       return null;
     }
 

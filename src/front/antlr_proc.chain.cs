@@ -162,6 +162,17 @@ public partial class ANTLR_Processor
       name_symb = cs.super_class;
       _scope    = cs.super_class;
 
+      if(_chain.items.Count > _offset && _chain.items.At(_offset) is bhlParser.CallArgsContext ctor_args)
+      {
+        if(_chain.ctx != _proc.base_ctor_call)
+          _proc.AddError(_curr_name, "base(..) is only allowed as the first statement of a constructor");
+        else
+          _proc.AddBaseCtorCall(_chain.ctx, ctor_args);
+        ++_offset;
+        _curr_name = null;
+        return;
+      }
+
       if(_chain.items.Count <= _offset)
       {
         _proc.AddError(_curr_name, "bad base call");
@@ -447,37 +458,8 @@ public partial class ANTLR_Processor
             //      subtlety to speak of; anything richer than 'it fits' waits for promotion rules
             var candidates = _proc.FindOverloads(_scope, nameText, func_symb);
 
-            AST_Invoke call = null;
-            for(int ci = 0; ci < candidates.Count; ++ci)
-            {
-              var cand = candidates[ci];
-              bool last = ci == candidates.Count - 1;
-
-              AST_Invoke attempt;
-              if(is_method)
-              {
-                var mcall = new AST_CallMethod(line, cand, 0, _curr_name);
-                //NOTE: attach receiver variable for proper method dispatch
-                if(prev_symb is VariableSymbol var_symbol)
-                  mcall.ctx_var = var_symbol;
-                attempt = mcall;
-              }
-              else
-                attempt = new AST_CallFunc(line, cand, 0, _curr_name);
-
-              int errors_before = _proc.ErrorsCount;
-              _proc.AddCallArgs(cand, cargs, attempt);
-
-              //NOTE: the last one reports its errors, so a call matching nothing says why
-              if(_proc.ErrorsCount == errors_before || last)
-              {
-                func_symb = cand;
-                call = attempt;
-                break;
-              }
-
-              _proc.TruncateErrors(errors_before);
-            }
+            var call = _proc.PickOverload(candidates, cargs, is_method, line, _curr_name, prev_symb as VariableSymbol);
+            func_symb = (FuncSymbol)call.symbol;
 
             ast = call;
             _curr_symb = func_symb;
