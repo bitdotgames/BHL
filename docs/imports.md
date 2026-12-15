@@ -9,7 +9,7 @@ import "std:io"          // standard library
 ```
 
 A name with a `:` is a native module, one registered from C# rather than loaded from a `.bhl` file:
-`std:io`, `std:symbols`. Native bindings of a project follow the same form, e.g. `bind:reflect`. A native
+`std:io`, `std:symbols`. The part before the colon names who provides the module: `unity:core`, `dotnet:reflect`. A native
 module is looked up by its name before any file is.
 
 Imports must appear at the top level of the file. A self-import is silently ignored; importing
