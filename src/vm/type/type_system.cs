@@ -213,7 +213,7 @@ public partial class Types : INamedResolver, IProxyTypeCache
   }
 }
 
-//NOTE: the built-in std/std.io/std.bind modules. Types() attaches them directly (no registry
+//NOTE: the built-in std/std.io/std.symbols modules. Types() attaches them directly (no registry
 //      scan); BindingsRegistry still lists them like any other binding (IsRegistered,
 //      TryGetVersion, a bytecode requiring them), discovered by reflection - [Preserve] keeps
 //      IL2CPP/Mono from stripping it as unreferenced by the registry
@@ -229,7 +229,7 @@ public class PreludeBindings : IUserBindings
   {
     ts.RegisterModule(std.MakeModule(ts));
     ts.RegisterModule(std.io.MakeModule(ts));
-    ts.RegisterModule(std.bind.MakeModule(ts));
+    ts.RegisterModule(std.symbols.MakeModule(ts));
   }
 }
 

@@ -797,11 +797,11 @@ public class TestInterface : BHL_TestBase
   public void TestScriptInterfaceDeclaredFromBhlBindings()
   {
     string bindings_bhl = @"
-    import ""std/bind""
+    import ""std:symbols""
 
-    func RegisterBindings(std.bind.Types types) {
-      var ifs = std.bind.NewInterfaceSymbolScript(""IFoo"")
-      ifs.DefineMethod(""bar"", types.T(""int""), [std.bind.NewFuncArgSymbol(""i"", types.T(""int""))])
+    func RegisterBindings(std.symbols.Types types) {
+      var ifs = std.symbols.NewInterfaceSymbolScript(""IFoo"")
+      ifs.DefineMethod(""bar"", types.T(""int""), [std.symbols.NewFuncArgSymbol(""i"", types.T(""int""))])
       types.ns.Define(ifs)
     }
     ";
@@ -822,7 +822,7 @@ public class TestInterface : BHL_TestBase
     var ts_fn = new Action<Types>((ts) =>
     {
       var bind_vm = MakeVM(bindings_bhl);
-      bind_vm.Execute("RegisterBindings", Val.NewObj(ts, std.bind.TypesSymbol));
+      bind_vm.Execute("RegisterBindings", Val.NewObj(ts, std.symbols.TypesSymbol));
     });
 
     var vm = MakeVM(bhl, ts_fn);

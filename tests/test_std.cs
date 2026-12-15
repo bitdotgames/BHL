@@ -8,7 +8,7 @@ public class TestStd : BHL_TestBase
   public void TestSimpleIO()
   {
     string bhl = @"
-    import ""std/io""  
+    import ""std:io""  
     func test() {
       std.io.WriteLine(""Hello!"")
     }

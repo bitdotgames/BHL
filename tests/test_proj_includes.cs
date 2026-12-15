@@ -26,11 +26,11 @@ public class TestProjIncludes
   static string WriteScriptedBinding(string path, string decl_name, string version)
   {
     return WriteFile(path, $@"
-import ""std/bind""
+import ""std:symbols""
 func string,string BindingInfo() {{
   return ""{decl_name}"", ""{version}""
 }}
-func RegisterBindings(std.bind.Types types) {{
+func RegisterBindings(std.symbols.Types types) {{
 }}
 ");
   }

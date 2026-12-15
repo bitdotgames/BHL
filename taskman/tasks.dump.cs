@@ -131,7 +131,7 @@ public static partial class Tasks
           if(decl_cache.TryGetValue(dep_name, out var cached))
             return cached;
 
-          //NOTE: native pseudo-modules (std, std/io, std/bind, ...) are
+          //NOTE: native pseudo-modules (std, std:io, std:symbols, ...) are
           //      registered directly on Types rather than stored in the
           //      bundle; they're hand-built in C#, already fully resolved,
           //      and (like in the real VM) never go through

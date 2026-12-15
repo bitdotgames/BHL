@@ -8,10 +8,10 @@
 | `Is(any o, Type t)` | Returns `true` if `o` is of type `t` |
 | `NextTrue()` | Coroutine that yields once then returns `true` |
 
-## std/io
+## std:io
 
 ```bhl
-import "std/io"
+import "std:io"
 
 std.io.Write("no newline")
 std.io.WriteLine("with newline")

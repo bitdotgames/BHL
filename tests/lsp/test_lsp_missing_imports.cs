@@ -167,14 +167,14 @@ public class TestLSPMissingImports : TestLSPShared, System.IDisposable
 
     Assert.NotNull(edits);
     Assert.Single(edits);
-    Assert.Equal("import \"std/io\"\n", edits[0].NewText);
+    Assert.Equal("import \"std:io\"\n", edits[0].NewText);
   }
 
   [Fact]
   public async Task DisambiguatesNamespaceFragmentedAcrossNativeModules()
   {
-    // 'std' itself is nested separately by the std, std/io and std/bind native modules -
-    // GetType() belongs to the plain "std" module, not "std/io" or "std/bind", and only
+    // 'std' itself is nested separately by the std, std:io and std:symbols native modules -
+    // GetType() belongs to the plain "std" module, not "std:io" or "std:symbols", and only
     // the member-access chain following 'std' can tell them apart.
     string bhl1 = "func void bar() { std.GetType(1) }";
     var uri1 = MakeTestDocument("bhl1.bhl", bhl1);
@@ -191,11 +191,11 @@ public class TestLSPMissingImports : TestLSPShared, System.IDisposable
   [Fact]
   public async Task DoesNotSuggestUnrelatedFileThatOnlyReExportsTheSymbol()
   {
-    // hello.bhl imports std/io for its own use; hello_func.bhl also calls std.io.WriteLine
-    // but has no import of its own. The missing 'std' must resolve to the native "std/io"
+    // hello.bhl imports std:io for its own use; hello_func.bhl also calls std.io.WriteLine
+    // but has no import of its own. The missing 'std' must resolve to the native "std:io"
     // module, not to "hello" just because hello.bhl happens to re-export 'std' via its own
     // import (a link-shadow member, not a genuine declaration).
-    string hello = "import \"std/io\"\nfunc void main() { std.io.WriteLine(\"Hello World!\") }";
+    string hello = "import \"std:io\"\nfunc void main() { std.io.WriteLine(\"Hello World!\") }";
     string hello_func = "func void other() { std.io.WriteLine(\"hi\") }";
 
     MakeTestDocument("hello.bhl", hello);
@@ -207,6 +207,6 @@ public class TestLSPMissingImports : TestLSPShared, System.IDisposable
 
     Assert.NotNull(edits);
     Assert.Single(edits);
-    Assert.Equal("import \"std/io\"\n", edits[0].NewText);
+    Assert.Equal("import \"std:io\"\n", edits[0].NewText);
   }
 }

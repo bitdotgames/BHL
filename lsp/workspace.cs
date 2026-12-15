@@ -591,7 +591,7 @@ public class Workspace
         else if(candidates.Count > 1)
         {
           // The same root name is fragmented across several modules (e.g. 'std' is split
-          // across std/std.io/std.bind, each nesting its own 'std' namespace piece) - root
+          // across std/std.io/std.symbols, each nesting its own 'std' namespace piece) - root
           // name alone can't tell them apart. Disambiguate using the member-access chain the
           // compiler recorded on the error, preferring whichever candidate resolves the
           // deepest prefix of it.

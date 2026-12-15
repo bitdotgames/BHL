@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 using bhl;
 using Xunit;
 
-// Coverage for std.bind.NewClassSymbolScript/DefineVirtualMethod - lets a RegisterBindings-style
+// Coverage for std.symbols.NewClassSymbolScript/DefineVirtualMethod - lets a RegisterBindings-style
 // .bhl (or native C#) binding declare a real extendable class with virtual method stubs.
 public class TestStdBindClass : BHL_TestBase
 {
@@ -20,14 +20,14 @@ public class TestStdBindClass : BHL_TestBase
   {
     string path = Path.Combine(dir, "mybase.bhl");
     File.WriteAllText(path, @"
-import ""std/bind""
+import ""std:symbols""
 
-func RegisterBindings(std.bind.Types types)
+func RegisterBindings(std.symbols.Types types)
 {
-  var module = std.bind.NewModuleDeclared(""mybase"")
+  var module = std.symbols.NewModuleDeclared(""mybase"")
   var ns = module.ns
 
-  var cl = std.bind.NewClassSymbolScript(module, ""Base"", null, null)
+  var cl = std.symbols.NewClassSymbolScript(module, ""Base"", null, null)
   ns.Define(cl)
   cl.DefineVirtualMethod(""Overridden"", types.T(""void""), [])
   cl.DefineVirtualMethod(""NotOverridden"", types.T(""void""), [])
@@ -94,16 +94,16 @@ func RegisterBindings(std.bind.Types types)
   }
 
   //NOTE: mirrors how a native C# IUserBindings (e.g. Unity's UnityBindings.cs) declares a
-  //      class - plain C# calls into std.bind's public API, no script/VM call involved
+  //      class - plain C# calls into std.symbols's public API, no script/VM call involved
   class NativeBaseBindings : IUserBindings
   {
     public void Register(Types ts)
     {
       var module = new ModuleDeclared("nativebase");
 
-      var cl = std.bind.NewClassSymbolScript(module, "Base");
+      var cl = std.symbols.NewClassSymbolScript(module, "Base");
       module.ns.Define(cl);
-      std.bind.DefineVirtualMethod(cl, "Foo", Types.Void, Array.Empty<FuncArgSymbol>());
+      std.symbols.DefineVirtualMethod(cl, "Foo", Types.Void, Array.Empty<FuncArgSymbol>());
       cl.Setup();
 
       ts.RegisterModule(module);
@@ -153,10 +153,10 @@ func RegisterBindings(std.bind.Types types)
     {
       var module = new ModuleDeclared("nativecomponent");
 
-      var cl = std.bind.NewClassSymbolScript(module, "Component");
+      var cl = std.symbols.NewClassSymbolScript(module, "Component");
       module.ns.Define(cl);
       cl.Define(new FieldSymbolScript(new Origin(), "tag", Types.Int));
-      std.bind.DefineVirtualMethod(cl, "Awake", Types.Void, Array.Empty<FuncArgSymbol>());
+      std.symbols.DefineVirtualMethod(cl, "Awake", Types.Void, Array.Empty<FuncArgSymbol>());
       cl.Setup();
 
       ts.RegisterModule(module);
@@ -205,12 +205,12 @@ func RegisterBindings(std.bind.Types types)
     {
       string path = Path.Combine(dir, "badbase.bhl");
       File.WriteAllText(path, @"
-import ""std/bind""
+import ""std:symbols""
 
-func RegisterBindings(std.bind.Types types)
+func RegisterBindings(std.symbols.Types types)
 {
-  var module = std.bind.NewModuleDeclared(""badbase"")
-  var cl = std.bind.NewClassSymbolScript(module, ""Base"", null, null)
+  var module = std.symbols.NewModuleDeclared(""badbase"")
+  var cl = std.symbols.NewClassSymbolScript(module, ""Base"", null, null)
   module.ns.Define(cl)
   cl.DefineVirtualMethod(""Foo"", types.T(""int""), [])
   cl.Setup()

@@ -1,6 +1,6 @@
 # Fibers in BHL
 
-> Examples below use `std.io.WriteLine`, which needs `import "std/io"` at the top of the file.
+> Examples below use `std.io.WriteLine`, which needs `import "std:io"` at the top of the file.
 
 Fibers in BHL provide a lightweight concurrency mechanism for managing coroutines and parallel execution. They are the underlying mechanism that powers BHL's parallel execution features.
 

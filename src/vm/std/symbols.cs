@@ -7,7 +7,7 @@ namespace bhl
 {
 public static partial class std
 {
-  public static class bind
+  public static class symbols
   {
     public static ClassSymbolNative TypesSymbol;
 
@@ -66,15 +66,15 @@ public static partial class std
 
     static public ModuleDeclared MakeModule(Types ts)
     {
-      var m = new ModuleDeclared("std/bind");
+      var m = new ModuleDeclared("std:symbols");
 
-      var bind = m.ns.Nest("std").Nest("bind");
+      var symbols = m.ns.Nest("std").Nest("symbols");
 
       var symbol_type = new ClassSymbolNative(new Origin(), "Symbol", typeof(bhl.Namespace));
-      bind.Define(symbol_type);
+      symbols.Define(symbol_type);
 
       var ns_type = new ClassSymbolNative(new Origin(), "Namespace", typeof(bhl.Namespace));
-      bind.Define(ns_type);
+      symbols.Define(ns_type);
       {
         {
           var fn = new FuncSymbolNative(new Origin(), "Define", Types.Void,
@@ -133,11 +133,11 @@ public static partial class std
       ns_type.Setup();
 
       var proxy_type = new ClassSymbolNative(new Origin(), "ProxyType", typeof(bhl.ProxyType));
-      bind.Define(proxy_type);
+      symbols.Define(proxy_type);
       proxy_type.Setup();
 
       var module_type = new ClassSymbolNative(new Origin(), "ModuleDeclared", typeof(bhl.ModuleDeclared));
-      bind.Define(module_type);
+      symbols.Define(module_type);
       module_type.Define(new FieldSymbol(new Origin(), "ns", ns_type,
         (VM.ExecState exec, Val ctx, ref Val v, FieldSymbol fld) =>
         {
@@ -159,7 +159,7 @@ public static partial class std
           },
           new FuncArgSymbol("name", Types.String)
         );
-        bind.Define(fn);
+        symbols.Define(fn);
       }
 
       {
@@ -172,7 +172,7 @@ public static partial class std
             val.SetObj( new bhl.Types(), itype);
           }
           );
-        bind.Define(cl);
+        symbols.Define(cl);
 
         cl.Define(new FieldSymbol(new Origin(), "ns", ns_type,
           (VM.ExecState exec, Val ctx, ref Val v, FieldSymbol fld) =>
@@ -312,11 +312,11 @@ public static partial class std
       }
 
       var fsn_type = new ClassSymbolNative(new Origin(), "FuncSymbolNative", symbol_type, null, null, typeof(bhl.FuncSymbolNative));
-      bind.Define(fsn_type);
+      symbols.Define(fsn_type);
       fsn_type.Setup();
 
       var fsn_arg_type = new ClassSymbolNative(new Origin(), "FuncArgSymbol", typeof(bhl.FuncArgSymbol));
-      bind.Define(fsn_arg_type);
+      symbols.Define(fsn_arg_type);
       fsn_arg_type.Setup();
 
       {
@@ -363,7 +363,7 @@ public static partial class std
           new FuncArgSymbol("is_static", Types.Bool),
           new FuncArgSymbol("default_args_num", Types.Int)
         );
-        bind.Define(fn);
+        symbols.Define(fn);
       }
 
       {
@@ -380,11 +380,11 @@ public static partial class std
           new FuncArgSymbol("name", Types.String),
           new FuncArgSymbol("type", proxy_type)
         );
-        bind.Define(fn);
+        symbols.Define(fn);
       }
 
       var fld_type = new ClassSymbolNative(new Origin(), "FieldSymbol",symbol_type, null, null, typeof(bhl.FieldSymbol));
-      bind.Define(fld_type);
+      symbols.Define(fld_type);
       fld_type.Setup();
 
       {
@@ -411,11 +411,11 @@ public static partial class std
           new FuncArgSymbol("has_getter", Types.Bool),
           new FuncArgSymbol("has_setter", Types.Bool)
         );
-        bind.Define(fn);
+        symbols.Define(fn);
       }
 
       var cl_type = new ClassSymbolNative(new Origin(), "ClassSymbolNative", symbol_type, null, null, typeof(bhl.ClassSymbolNative));
-      bind.Define(cl_type);
+      symbols.Define(cl_type);
 
       {
         var fn = new FuncSymbolNative(new Origin(), "Define", Types.Void,
@@ -454,7 +454,7 @@ public static partial class std
       cl_type.Setup();
 
       var ifs_type = new ClassSymbolNative(new Origin(), "InterfaceSymbolNative", symbol_type, null, null, typeof(bhl.InterfaceSymbolNative));
-      bind.Define(ifs_type);
+      symbols.Define(ifs_type);
       ifs_type.Setup();
 
       {
@@ -490,7 +490,7 @@ public static partial class std
           new FuncArgSymbol("has_ctor", Types.Bool),
           new FuncArgSymbol("implements", ts.TArr(proxy_type))
         );
-        bind.Define(fn);
+        symbols.Define(fn);
       }
 
       {
@@ -528,11 +528,11 @@ public static partial class std
           new FuncArgSymbol("funcs", ts.TArr(fsn_type)),
           new FuncArgSymbol("inherits", ts.TArr(proxy_type))
         );
-        bind.Define(fn);
+        symbols.Define(fn);
       }
 
       var ifss_type = new ClassSymbolNative(new Origin(), "InterfaceSymbolScript", symbol_type, null, null, typeof(bhl.InterfaceSymbolScript));
-      bind.Define(ifss_type);
+      symbols.Define(ifss_type);
 
       {
         var fn = new FuncSymbolNative(new Origin(), "DefineMethod", Types.Void, 1,
@@ -592,12 +592,12 @@ public static partial class std
           new FuncArgSymbol("name", Types.String),
           new FuncArgSymbol("inherits", ts.TArr(proxy_type))
         );
-        bind.Define(fn);
+        symbols.Define(fn);
       }
 
       //NOTE: unlike ClassSymbolNative, real .bhl classes can ': Base' this (see the native-class-extension check in antlr_proc.pass.cs); methods are signature-only stubs (_ip_addr == -1), same as InterfaceSymbolScript.DefineMethod
       var clss_type = new ClassSymbolNative(new Origin(), "ClassSymbolScript", cl_type, null, null, typeof(bhl.ClassSymbolScript));
-      bind.Define(clss_type);
+      symbols.Define(clss_type);
 
       {
         var fn = new FuncSymbolNative(new Origin(), "DefineVirtualMethod", Types.Void,
@@ -657,11 +657,11 @@ public static partial class std
           new FuncArgSymbol("parent_type", proxy_type),
           new FuncArgSymbol("implements", ts.TArr(proxy_type))
         );
-        bind.Define(fn);
+        symbols.Define(fn);
       }
 
       var enum_type = new ClassSymbolNative(new Origin(), "EnumSymbolNative", symbol_type, null, null, typeof(bhl.EnumSymbolNative));
-      bind.Define(enum_type);
+      symbols.Define(enum_type);
 
       {
         var fn = new FuncSymbolNative(new Origin(), "DefineItem", Types.Void,
@@ -701,7 +701,7 @@ public static partial class std
           },
           new FuncArgSymbol("name", Types.String)
         );
-        bind.Define(fn);
+        symbols.Define(fn);
       }
 
       {
@@ -725,7 +725,7 @@ public static partial class std
           new FuncArgSymbol("name", Types.String),
           new FuncArgSymbol("type", proxy_type)
         );
-        bind.Define(fn);
+        symbols.Define(fn);
       }
 
       return m;

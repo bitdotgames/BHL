@@ -7,29 +7,29 @@ public class TestBindings : BHL_TestBase
   public void TestExample()
   {
     string bhl = @"
-    import ""std/bind""
+    import ""std:symbols""
 
-    func RegisterBindings(std.bind.Types types) {
+    func RegisterBindings(std.symbols.Types types) {
       {
-        var fn = std.bind.NewFuncSymbolNative(""Trace"", types.T(""void""),
+        var fn = std.symbols.NewFuncSymbolNative(""Trace"", types.T(""void""),
          [
-          std.bind.NewFuncArgSymbol(""str"", types.T(""string""))
+          std.symbols.NewFuncArgSymbol(""str"", types.T(""string""))
          ]
         )
         types.ns.Define(fn)
       }
 
       {
-        var fn = std.bind.NewFuncSymbolNative(""Rand"", types.T(""float""),
+        var fn = std.symbols.NewFuncSymbolNative(""Rand"", types.T(""float""),
         []
         )
         types.ns.Define(fn)
       }
 
       {
-        var fn = std.bind.NewFuncSymbolNative(""Wait"", types.T(""void""),
+        var fn = std.symbols.NewFuncSymbolNative(""Wait"", types.T(""void""),
          [
-          std.bind.NewFuncArgSymbol(""sec"", types.T(""float""))
+          std.symbols.NewFuncArgSymbol(""sec"", types.T(""float""))
          ],
          is_coro: true
         )
@@ -37,20 +37,20 @@ public class TestBindings : BHL_TestBase
       }
 
       {
-        var cl = std.bind.NewClassSymbolNative(""Color"", null, true)
+        var cl = std.symbols.NewClassSymbolNative(""Color"", null, true)
         types.ns.Define(cl)
 
-        cl.Define(std.bind.NewFieldSymbol(""r"", types.T(""float""), true, true))
+        cl.Define(std.symbols.NewFieldSymbol(""r"", types.T(""float""), true, true))
         {
-          var fn = std.bind.NewFuncSymbolNative(""Add"", types.T(""Color""),
+          var fn = std.symbols.NewFuncSymbolNative(""Add"", types.T(""Color""),
             [
-              std.bind.NewFuncArgSymbol(""other"", types.T(""Color""))
+              std.symbols.NewFuncArgSymbol(""other"", types.T(""Color""))
             ]
           )
           cl.Define(fn)
         }
         {
-          var fn = std.bind.NewFuncSymbolNative(""Make"", types.T(""void""),
+          var fn = std.symbols.NewFuncSymbolNative(""Make"", types.T(""void""),
             [],
             is_coro: true, is_static: true
           )
@@ -61,7 +61,7 @@ public class TestBindings : BHL_TestBase
       }
 
       {
-        var en = std.bind.NewEnumSymbolNative(""ModeType"")
+        var en = std.symbols.NewEnumSymbolNative(""ModeType"")
 
         en.DefineItem(""DEFAULT"", 0)
         en.DefineItem(""BATTLE"", 1)
@@ -70,17 +70,17 @@ public class TestBindings : BHL_TestBase
       }
 
       {
-        var cl = std.bind.NewNativeListTypeSymbol(""List_Color"", types.T(""Color""))
+        var cl = std.symbols.NewNativeListTypeSymbol(""List_Color"", types.T(""Color""))
         types.ns.Define(cl)
       }
 
       types.SetupType(""List_Color"")
 
       {
-        var ifs = std.bind.NewInterfaceSymbolScript(""IMover"")
+        var ifs = std.symbols.NewInterfaceSymbolScript(""IMover"")
         ifs.DefineMethod(""move"", types.T(""void""),
           [
-            std.bind.NewFuncArgSymbol(""dx"", types.T(""float""))
+            std.symbols.NewFuncArgSymbol(""dx"", types.T(""float""))
           ]
         )
         ifs.DefineMethod(""wait_and_move"", types.T(""void""), [], is_coro: true)
@@ -92,7 +92,7 @@ public class TestBindings : BHL_TestBase
     var new_types = new Types();
 
     var vm = MakeVM(bhl);
-    vm.Execute("RegisterBindings", Val.NewObj(new_types, std.bind.TypesSymbol));
+    vm.Execute("RegisterBindings", Val.NewObj(new_types, std.symbols.TypesSymbol));
 
     var trace_fn = (FuncSymbolNative)new_types.ns.Resolve("Trace");
     Assert.Equal("Trace", trace_fn.name);

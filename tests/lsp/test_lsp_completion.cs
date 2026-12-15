@@ -541,10 +541,10 @@ public class TestLSPCompletion : TestLSPShared, IDisposable
     var labels = result.Items.Select(i => i.Label).ToHashSet();
 
     // deeply nested symbols appear with fully-qualified labels so IDEs can
-    // match them by substring (e.g. typing "NewFunc" finds "std.bind.NewFuncSymbolNative")
-    Assert.Contains("std.bind.NewFuncSymbolNative", labels);
-    Assert.Contains("std.bind.NewFuncArgSymbol", labels);
-    Assert.Contains("std.bind", labels);
+    // match them by substring (e.g. typing "NewFunc" finds "std.symbols.NewFuncSymbolNative")
+    Assert.Contains("std.symbols.NewFuncSymbolNative", labels);
+    Assert.Contains("std.symbols.NewFuncArgSymbol", labels);
+    Assert.Contains("std.symbols", labels);
     Assert.Contains("std.io.Write", labels);
     Assert.Contains("std.io.WriteLine", labels);
     // user-defined nested namespaces also get qualified entries

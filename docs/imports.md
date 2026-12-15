@@ -5,8 +5,12 @@ import "mymodule"
 import "./math"          // relative to current file
 import "../utils/math"   // relative to current file
 import "core/logging"    // resolved via include paths
-import "std/io"          // standard library
+import "std:io"          // standard library
 ```
+
+A name with a `:` is a native module, one registered from C# rather than loaded from a `.bhl` file:
+`std:io`, `std:symbols`. Native bindings of a project follow the same form, e.g. `bind:reflect`. A native
+module is looked up by its name before any file is.
 
 Imports must appear at the top level of the file. A self-import is silently ignored; importing
 the same module twice is an error (`already imported 'x'`).

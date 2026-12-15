@@ -497,7 +497,7 @@ public class ScriptedBindings : IUserBindings
       //NOTE: module-local lookup only, so an import doesn't count as declaring it
       var sym = module.ns.members.Find(func_name);
       if(sym is FuncSymbolScript fss)
-        vm.Execute(fss, Val.NewObj(ts, std.bind.TypesSymbol));
+        vm.Execute(fss, Val.NewObj(ts, std.symbols.TypesSymbol));
     }
 #else
     throw new NotImplementedException();

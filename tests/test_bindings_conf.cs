@@ -20,11 +20,11 @@ public class TestBindingsConf
   {
     string path = Path.Combine(dir, file_name);
     File.WriteAllText(path, $@"
-import ""std/bind""
+import ""std:symbols""
 func string,string BindingInfo() {{
   return ""{decl_name}"", ""{version}""
 }}
-func RegisterBindings(std.bind.Types types) {{
+func RegisterBindings(std.symbols.Types types) {{
 }}
 ");
     return path;

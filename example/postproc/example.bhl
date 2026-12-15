@@ -1,4 +1,4 @@
-import "std/io"
+import "std:io"
 
 //NOTE: the body below is never actually executed - the postprocessor in example.cs
 //      replaces every call to this function with a constant literal at compile time
