@@ -5,6 +5,20 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0-beta53]
+
+### Changed
+- **Breaking:** a native module is named with a colon, which tells it from a script file in an
+  import: `import "std/io"` is `import "std:io"`. See `docs/imports.md`
+- **Breaking:** the module `std/bind` is `std:symbols` and its namespace is `std.symbols`
+  (`std.symbols.NewClassSymbolNative(..)`), in C# the class `std.bind` is `std.symbols`. The
+  name no longer reads as one of the `bind:` modules native bindings of a project are put in
+
+### Added
+- `VM.TrackLeaks()` / `VM.DumpLeaks()`: the objects still alive, who holds them and their
+  cycles. Compiled in only with the `BHL_TRACK_LEAKS` define, which the `bhl` tool and the
+  tests have and `bhl_runtime` doesn't. See `docs/csharp-bindings.md`
+
 ## [3.0.0-beta52]
 
 ### Added
