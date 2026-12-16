@@ -5,6 +5,19 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0-beta54]
+
+### Changed
+- **Breaking:** the name of a native module starts with a colon: `import ":std"`, `import ":std:io"`,
+  `import ":std:symbols"`, they were `std`, `std:io`, `std:symbols`. A name starting with `:` is
+  looked up among the native modules only and any other name among the files only, so a native
+  module no longer shadows a script file of the same path. An import written the old way says
+  what it is now: `invalid import 'std': a native module is imported as ':std'`. Namespaces are
+  as they were (`std.io.WriteLine`). See `docs/imports.md`
+- **Breaking:** `Types.RegisterModule` rejects a module whose name doesn't start with a colon. A
+  name of one word is BHL's own (`:std`, `:unity` of UnityBHL), anyone else's starts with a
+  vendor: `:bitgames:reflect`
+
 ## [3.0.0-beta53]
 
 ### Changed
