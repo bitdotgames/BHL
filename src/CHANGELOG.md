@@ -5,6 +5,19 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0-beta55]
+
+### Added
+- A compiled file lists the names of the attributes each of its modules uses, so the host finds
+  the modules having `@name` symbols without loading any: `ModuleLoader.TryFindModulesWithAttr`,
+  `ModuleLoader.AttrsIndexed`, `ModuleLoader.Entry.attrs`. No new file format: an earlier runtime
+  reads such a file as before, and a file compiled earlier has `AttrsIndexed` false. Costs a byte
+  per module. See `docs/csharp-bindings.md`
+- `bhl dump`: a module has `attrs`
+
+### Changed
+- The compile cache has a new layout: the first build after the update compiles everything
+
 ## [3.0.0-beta54]
 
 ### Changed
