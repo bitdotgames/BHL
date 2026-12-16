@@ -104,6 +104,8 @@ public static partial class Tasks
         mod["codec"] = blob.codec == ModuleLoader.CODEC_RAW ? "raw" : blob.codec == ModuleLoader.CODEC_LZ4 ? "lz4" : blob.codec.ToString();
         mod["blob"] = kv.Value.blob;
         mod["size"] = kv.Value.len;
+        if(loader.AttrsIndexed)
+          mod["attrs"] = new JArray(kv.Value.attrs ?? new List<string>());
 
         modules.Add(mod);
         name2mod[kv.Key] = mod;

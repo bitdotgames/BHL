@@ -291,6 +291,38 @@ public class Namespace : Symbol, IScope,
     }
   }
 
+  // The names of the attributes used by the module's own symbols, sorted, each once
+  public static List<string> CollectAttrNames(ModuleDeclared module)
+  {
+    var names = new SortedSet<string>(StringComparer.Ordinal);
+    CollectAttrNames(module.ns.members, names);
+    return new List<string>(names);
+  }
+
+  static void CollectAttrNames(IEnumerable<Symbol> symbols, SortedSet<string> names)
+  {
+    foreach(var symb in symbols)
+    {
+      //NOTE: comes from an import or names nothing of its own, as in EnumDecls
+      if(symb is Namespace ns && (ns.indirectness != 0 || ns.is_alias))
+        continue;
+
+      if(symb.attrs != null)
+      {
+        foreach(var attr in symb.attrs)
+          names.Add(attr.name);
+      }
+
+      //NOTE: the own members: what a class inherits belongs to the module declaring it
+      if(symb is Namespace sub_ns)
+        CollectAttrNames(sub_ns.members, names);
+      else if(symb is ClassSymbol cs)
+        CollectAttrNames(cs.members, names);
+      else if(symb is InterfaceSymbol ifs)
+        CollectAttrNames(ifs.members, names);
+    }
+  }
+
   // Each module is parsed against its own private Namespace, so a global redeclared across
   // two different modules is only caught by looking at them together like this. Returns only
   // the first conflict found (module-local symbols are expected to shadow one another across

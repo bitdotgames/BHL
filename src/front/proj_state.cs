@@ -39,6 +39,8 @@ public class ProjectCompilationStateBundle
     //NOTE: the unique declarations replayed from the cache for a module whose symbols were
     //      skipped, so the project wide duplicate check still covers it
     public List<Namespace.Decl> cached_decls;
+    //NOTE: and the names of its attributes, for the index of the result file
+    public List<string> cached_attrs;
   }
 
   public Types types;

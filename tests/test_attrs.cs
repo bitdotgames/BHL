@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
 using bhl;
+using bhl.marshall;
 using Xunit;
 
 public class TestAttrs : BHL_TestBase
@@ -263,5 +264,170 @@ public class TestAttrs : BHL_TestBase
 ---------^"
       )
     );
+  }
+
+  static List<string> WithAttr(ModuleLoader loader, string attr)
+  {
+    var modules = new List<string>();
+    Assert.True(loader.TryFindModulesWithAttr(attr, modules));
+    return modules;
+  }
+
+  [Theory]
+  [InlineData(ModuleBinaryFormat.FMT_BIN)]
+  [InlineData(ModuleBinaryFormat.FMT_LZ4_CHUNKED)]
+  public async Task TestModulesAreFoundByAttrWithoutLoading(ModuleBinaryFormat fmt)
+  {
+    CleanTestDir();
+    var files = new List<string>();
+    NewTestFile("a.bhl", "@rpc(\"a\")\nfunc A() {}\n@export\nint gvar", ref files);
+    NewTestFile("b.bhl", "namespace game {\n@ui.hint(\"tip\", true)\nclass B {\n@range(1, 2)\nfloat hp\n@rpc(\"hit\")\nfunc Hit() {}\n}\n}", ref files);
+    NewTestFile("c.bhl", "interface IC {\n@export\nfunc int bar()\n}\n@mode(Mode.Fast)\nenum Kind { A = 1 }", ref files);
+    //uses a class with attributes, has none of its own
+    NewTestFile("d.bhl", "import \"b\"\nclass D : game.B {}\nfunc D1() {}", ref files);
+
+    var conf = MakeCompileConf(files, BindAttrs);
+    conf.proj.module_fmt = fmt;
+
+    var loader = new ModuleLoader(new Types(), await CompileFiles(conf));
+
+    Assert.True(loader.AttrsIndexed);
+    Assert.Equal(new[] { "a", "b" }, WithAttr(loader, "rpc"));
+    Assert.Equal(new[] { "a", "c" }, WithAttr(loader, "export"));
+    Assert.Equal(new[] { "b" }, WithAttr(loader, "range"));
+    Assert.Equal(new[] { "b" }, WithAttr(loader, "ui.hint"));
+    Assert.Equal(new[] { "c" }, WithAttr(loader, "mode"));
+    Assert.Empty(WithAttr(loader, "nope"));
+    Assert.Equal(new[] { "export", "rpc" }, loader.Entries["a"].attrs);
+    Assert.Null(loader.Entries["d"].attrs);
+  }
+
+  [Fact]
+  public async Task TestCachedModulesStayInAttrsIndex()
+  {
+    CleanTestDir();
+    var files = new List<string>();
+    NewTestFile("a.bhl", "@rpc(\"a\")\nfunc int A() { return 1 }", ref files);
+    int bidx = NewTestFile("b.bhl", "import \"a\"\n@export\nfunc int B() { return A() }", ref files);
+    //nothing stale needs it: its symbols are not even materialized
+    NewTestFile("c.bhl", "@mode(Mode.Fast)\nenum Kind { A = 1 }", ref files);
+
+    await CompileFiles(new CompilationExecutor(), MakeCompileConf(files, BindAttrs, use_cache: true));
+
+    File.WriteAllText(files[bidx], "import \"a\"\n@range(1, 2)\nfunc int B() { return A() + 1 }");
+    File.SetLastWriteTimeUtc(files[bidx], DateTime.UtcNow.AddSeconds(1));
+
+    {
+      var exec = new CompilationExecutor();
+      var loader = new ModuleLoader(new Types(), await CompileFiles(exec, MakeCompileConf(files, BindAttrs, use_cache: true)));
+      Assert.Equal(2, exec.cache_hits);
+      Assert.Equal(new[] { "a" }, WithAttr(loader, "rpc"));
+      Assert.Equal(new[] { "b" }, WithAttr(loader, "range"));
+      Assert.Equal(new[] { "c" }, WithAttr(loader, "mode"));
+      Assert.Empty(WithAttr(loader, "export"));
+    }
+  }
+
+  //the header as it was written before the index of attributes
+  class HeaderV1 : IMarshallable
+  {
+    public class Entry : IMarshallable
+    {
+      public string name = "";
+      public int blob;
+      public int offset;
+      public int len;
+
+      public void Sync(SyncContext ctx)
+      {
+        Marshall.Sync(ctx, ref name);
+        Marshall.Sync(ctx, ref blob);
+        Marshall.Sync(ctx, ref offset);
+        Marshall.Sync(ctx, ref len);
+      }
+    }
+
+    public List<ModuleLoader.RequiredBinding> required_bindings = new List<ModuleLoader.RequiredBinding>();
+    public List<ModuleLoader.Blob> blobs = new List<ModuleLoader.Blob>();
+    public List<Entry> modules = new List<Entry>();
+
+    public void Sync(SyncContext ctx)
+    {
+      Marshall.Sync(ctx, required_bindings);
+      Marshall.Sync(ctx, blobs);
+      Marshall.Sync(ctx, modules);
+    }
+  }
+
+  async Task<MemoryStream> CompileWithAttrs()
+  {
+    CleanTestDir();
+    var files = new List<string>();
+    NewTestFile("a.bhl", "@rpc(\"a\")\nfunc int A() { return 1 }", ref files);
+    NewTestFile("b.bhl", "func int B() { return 2 }", ref files);
+
+    var ms = new MemoryStream();
+    (await CompileFiles(MakeCompileConf(files, BindAttrs))).CopyTo(ms);
+    ms.Position = 0;
+    return ms;
+  }
+
+  static HeaderV1 ReadHeaderV1(Stream s)
+  {
+    var reader = new MsgPackDataReader(s);
+    byte version = 0;
+    reader.ReadU8(ref version);
+    Assert.Equal(ModuleDeclared.FORMAT_VERSION, version);
+    var header = new HeaderV1();
+    Marshall.Sync(SyncContext.NewReader(reader), ref header);
+    return header;
+  }
+
+  [Fact]
+  public async Task TestFileWithAttrsIndexIsReadByOlderRuntime()
+  {
+    var ms = await CompileWithAttrs();
+
+    var header = ReadHeaderV1(ms);
+
+    Assert.Equal(2, header.modules.Count);
+    Assert.Equal("a", header.modules[0].name);
+    Assert.Equal("b", header.modules[1].name);
+    //the modules start right where an older runtime stops reading the header
+    long data_pos = ms.Position;
+    ms.Position = 0;
+    new ModuleLoader(new Types(), ms);
+    Assert.Equal(data_pos, ms.Position);
+  }
+
+  [Fact]
+  public async Task TestFileWithoutAttrsIndex()
+  {
+    var ms = await CompileWithAttrs();
+    var header = ReadHeaderV1(ms);
+    var data = new byte[ms.Length - ms.Position];
+    ms.Read(data, 0, data.Length);
+
+    //as an older compiler writes it
+    var old = new MemoryStream();
+    var w = new MsgPackDataWriter(old);
+    w.WriteU8(ModuleDeclared.FORMAT_VERSION);
+    Marshall.Sync(SyncContext.NewWriter(w), ref header);
+    old.Write(data, 0, data.Length);
+    Assert.True(old.Length < ms.Length);
+
+    var ts = new Types();
+    var loader = new ModuleLoader(ts, old);
+    var vm = new VM(ts, loader);
+
+    Assert.False(loader.AttrsIndexed);
+    var modules = new List<string>();
+    Assert.False(loader.TryFindModulesWithAttr("rpc", modules));
+    Assert.Empty(modules);
+    //and it works as before
+    Assert.Equal("rpc('a')", DumpLoaded(vm, "a", "A"));
+    Assert.True(vm.LoadModule("b"));
+    Assert.Equal(2, Execute(vm, "B").Stack.Pop().num);
+    CommonChecks(vm);
   }
 }

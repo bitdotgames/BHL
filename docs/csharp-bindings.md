@@ -187,6 +187,26 @@ foreach(var attr in symbol.attrs)
 
 Attributes are stored in the compiled module together with the symbol they are on.
 
+A compiled file also lists, for each module, the names of the attributes used in it, so the host
+can tell which modules to look at without loading any of them:
+
+```csharp
+var loader = new ModuleLoader(types, stream);
+var modules = new List<string>();
+if(loader.TryFindModulesWithAttr("rpc", modules))
+{
+    // names of the modules with at least one '@rpc' symbol, in the order of the file
+}
+else
+{
+    // the file was compiled before v3.0.0-beta55 and has no such list: load every module
+}
+```
+
+The name is the full one, as in `attr.name`: `export`, `ui.hint`. The list says which modules, not
+which symbols: load a module and read `symbol.attrs` for those. Only a module's own symbols count:
+a class inheriting a member with an attribute doesn't put its module on the list.
+
 ## Important rules
 
 - Always call `cl.Setup()` after all fields and methods have been defined.

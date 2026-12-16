@@ -57,6 +57,8 @@ public class ModuleLoader : IModuleLoader
     //in the unpacked blob
     public int offset;
     public int len;
+    //names of the attributes used anywhere in the module, null if there are none, see Header.attrs_indexed
+    public List<string> attrs;
 
     public void Sync(marshall.SyncContext ctx)
     {
@@ -64,6 +66,7 @@ public class ModuleLoader : IModuleLoader
       marshall.Marshall.Sync(ctx, ref blob);
       marshall.Marshall.Sync(ctx, ref offset);
       marshall.Marshall.Sync(ctx, ref len);
+      marshall.Marshall.Sync(ctx, ref attrs);
     }
   }
 
@@ -87,12 +90,15 @@ public class ModuleLoader : IModuleLoader
     public List<RequiredBinding> required_bindings = new List<RequiredBinding>();
     public List<Blob> blobs = new List<Blob>();
     public List<Entry> modules = new List<Entry>();
+    //NOTE: tells a file whose modules use no attributes from one written before Entry.attrs
+    public bool attrs_indexed;
 
     public void Sync(marshall.SyncContext ctx)
     {
       marshall.Marshall.Sync(ctx, required_bindings);
       marshall.Marshall.Sync(ctx, blobs);
       marshall.Marshall.Sync(ctx, modules);
+      marshall.Marshall.Sync(ctx, ref attrs_indexed);
     }
   }
 
@@ -108,6 +114,9 @@ public class ModuleLoader : IModuleLoader
 
   Dictionary<string, Entry> name2entry = new Dictionary<string, Entry>();
   public IReadOnlyDictionary<string, Entry> Entries => name2entry;
+
+  //false for a file compiled before the index existed: its modules must be loaded to see their attributes
+  public bool AttrsIndexed { get; private set; }
 
   List<(string name, string version)> required_bindings = new List<(string name, string version)>();
   public IEnumerable<(string name, string version)> RequiredBindings => required_bindings;
@@ -142,6 +151,7 @@ public class ModuleLoader : IModuleLoader
       required_bindings.Add((rb.name, rb.version));
 
     blobs = header.blobs;
+    AttrsIndexed = header.attrs_indexed;
 
     foreach(var ent in header.modules)
     {
@@ -153,6 +163,21 @@ public class ModuleLoader : IModuleLoader
       name2entry.Add(ent.name, ent);
       ++blobs[ent.blob].modules_num;
     }
+  }
+
+  //Adds the modules having a symbol with the attribute (its full name: 'export', 'ui.hint'), in the
+  //order of the file, without loading any of them. False if the file has no index of attributes
+  public bool TryFindModulesWithAttr(string attr_name, List<string> modules)
+  {
+    if(!AttrsIndexed)
+      return false;
+
+    foreach(var kv in name2entry)
+    {
+      if(kv.Value.attrs != null && kv.Value.attrs.Contains(attr_name))
+        modules.Add(kv.Key);
+    }
+    return true;
   }
 
   public ModuleDeclared Load(string module_name, INamedResolver resolver)

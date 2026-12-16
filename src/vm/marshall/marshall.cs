@@ -250,6 +250,21 @@ public static class Marshall
     EndArray(ctx, v);
   }
 
+  //NOTE: null when it's empty
+  static public void Sync(SyncContext ctx, ref List<string> v)
+  {
+    int size = BeginArray(ctx, ref v);
+    for(int i = 0; i < size; ++i)
+    {
+      var tmp = ctx.is_read ? "" : v[i];
+      Sync(ctx, ref tmp);
+      if(ctx.is_read)
+        v.Add(tmp);
+    }
+
+    EndArray(ctx, v);
+  }
+
   static public void Sync(SyncContext ctx, List<uint> v)
   {
     int size = BeginArray(ctx, v);

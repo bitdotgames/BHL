@@ -534,16 +534,20 @@ public class CompilationExecutor
 
   //NOTE: 'N'/'S' marks a namespace vs anything else - namespaces of the same path merge across
   //      modules while anything else collides, so the kind has to survive the round trip
-  static byte[] EncodeDecls(IEnumerable<Namespace.Decl> decls)
+  //NOTE: 'A' lines are the names of the module's attributes: a module whose symbols are skipped
+  //      still has to be in the index of the result file
+  static byte[] EncodeDecls(IEnumerable<Namespace.Decl> decls, List<string> attrs)
   {
     var sb = new StringBuilder();
     foreach(var d in decls)
       sb.Append(d.is_namespace ? 'N' : 'S').Append(d.path).Append('\n');
+    foreach(var a in attrs)
+      sb.Append('A').Append(a).Append('\n');
 
     return System.Text.Encoding.UTF8.GetBytes(sb.ToString());
   }
 
-  static List<Namespace.Decl> DecodeDecls(byte[] bytes, string module_name)
+  static List<Namespace.Decl> DecodeDecls(byte[] bytes, string module_name, List<string> attrs)
   {
     var res = new List<Namespace.Decl>();
 
@@ -551,7 +555,10 @@ public class CompilationExecutor
     {
       if(line.Length < 1)
         continue;
-      res.Add(new Namespace.Decl(line.Substring(1), line[0] == 'N', null, module_name));
+      if(line[0] == 'A')
+        attrs.Add(line.Substring(1));
+      else
+        res.Add(new Namespace.Decl(line.Substring(1), line[0] == 'N', null, module_name));
     }
 
     return res;
@@ -729,6 +736,7 @@ public class CompilationExecutor
   {
     var module_names = new string[conf.files.Count];
     var module_bytes = new byte[conf.files.Count][];
+    var module_attrs = new List<string>[conf.files.Count];
 
     //NOTE: we'd like to write file binary modules in the same order they were added
     for(int file_idx = 0; file_idx < conf.files.Count; ++file_idx)
@@ -742,12 +750,16 @@ public class CompilationExecutor
           var interim = cw.file2interim[file];
           module_names[file_idx] = interim.module_path.name;
           module_bytes[file_idx] = interim.compiled_bytes;
+          //NOTE: a module is either materialized or has its attributes replayed from the cache
+          module_attrs[file_idx] = cw.file2module.TryGetValue(file, out var module)
+            ? Namespace.CollectAttrNames(module)
+            : interim.cached_attrs ?? new List<string>();
           break;
         }
       }
     }
 
-    var header = new ModuleLoader.Header();
+    var header = new ModuleLoader.Header { attrs_indexed = true };
     //what each of header.blobs holds
     var blobs_bytes = new List<byte[]>();
     long blobs_len = 0;
@@ -761,7 +773,7 @@ public class CompilationExecutor
 
     void AddModule(int idx, int offset)
     {
-      header.modules.Add(new ModuleLoader.Entry { name = module_names[idx], blob = header.blobs.Count, offset = offset, len = module_bytes[idx].Length });
+      header.modules.Add(new ModuleLoader.Entry { name = module_names[idx], blob = header.blobs.Count, offset = offset, len = module_bytes[idx].Length, attrs = module_attrs[idx] });
     }
 
     if(conf.proj.module_fmt == ModuleBinaryFormat.FMT_BIN)
@@ -852,7 +864,7 @@ public class CompilationExecutor
           //NOTE: only a materialized module can have its declarations recomputed, a skipped
           //      one keeps whatever the blob already holds (the fallback below)
           if(file2module.TryGetValue(file, out var module))
-            decls_fresh[file] = (interim.compiled_write_ticks, EncodeDecls(Namespace.EnumDecls(module)));
+            decls_fresh[file] = (interim.compiled_write_ticks, EncodeDecls(Namespace.EnumDecls(module), Namespace.CollectAttrNames(module)));
         }
       }
     }
@@ -1046,7 +1058,8 @@ public class CompilationExecutor
            conf.cache_blob.TryGetDecls(current_file, out var decl_bytes, out var _))
         {
           interim.symbols_skipped = true;
-          interim.cached_decls = DecodeDecls(decl_bytes, interim.module_path.name);
+          interim.cached_attrs = new List<string>();
+          interim.cached_decls = DecodeDecls(decl_bytes, interim.module_path.name, interim.cached_attrs);
           ++cache_hits;
           return;
         }
