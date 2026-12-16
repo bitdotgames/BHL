@@ -294,16 +294,18 @@ public static class ScopeExtensions
     return str;
   }
 
-  public static void ForAllSymbols(this IScope scope, System.Action<Symbol> cb)
+  //NOTE: declared_only - a class gives the members it declares, without the inherited ones
+  public static void ForAllSymbols(this IScope scope, System.Action<Symbol> cb, bool declared_only = false)
   {
-    if(!(scope is IEnumerable<Symbol> ies))
+    var ies = declared_only && scope is ClassSymbol cs ? cs.members : scope as IEnumerable<Symbol>;
+    if(ies == null)
       return;
 
     foreach(var m in ies)
     {
       cb(m);
       if(m is IScope s)
-        s.ForAllSymbols(cb);
+        s.ForAllSymbols(cb, declared_only);
     }
   }
 

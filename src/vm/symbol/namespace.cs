@@ -69,7 +69,8 @@ public class Namespace : Symbol, IScope,
     return this.ResolveSymbolByPath(path);
   }
 
-  public void ForAllLocalSymbols(System.Action<Symbol> cb)
+  //NOTE: declared_only - a class gives the members it declares, without the inherited ones
+  public void ForAllLocalSymbols(System.Action<Symbol> cb, bool declared_only = false)
   {
     for(int m = 0; m < members.Count; ++m)
     {
@@ -83,10 +84,10 @@ public class Namespace : Symbol, IScope,
       if(ns != null)
       {
         if(ns.indirectness == 0)
-          ns.ForAllLocalSymbols(cb);
+          ns.ForAllLocalSymbols(cb, declared_only);
       }
       else if(member is IScope s)
-        s.ForAllSymbols(cb);
+        s.ForAllSymbols(cb, declared_only);
     }
   }
 
@@ -295,32 +296,16 @@ public class Namespace : Symbol, IScope,
   public static List<string> CollectAttrNames(ModuleDeclared module)
   {
     var names = new SortedSet<string>(StringComparer.Ordinal);
-    CollectAttrNames(module.ns.members, names);
-    return new List<string>(names);
-  }
-
-  static void CollectAttrNames(IEnumerable<Symbol> symbols, SortedSet<string> names)
-  {
-    foreach(var symb in symbols)
+    //NOTE: what a class inherits belongs to the module declaring it
+    module.ns.ForAllLocalSymbols(delegate(Symbol symb)
     {
-      //NOTE: comes from an import or names nothing of its own, as in EnumDecls
-      if(symb is Namespace ns && (ns.indirectness != 0 || ns.is_alias))
-        continue;
-
       if(symb.attrs != null)
       {
         foreach(var attr in symb.attrs)
           names.Add(attr.name);
       }
-
-      //NOTE: the own members: what a class inherits belongs to the module declaring it
-      if(symb is Namespace sub_ns)
-        CollectAttrNames(sub_ns.members, names);
-      else if(symb is ClassSymbol cs)
-        CollectAttrNames(cs.members, names);
-      else if(symb is InterfaceSymbol ifs)
-        CollectAttrNames(ifs.members, names);
-    }
+    }, declared_only: true);
+    return new List<string>(names);
   }
 
   // Each module is parsed against its own private Namespace, so a global redeclared across
