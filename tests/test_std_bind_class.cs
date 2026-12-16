@@ -20,11 +20,11 @@ public class TestStdBindClass : BHL_TestBase
   {
     string path = Path.Combine(dir, "mybase.bhl");
     File.WriteAllText(path, @"
-import ""std:symbols""
+import "":std:symbols""
 
 func RegisterBindings(std.symbols.Types types)
 {
-  var module = std.symbols.NewModuleDeclared(""mybase"")
+  var module = std.symbols.NewModuleDeclared("":mybase"")
   var ns = module.ns
 
   var cl = std.symbols.NewClassSymbolScript(module, ""Base"", null, null)
@@ -49,7 +49,7 @@ func RegisterBindings(std.symbols.Types types)
       var bindings = new ScriptedBindings(new List<string> { binding_script }, "RegisterBindings", use_cache: false, tmp_dir: dir);
 
       string derived_bhl = @"
-      import ""mybase""
+      import "":mybase""
 
       class MyScript : Base
       {
@@ -99,7 +99,7 @@ func RegisterBindings(std.symbols.Types types)
   {
     public void Register(Types ts)
     {
-      var module = new ModuleDeclared("nativebase");
+      var module = new ModuleDeclared(":nativebase");
 
       var cl = std.symbols.NewClassSymbolScript(module, "Base");
       module.ns.Define(cl);
@@ -116,7 +116,7 @@ func RegisterBindings(std.symbols.Types types)
     var bindings = new NativeBaseBindings();
 
     string derived_bhl = @"
-    import ""nativebase""
+    import "":nativebase""
 
     class MyScript : Base
     {
@@ -151,7 +151,7 @@ func RegisterBindings(std.symbols.Types types)
   {
     public void Register(Types ts)
     {
-      var module = new ModuleDeclared("nativecomponent");
+      var module = new ModuleDeclared(":nativecomponent");
 
       var cl = std.symbols.NewClassSymbolScript(module, "Component");
       module.ns.Define(cl);
@@ -169,7 +169,7 @@ func RegisterBindings(std.symbols.Types types)
     var bindings = new NativeComponentBindings();
 
     string derived_bhl = @"
-    import ""nativecomponent""
+    import "":nativecomponent""
 
     class MyScript : Component
     {
@@ -205,11 +205,11 @@ func RegisterBindings(std.symbols.Types types)
     {
       string path = Path.Combine(dir, "badbase.bhl");
       File.WriteAllText(path, @"
-import ""std:symbols""
+import "":std:symbols""
 
 func RegisterBindings(std.symbols.Types types)
 {
-  var module = std.symbols.NewModuleDeclared(""badbase"")
+  var module = std.symbols.NewModuleDeclared("":badbase"")
   var cl = std.symbols.NewClassSymbolScript(module, ""Base"", null, null)
   module.ns.Define(cl)
   cl.DefineVirtualMethod(""Foo"", types.T(""int""), [])

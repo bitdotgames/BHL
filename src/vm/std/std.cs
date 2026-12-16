@@ -30,7 +30,7 @@ public static partial class std
 
   static public ModuleDeclared MakeModule(Types ts)
   {
-    var m = new ModuleDeclared("std");
+    var m = new ModuleDeclared(":std");
 
     var std = m.ns.Nest("std");
 
@@ -84,7 +84,7 @@ public static partial class std
   {
     static public ModuleDeclared MakeModule(Types ts)
     {
-      var m = new ModuleDeclared("std:io");
+      var m = new ModuleDeclared(":std:io");
 
       var io = m.ns.Nest("std").Nest("io");
 

@@ -882,7 +882,7 @@ public class TestYield : BHL_TestBase
   public void TestYieldTrueInWhile()
   {
     string bhl = @"
-    import ""std""
+    import "":std""
 
     coro func test()
     {
@@ -910,7 +910,7 @@ public class TestYield : BHL_TestBase
   public void TestYieldTrueInDoWhile()
   {
     string bhl = @"
-    import ""std""
+    import "":std""
 
     coro func test()
     {

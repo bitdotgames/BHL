@@ -1,6 +1,6 @@
 # Functions in BHL
 
-> Examples below use `std.io.WriteLine`, which needs `import "std:io"` at the top of the file.
+> Examples below use `std.io.WriteLine`, which needs `import ":std:io"` at the top of the file.
 
 ## Function Declaration
 

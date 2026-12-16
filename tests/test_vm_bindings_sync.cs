@@ -20,7 +20,7 @@ public class TestVMBindingsSync
   {
     public void Register(Types ts)
     {
-      ts.RegisterModule(new ModuleDeclared(ModName));
+      ts.RegisterModule(new ModuleDeclared(":" + ModName));
     }
   }
 
@@ -34,7 +34,7 @@ public class TestVMBindingsSync
   static async Task<(byte[] bytes, string dir)> CompileImporter()
   {
     var dir = MakeTempDir();
-    File.WriteAllText(Path.Combine(dir, "importer.bhl"), $"import \"{ModName}\"\n");
+    File.WriteAllText(Path.Combine(dir, "importer.bhl"), $"import \":{ModName}\"\n");
 
     var proj = new ProjectConf();
     proj.src_dirs.Add(dir);
@@ -96,7 +96,7 @@ public class TestVMBindingsSync
 
       foreach(var (name, _) in loader.RequiredBindings)
       {
-        var decl = vm.types.FindRegisteredModule(name);
+        var decl = vm.types.FindRegisteredModule(":" + name);
         if(decl != null)
           vm.RegisterModule(decl);
       }

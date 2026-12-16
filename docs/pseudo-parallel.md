@@ -1,6 +1,6 @@
 # Parallel Execution in BHL
 
-> Examples below use `std.io.WriteLine`, which needs `import "std:io"` at the top of the file.
+> Examples below use `std.io.WriteLine`, which needs `import ":std:io"` at the top of the file.
 
 BHL provides powerful parallel execution capabilities through the `paral` and `paral_all` blocks. These constructs allow you to run multiple code blocks concurrently within coroutines.
 

@@ -797,7 +797,7 @@ public class TestInterface : BHL_TestBase
   public void TestScriptInterfaceDeclaredFromBhlBindings()
   {
     string bindings_bhl = @"
-    import ""std:symbols""
+    import "":std:symbols""
 
     func RegisterBindings(std.symbols.Types types) {
       var ifs = std.symbols.NewInterfaceSymbolScript(""IFoo"")

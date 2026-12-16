@@ -7,7 +7,7 @@ public class TestBindings : BHL_TestBase
   public void TestExample()
   {
     string bhl = @"
-    import ""std:symbols""
+    import "":std:symbols""
 
     func RegisterBindings(std.symbols.Types types) {
       {

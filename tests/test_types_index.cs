@@ -12,7 +12,7 @@ public class TestTypesIndex
 
   static ClassSymbolNative MakeAndRegister(Types types, string module_name, string type_name)
   {
-    var module = new ModuleDeclared(module_name);
+    var module = new ModuleDeclared(":" + module_name);
     var ns = module.ns.Nest(module_name);
     var cl = new ClassSymbolNative(new Origin(), type_name, typeof(object));
     ns.Define(cl);

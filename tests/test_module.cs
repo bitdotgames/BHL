@@ -1651,7 +1651,7 @@ public class TestModule : BHL_TestBase
   public async Task TestImportNativeModulesFromCachedModule()
   {
     string bhl1 = @"
-    import ""std""
+    import "":std""
 
     class Foo { }
 

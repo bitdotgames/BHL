@@ -2,9 +2,9 @@ using System;
 
 namespace bhl {
 
-//NOTE: registers a real "unity" module (via Types.RegisterModule) instead of writing
+//NOTE: registers a real ":unity" module (via Types.RegisterModule) instead of writing
 //      straight into the global namespace - see example/gameplay for that flat style.
-//      Scripts need `import "unity"` to reach unity.Vector3/unity.Mathf.Floor/etc.
+//      Scripts need `import ":unity"` to reach unity.Vector3/unity.Mathf.Floor/etc.
 //      [Preserve] guards against IL2CPP/Mono stripping
 #if UNITY_5_3_OR_NEWER
 [UnityEngine.Scripting.Preserve]
@@ -23,7 +23,7 @@ public class UnityBindings : IUserBindings
 
   public void Register(Types types)
   {
-    var m = new ModuleDeclared("unity");
+    var m = new ModuleDeclared(":unity");
     var ns = m.ns.Nest("unity");
 
     {

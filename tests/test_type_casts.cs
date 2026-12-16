@@ -1772,7 +1772,7 @@ public class TestTypeCasts : BHL_TestBase
     public void _1()
     {
       string bhl = @"
-      import ""std""
+      import "":std""
 
       func string test()
       {
@@ -1791,7 +1791,7 @@ public class TestTypeCasts : BHL_TestBase
     public void _2()
     {
       string bhl = @"
-      import ""std""
+      import "":std""
 
       func string test()
       {
@@ -1810,7 +1810,7 @@ public class TestTypeCasts : BHL_TestBase
     public void _3()
     {
       string bhl = @"
-      import ""std""
+      import "":std""
 
       func string test()
       {
@@ -1832,7 +1832,7 @@ public class TestTypeCasts : BHL_TestBase
     public void _1()
     {
       string bhl = @"
-      import ""std""
+      import "":std""
 
       class Foo {
       }
@@ -1853,7 +1853,7 @@ public class TestTypeCasts : BHL_TestBase
     public void _2()
     {
       string bhl = @"
-      import ""std""
+      import "":std""
 
       class Foo {
       }

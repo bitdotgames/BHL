@@ -20,7 +20,7 @@ public class TestBindingsConf
   {
     string path = Path.Combine(dir, file_name);
     File.WriteAllText(path, $@"
-import ""std:symbols""
+import "":std:symbols""
 func string,string BindingInfo() {{
   return ""{decl_name}"", ""{version}""
 }}
@@ -193,7 +193,7 @@ func RegisterBindings(std.symbols.Types types) {{
 
     public void Register(Types ts)
     {
-      ts.RegisterModule(new ModuleDeclared(TestName));
+      ts.RegisterModule(new ModuleDeclared(":" + TestName));
     }
   }
 
@@ -229,7 +229,7 @@ func RegisterBindings(std.symbols.Types types) {{
       //      above - proves the sources-based scripted binding never ran
       var ts = new Types();
       bindings.Register(ts);
-      Assert.NotNull(ts.FindRegisteredModule(FakeLiveBindings.TestName));
+      Assert.NotNull(ts.FindRegisteredModule(":" + FakeLiveBindings.TestName));
     }
     finally
     {

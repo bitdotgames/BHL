@@ -17,19 +17,19 @@ public class TestExplicitBindings
   [BhlBinding(ModName, "1.2.0")]
   public class ModBindings : IUserBindings
   {
-    public void Register(Types ts) => ts.RegisterModule(new ModuleDeclared(ModName));
+    public void Register(Types ts) => ts.RegisterModule(new ModuleDeclared(":" + ModName));
   }
 
   //NOTE: same module, deliberately a major behind what the bytecode will require
   public class StaleModBindings : IUserBindings
   {
-    public void Register(Types ts) => ts.RegisterModule(new ModuleDeclared(ModName));
+    public void Register(Types ts) => ts.RegisterModule(new ModuleDeclared(":" + ModName));
   }
 
   [BhlBinding(ModName2, "1.0.0")]
   public class ModBindings2 : IUserBindings
   {
-    public void Register(Types ts) => ts.RegisterModule(new ModuleDeclared(ModName2));
+    public void Register(Types ts) => ts.RegisterModule(new ModuleDeclared(":" + ModName2));
   }
 
   static string MakeTempDir()
@@ -45,7 +45,7 @@ public class TestExplicitBindings
   {
     var dir = MakeTempDir();
     File.WriteAllText(Path.Combine(dir, "importer.bhl"),
-      two ? $"import \"{ModName}\"\nimport \"{ModName2}\"\n" : $"import \"{ModName}\"\n");
+      two ? $"import \":{ModName}\"\nimport \":{ModName2}\"\n" : $"import \":{ModName}\"\n");
 
     var proj = new ProjectConf();
     proj.src_dirs.Add(dir);

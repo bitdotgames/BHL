@@ -3277,7 +3277,7 @@ public class TestVM : BHL_TestBase
   public void TestSimpleImportedNativeFunc()
   {
     string bhl = @"
-    import ""std""
+    import "":std""
 
     func test()
     {

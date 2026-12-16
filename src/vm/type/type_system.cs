@@ -126,8 +126,18 @@ public partial class Types : INamedResolver, IProxyTypeCache
     ns.members.UnionWith(static_module.ns.members);
   }
 
+  public const char NATIVE_MODULE_PREFIX = ':';
+
+  //NOTE: ":std:io" - the leading colon tells a native module from a script file in an import
+  public static bool IsNativeModuleName(string name)
+  {
+    return !string.IsNullOrEmpty(name) && name[0] == NATIVE_MODULE_PREFIX;
+  }
+
   public void RegisterModule(ModuleDeclared m)
   {
+    if(!IsNativeModuleName(m.name))
+      throw new Exception("Native module '" + m.name + "' can't be imported: its name must start with '" + NATIVE_MODULE_PREFIX + "', e.g. ':" + m.name + "'");
     m.AssignId();
     modules.Add(m.name, m);
   }

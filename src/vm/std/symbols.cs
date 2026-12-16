@@ -66,7 +66,7 @@ public static partial class std
 
     static public ModuleDeclared MakeModule(Types ts)
     {
-      var m = new ModuleDeclared("std:symbols");
+      var m = new ModuleDeclared(":std:symbols");
 
       var symbols = m.ns.Nest("std").Nest("symbols");
 

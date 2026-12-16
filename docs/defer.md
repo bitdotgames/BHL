@@ -1,6 +1,6 @@
 # Defer Statement
 
-> Examples below use `std.io.WriteLine`, which needs `import "std:io"` at the top of the file.
+> Examples below use `std.io.WriteLine`, which needs `import ":std:io"` at the top of the file.
 
 `defer` schedules a block to run when the current scope exits, regardless of how it exits.
 

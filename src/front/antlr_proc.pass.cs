@@ -332,7 +332,12 @@ public partial class ANTLR_Processor
     {
       if(!ResolveImportedModule(kv.Value, proc_bundle, out var imported_module))
       {
-        AddError(kv.Key, "invalid import '" + kv.Value + "'");
+        //NOTE: 'import "std"' written the old way - say what it is now
+        string native_name = Types.NATIVE_MODULE_PREFIX + kv.Value.Replace('/', Types.NATIVE_MODULE_PREFIX);
+        if(_types.FindRegisteredModule(native_name) != null)
+          AddError(kv.Key, "invalid import '" + kv.Value + "': a native module is imported as '" + native_name + "'");
+        else
+          AddError(kv.Key, "invalid import '" + kv.Value + "'");
         continue;
       }
 

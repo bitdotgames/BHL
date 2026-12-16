@@ -1,4 +1,4 @@
-import "unity"
+import ":unity"
 
 func Main() {
   unity.Vector3 v = new unity.Vector3{

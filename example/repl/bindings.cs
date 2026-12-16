@@ -20,7 +20,7 @@ public class UnityBindings : IUserBindings
 
   public void Register(Types types)
   {
-    var m = new ModuleDeclared("unity");
+    var m = new ModuleDeclared(":unity");
     var ns = m.ns.Nest("unity");
 
     {

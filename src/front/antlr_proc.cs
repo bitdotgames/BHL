@@ -429,12 +429,12 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
   {
     module = null;
 
-    //let's check if it's a global native module
-    var native = _types.FindRegisteredModule(raw_import);
-    if(native != null)
+    //NOTE: a name starting with ':' is a native module and nothing else: it is never looked up
+    //      among the files, and a file is never shadowed by a native module
+    if(Types.IsNativeModuleName(raw_import))
     {
-      module = native;
-      return true;
+      module = _types.FindRegisteredModule(raw_import);
+      return module != null;
     }
 
     var file_path = imports_maybe.MapToFilePath(raw_import);

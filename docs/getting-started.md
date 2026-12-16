@@ -17,7 +17,7 @@ BHL is a strongly-typed programming language implemented in .NET, designed for b
 Create a file named `hello.bhl`:
 
 ```bhl
-import "std:io"
+import ":std:io"
 
 func main() {
     string message = "Hello, World!"
