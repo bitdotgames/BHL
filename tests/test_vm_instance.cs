@@ -209,6 +209,62 @@ public class TestVMInstance : BHL_TestBase
   }
 
   [Fact]
+  public void TestArgsOfHostCallAreChecked()
+  {
+    var ts = new Types();
+
+    var decl = CompileModule(@"
+    class Foo { }
+    class Bar { }
+    func int sum(int a, Foo foo, int b = 10)
+    {
+      return a + b
+    }
+    ", ts);
+    var vm = new VM(ts);
+    vm.LoadModule(new Module(decl));
+
+    Assert.True(vm.TryFindFuncAddr("sum", out var addr));
+    var fs = addr.fs;
+    var foo = vm.NewInstance("Foo");
+    var bar = vm.NewInstance("Bar");
+
+    {
+      var args = new StackList<Val>(Val.NewInt(1), foo);
+      Assert.True(fs.TryGetArgsInfo(args, out var args_info, out var error));
+      Assert.Null(error);
+      //the call takes over a reference of each argument
+      foo.RetainData();
+      Assert.Equal(11, vm.Execute(fs, args_info, args).Pop().num);
+    }
+
+    {
+      var args = new StackList<Val>(Val.NewInt(1), foo, Val.NewInt(2));
+      Assert.True(fs.TryGetArgsInfo(args, out var args_info, out var _));
+      foo.RetainData();
+      Assert.Equal(3, vm.Execute(fs, args_info, args).Pop().num);
+    }
+
+    {
+      Assert.False(fs.TryGetArgsInfo(new StackList<Val>(Val.NewInt(1)), out var _, out var error));
+      Assert.Equal("'sum' takes 2..3 argument(s), passed 1: func int(int,Foo,int)", error);
+    }
+
+    {
+      Assert.False(fs.TryGetArgsInfo(new StackList<Val>(Val.NewInt(1), bar), out var _, out var error));
+      Assert.Equal("'sum' argument #2 is 'Foo', passed 'Bar': func int(int,Foo,int)", error);
+    }
+
+    {
+      Assert.False(fs.TryGetArgsInfo(new StackList<Val>(foo, foo), out var _, out var error));
+      Assert.Equal("'sum' argument #1 is 'int', passed 'Foo': func int(int,Foo,int)", error);
+    }
+
+    foo.ReleaseData();
+    bar.ReleaseData();
+  }
+
+  [Fact]
   public void TestExecuteMethodRunsNonCoroMethodSynchronously()
   {
     var ts = new Types();

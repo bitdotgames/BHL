@@ -207,6 +207,31 @@ The name is the full one, as in `attr.name`: `export`, `ui.hint`. The list says 
 which symbols: load a module and read `symbol.attrs` for those. Only a module's own symbols count:
 a class inheriting a member with an attribute doesn't put its module on the list.
 
+## Calling a script function found at runtime
+
+`vm.Execute` and `vm.Start` trust the caller: the arguments are pushed as they are, whatever the
+function declares. When the script decides which function is called - one found by an attribute
+or named in a config - check the arguments first:
+
+```csharp
+var args = new StackList<Val>(Val.NewInt(1));
+if(!fs.TryGetArgsInfo(args, out var args_info, out var error))
+{
+    // e.g: 'Foo' argument #1 is 'string', passed 'int': func void(string,int)
+    Console.WriteLine(error);
+    return;
+}
+vm.Execute(fs, args_info, args);
+```
+
+`TryGetArgsInfo` checks the number of the arguments and the type of each value, and `args_info`
+it makes tells the function to use the default values of the trailing arguments which are not
+passed; `vm.Execute(fs, args)` without it expects every argument, the ones with defaults included.
+The types are checked the way a typed array checks an item written through `[]any`: any number
+fits a numeric or a `bool` argument, an object must be of the class or implement the interface,
+`null` fits any class and a value of `any` or without a type is not checked. `this` of a method is
+not a part of `args`. The returned type and `coro` are not checked.
+
 ## Important rules
 
 - Always call `cl.Setup()` after all fields and methods have been defined.

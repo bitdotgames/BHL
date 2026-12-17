@@ -353,6 +353,40 @@ public abstract class FuncSymbol : Symbol, ITyped, IScope,
     return GetTotalArgsNum() - GetDefaultArgsNum();
   }
 
+  //NOTE: for a host calling a function it has found at runtime (by an attribute, by a name from
+  //      configs): checks the values against the signature and makes args_info, where the omitted
+  //      trailing arguments use their default values. Values are checked as coarsely as
+  //      Types.IsStorableAs() does it. 'this' of a method is not a part of args
+  public bool TryGetArgsInfo(StackList<Val> args, out FuncArgsInfo args_info, out string error)
+  {
+    args_info = default;
+    error = null;
+
+    int total = GetTotalArgsNum();
+    int required = GetRequiredArgsNum();
+    if(args.Count < required || args.Count > total)
+    {
+      error = $"'{name}' takes {(required == total ? total.ToString() : required + ".." + total)} argument(s), passed {args.Count}: {signature}";
+      return false;
+    }
+
+    for(int i = 0; i < args.Count; ++i)
+    {
+      var arg = args[i];
+      var arg_type = signature.arg_types[i].Get();
+      if(!Types.IsStorableAs(arg, arg_type))
+      {
+        error = $"'{name}' argument #{i + 1} is '{arg_type.GetFullTypePath()}', passed '{arg.type.GetFullTypePath()}': {signature}";
+        return false;
+      }
+    }
+
+    args_info = new FuncArgsInfo(args.Count);
+    for(int i = args.Count; i < total; ++i)
+      args_info.UseDefaultArg(i - required, true);
+    return true;
+  }
+
   public bool HasDefaultArgAt(int i)
   {
     if(i >= GetTotalArgsNum())
