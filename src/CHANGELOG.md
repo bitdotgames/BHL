@@ -5,6 +5,15 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0-beta56]
+
+### Added
+- `FuncSymbol.TryGetArgsInfo`: the host checks the values it is about to pass to a script function
+  against its signature - their number, default arguments considered, and the type of each - and
+  gets an error text instead of a corrupted call. The `FuncArgsInfo` it makes uses the default
+  values of the omitted trailing arguments, which `vm.Execute(fs, args)` alone doesn't. For
+  functions the script picks: found by an attribute, named in a config. See `docs/csharp-bindings.md`
+
 ## [3.0.0-beta55]
 
 ### Added
