@@ -5,6 +5,18 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0-beta57]
+
+### Removed
+- Named bindings. `bhl.proj` has no `bindings` array: its bindings are `bindings_sources` (and
+  `bindings_dll`), with one `IUserBindings` entry which registers everything; a `bindings` key is an
+  error naming `bindings_sources`. Gone with it: `[BhlBinding]`, `BindingsRegistry` (the discovery
+  of bindings by reflection, the version and the registration order checks), `Types.RegisterBindings`,
+  `Types.RegisterBindingsVersion`, `ModuleLoader.RequiredBindings`, the `BindingInfo` function of
+  scripted bindings. The host registers its bindings itself: `new MyBindings().Register(types)`,
+  then `new VM(types, ..)` or `VM.FromBytecode(stream, types)`, which no longer finds them.
+  The file format is the same: the list of required bindings in the header stays, always empty
+
 ## [3.0.0-beta56]
 
 ### Added
