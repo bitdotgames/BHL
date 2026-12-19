@@ -44,7 +44,7 @@ public class TestLspWatchedFiles : IDisposable
   [Fact]
   public void ChangeToIncludedLibraryIsRelevantAndReloadsFromRoot()
   {
-    var lib_path = WriteFile(Path.Combine(dir, "pkg", "bhl.proj"), @"{ ""bindings"": [{ ""name"": ""lib"" }] }");
+    var lib_path = WriteFile(Path.Combine(dir, "pkg", "bhl.proj"), @"{ ""bindings_sources"": [""./lib.cs""] }");
     var root_path = WriteFile(Path.Combine(dir, "root", "bhl.proj"),
       $@"{{ ""includes"": [{JsonQuote(lib_path)}] }}");
     var proj = ProjectConf.ReadFromFile(root_path);
@@ -73,7 +73,7 @@ public class TestLspWatchedFiles : IDisposable
   [Fact]
   public void ChangeToTransitivelyIncludedLibraryIsRelevant()
   {
-    var inner_path = WriteFile(Path.Combine(dir, "inner", "bhl.proj"), @"{ ""bindings"": [{ ""name"": ""inner"" }] }");
+    var inner_path = WriteFile(Path.Combine(dir, "inner", "bhl.proj"), @"{ ""bindings_sources"": [""./inner.cs""] }");
     var outer_path = WriteFile(Path.Combine(dir, "outer", "bhl.proj"),
       $@"{{ ""includes"": [{JsonQuote(inner_path)}] }}");
     var root_path = WriteFile(Path.Combine(dir, "root", "bhl.proj"),

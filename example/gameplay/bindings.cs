@@ -3,14 +3,7 @@ using System.IO;
 
 namespace bhl {
 
-//NOTE: "example" must match the bindings entry name in bhl.proj, the compiler reads this file
-//      (without compiling it) as the bindings sources. At runtime discovered by reflection (see
-//      BindingsRegistry) - [Preserve] keeps IL2CPP/Mono's stripper from removing it, since
-//      nothing references it directly
-#if UNITY_5_3_OR_NEWER
-[UnityEngine.Scripting.Preserve]
-#endif
-[BhlBinding("example", "1.0.0")]
+//NOTE: the compiler reads this file (without compiling it) as the bindings sources
 public class MyBindings : IUserBindings
 {
   //must be present due to loading class instance from dll requirements

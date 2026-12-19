@@ -23,15 +23,12 @@ public class TestProjIncludes
     return path;
   }
 
-  static string WriteScriptedBinding(string path, string decl_name, string version)
+  static string WriteScriptedBinding(string path)
   {
-    return WriteFile(path, $@"
+    return WriteFile(path, @"
 import "":std:symbols""
-func string,string BindingInfo() {{
-  return ""{decl_name}"", ""{version}""
-}}
-func RegisterBindings(std.symbols.Types types) {{
-}}
+func RegisterBindings(std.symbols.Types types) {
+}
 ");
   }
 
@@ -53,9 +50,9 @@ func RegisterBindings(std.symbols.Types types) {{
     {
       var lib_dir = Path.Combine(dir, "pkg");
       Directory.CreateDirectory(Path.Combine(lib_dir, "scripts"));
-      WriteScriptedBinding(Path.Combine(lib_dir, "bindings.bhl"), "unity", "1.0.0");
+      WriteScriptedBinding(Path.Combine(lib_dir, "bindings.bhl"));
       WriteFile(Path.Combine(lib_dir, "bhl.proj"),
-        @"{ ""src_dirs"": [""./scripts""], ""bindings"": [{ ""name"": ""unity"", ""sources"": [""./bindings.bhl""] }] }");
+        @"{ ""src_dirs"": [""./scripts""], ""bindings_sources"": [""./bindings.bhl""] }");
 
       var proj = MakeProj(dir);
       proj.includes.Add(Path.Combine(lib_dir, "bhl.proj"));
@@ -65,7 +62,6 @@ func RegisterBindings(std.symbols.Types types) {{
       Assert.Equal(BuildUtils.NormalizeFilePath(Path.Combine(lib_dir, "scripts")), proj.src_dirs[0]);
 
       Assert.Single(proj.bindings);
-      Assert.Equal("unity", proj.bindings[0].name);
       Assert.Equal(BuildUtils.NormalizeFilePath(Path.Combine(lib_dir, "bindings.bhl")), proj.bindings[0].sources[0]);
     }
     finally
@@ -272,14 +268,14 @@ func RegisterBindings(std.symbols.Types types) {{
     var dir = MakeTempDir();
     try
     {
-      WriteFile(Path.Combine(dir, "pkg", "bhl.proj"), @"{ ""bindings"": [{ ""name"": ""rel"" }] }");
+      WriteFile(Path.Combine(dir, "pkg", "bhl.proj"), @"{ ""bindings_sources"": [""./rel.cs""] }");
 
       var proj = MakeProj(dir);
       proj.includes.Add("./pkg/bhl.proj");
       proj.Setup();
 
       Assert.Single(proj.bindings);
-      Assert.Equal("rel", proj.bindings[0].name);
+      Assert.EndsWith("/rel.cs", proj.bindings_sources[0]);
     }
     finally
     {
@@ -293,14 +289,14 @@ func RegisterBindings(std.symbols.Types types) {{
     var dir = MakeTempDir();
     try
     {
-      WriteFile(Path.Combine(dir, "pkg@1.2.3", "bhl.proj"), @"{ ""bindings"": [{ ""name"": ""wild"" }] }");
+      WriteFile(Path.Combine(dir, "pkg@1.2.3", "bhl.proj"), @"{ ""bindings_sources"": [""./wild.cs""] }");
 
       var proj = MakeProj(dir);
       proj.includes.Add(Path.Combine(dir, "pkg@*", "bhl.proj"));
       proj.Setup();
 
       Assert.Single(proj.bindings);
-      Assert.Equal("wild", proj.bindings[0].name);
+      Assert.EndsWith("/wild.cs", proj.bindings_sources[0]);
     }
     finally
     {
@@ -376,8 +372,8 @@ func RegisterBindings(std.symbols.Types types) {{
     var dir = MakeTempDir();
     try
     {
-      WriteFile(Path.Combine(dir, "pkg@1.0.0", "bhl.proj"), @"{ ""bindings"": [{ ""name"": ""dup"" }] }");
-      WriteFile(Path.Combine(dir, "pkg@2.0.0", "bhl.proj"), @"{ ""bindings"": [{ ""name"": ""dup"" }] }");
+      WriteFile(Path.Combine(dir, "pkg@1.0.0", "bhl.proj"), @"{ ""bindings_sources"": [""./dup.cs""] }");
+      WriteFile(Path.Combine(dir, "pkg@2.0.0", "bhl.proj"), @"{ ""bindings_sources"": [""./dup.cs""] }");
 
       var proj = MakeProj(dir);
       proj.includes.Add(Path.Combine(dir, "pkg@*", "bhl.proj"));
@@ -410,7 +406,7 @@ func RegisterBindings(std.symbols.Types types) {{
   }
 
   [Fact]
-  public void IncludeWithLegacyBindingsDllThrows()
+  public void IncludeWithBindingsDllThrows()
   {
     var dir = MakeTempDir();
     try
@@ -429,7 +425,7 @@ func RegisterBindings(std.symbols.Types types) {{
   }
 
   [Fact]
-  public void IncludedLegacyBindingsSourcesJoinTheLegacyEntry()
+  public void IncludedBindingsSourcesJoinTheRootsOwn()
   {
     var dir = MakeTempDir();
     try
@@ -443,7 +439,6 @@ func RegisterBindings(std.symbols.Types types) {{
       proj.Setup();
 
       Assert.Single(proj.bindings);
-      Assert.True(proj.bindings[0].is_legacy);
       Assert.Equal(new List<string> {
           BuildUtils.NormalizeFilePath(Path.Combine(dir, "register.cs")),
           BuildUtils.NormalizeFilePath(Path.Combine(lib_dir, "bind", "*.cs"))
@@ -457,7 +452,7 @@ func RegisterBindings(std.symbols.Types types) {{
   }
 
   [Fact]
-  public void NestedIncludedLegacyBindingsSourcesAreRelativeToTheirFile()
+  public void NestedIncludedBindingsSourcesAreRelativeToTheirFile()
   {
     var dir = MakeTempDir();
     try
@@ -467,13 +462,12 @@ func RegisterBindings(std.symbols.Types types) {{
       WriteFile(Path.Combine(sub_dir, "bhl.proj"), @"{ ""bindings_sources"": [""./sub.cs""] }");
       WriteFile(Path.Combine(lib_dir, "bhl.proj"), @"{ ""includes"": [""./sub/bhl.proj""], ""bindings_sources"": [""./lib.cs""] }");
 
-      //NOTE: no legacy fields of its own - the entry is made of the included ones
+      //NOTE: no fields of its own - the entry is made of the included ones
       var proj = MakeProj(dir);
       proj.includes.Add(Path.Combine(lib_dir, "bhl.proj"));
       proj.Setup();
 
       Assert.Single(proj.bindings);
-      Assert.True(proj.bindings[0].is_legacy);
       Assert.Contains(BuildUtils.NormalizeFilePath(Path.Combine(lib_dir, "lib.cs")), proj.bindings[0].sources);
       Assert.Contains(BuildUtils.NormalizeFilePath(Path.Combine(sub_dir, "sub.cs")), proj.bindings[0].sources);
       Assert.Equal(2, proj.bindings[0].sources.Count);
@@ -557,7 +551,7 @@ func RegisterBindings(std.symbols.Types types) {{
     {
       var inner_path = Path.Combine(dir, "inner", "bhl.proj");
       var outer_path = Path.Combine(dir, "outer", "bhl.proj");
-      WriteFile(inner_path, @"{ ""bindings"": [{ ""name"": ""inner_binding"" }] }");
+      WriteFile(inner_path, @"{ ""bindings_sources"": [""./inner_binding.cs""] }");
       WriteFile(outer_path, $@"{{ ""includes"": [{JsonQuote(inner_path)}] }}");
 
       var proj = MakeProj(dir);
@@ -565,7 +559,7 @@ func RegisterBindings(std.symbols.Types types) {{
       proj.Setup();
 
       Assert.Single(proj.bindings);
-      Assert.Equal("inner_binding", proj.bindings[0].name);
+      Assert.EndsWith("/inner_binding.cs", proj.bindings_sources[0]);
     }
     finally
     {
@@ -584,63 +578,19 @@ func RegisterBindings(std.symbols.Types types) {{
       var common_path = Path.Combine(dir, "common", "bhl.proj");
       var a_path = Path.Combine(dir, "a", "bhl.proj");
       var b_path = Path.Combine(dir, "b", "bhl.proj");
-      WriteFile(common_path, @"{ ""bindings"": [{ ""name"": ""common_binding"" }] }");
-      WriteFile(a_path, $@"{{ ""includes"": [{JsonQuote(common_path)}], ""bindings"": [{{ ""name"": ""a_binding"" }}] }}");
-      WriteFile(b_path, $@"{{ ""includes"": [{JsonQuote(common_path)}], ""bindings"": [{{ ""name"": ""b_binding"" }}] }}");
+      WriteFile(common_path, @"{ ""bindings_sources"": [""./common_binding.cs""] }");
+      WriteFile(a_path, $@"{{ ""includes"": [{JsonQuote(common_path)}], ""bindings_sources"": [""./a_binding.cs""] }}");
+      WriteFile(b_path, $@"{{ ""includes"": [{JsonQuote(common_path)}], ""bindings_sources"": [""./b_binding.cs""] }}");
 
       var proj = MakeProj(dir);
       proj.includes.Add(a_path);
       proj.includes.Add(b_path);
       proj.Setup();
 
-      Assert.Equal(3, proj.bindings.Count);
-      Assert.Single(proj.bindings, x => x.name == "common_binding");
-      Assert.Single(proj.bindings, x => x.name == "a_binding");
-      Assert.Single(proj.bindings, x => x.name == "b_binding");
-    }
-    finally
-    {
-      Directory.Delete(dir, true);
-    }
-  }
-
-  [Fact]
-  public void SameNameFromTwoDifferentIncludesThrows()
-  {
-    var dir = MakeTempDir();
-    try
-    {
-      var a_path = Path.Combine(dir, "a", "bhl.proj");
-      var b_path = Path.Combine(dir, "b", "bhl.proj");
-      WriteFile(a_path, @"{ ""bindings"": [{ ""name"": ""dup"" }] }");
-      WriteFile(b_path, @"{ ""bindings"": [{ ""name"": ""dup"" }] }");
-
-      var proj = MakeProj(dir);
-      proj.includes.Add(a_path);
-      proj.includes.Add(b_path);
-
-      Assert.Throws<Exception>(() => proj.Setup());
-    }
-    finally
-    {
-      Directory.Delete(dir, true);
-    }
-  }
-
-  [Fact]
-  public void SameNameBetweenRootAndIncludeThrows()
-  {
-    var dir = MakeTempDir();
-    try
-    {
-      var lib_path = Path.Combine(dir, "pkg", "bhl.proj");
-      WriteFile(lib_path, @"{ ""bindings"": [{ ""name"": ""dup"" }] }");
-
-      var proj = MakeProj(dir);
-      proj.includes.Add(lib_path);
-      proj.bindings.Add(new BindingsEntryConf { name = "dup" });
-
-      Assert.Throws<Exception>(() => proj.Setup());
+      Assert.Equal(3, proj.bindings_sources.Count);
+      Assert.Single(proj.bindings_sources, x => x.EndsWith("/common_binding.cs"));
+      Assert.Single(proj.bindings_sources, x => x.EndsWith("/a_binding.cs"));
+      Assert.Single(proj.bindings_sources, x => x.EndsWith("/b_binding.cs"));
     }
     finally
     {
@@ -655,19 +605,18 @@ func RegisterBindings(std.symbols.Types types) {{
     try
     {
       var lib_dir = Path.Combine(dir, "pkg");
-      WriteScriptedBinding(Path.Combine(lib_dir, "reg.bhl"), "included_e2e", "1.0.0");
+      WriteScriptedBinding(Path.Combine(lib_dir, "reg.bhl"));
       WriteFile(Path.Combine(lib_dir, "bhl.proj"),
-        @"{ ""bindings"": [{ ""name"": ""included_e2e"", ""sources"": [""./reg.bhl""] }] }");
+        @"{ ""bindings_sources"": [""./reg.bhl""] }");
 
       var proj = MakeProj(dir);
       proj.includes.Add(Path.Combine(lib_dir, "bhl.proj"));
       proj.Setup();
 
-      var bindings = (UserBindingsWithInfo)proj.LoadBindings();
+      var bindings = proj.LoadBindings();
 
-      Assert.Single(bindings.info);
-      Assert.Equal("included_e2e", bindings.info[0].name);
-      Assert.Equal("1.0.0", bindings.info[0].version);
+      Assert.IsType<ScriptedBindings>(bindings);
+      bindings.Register(new Types());
     }
     finally
     {
@@ -676,36 +625,4 @@ func RegisterBindings(std.symbols.Types types) {{
   }
 
   static string JsonQuote(string s) => "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
-
-  // a library registers before whatever depends on it: the entry order is what the compiler
-  // registers in, and the bytecode's native indices follow it
-  [Fact]
-  public void IncludedBindingsComeBeforeTheRootsOwn()
-  {
-    var dir = MakeTempDir();
-    try
-    {
-      var lib_dir = Path.Combine(dir, "lib");
-      Directory.CreateDirectory(lib_dir);
-      File.WriteAllText(Path.Combine(lib_dir, "bhl.proj"), @"{
-        ""name"": ""lib"",
-        ""src_dirs"": [""./""],
-        ""bindings"": [ { ""name"": ""lib_b"", ""sources"": [""./lib_bind.cs""] } ]
-      }");
-      File.WriteAllText(Path.Combine(lib_dir, "lib_bind.cs"), "//nothing to read here");
-
-      File.WriteAllText(Path.Combine(dir, "bhl.proj"), @"{
-        ""includes"": [""./lib/bhl.proj""],
-        ""src_dirs"": [""./""],
-        ""bindings"": [ { ""name"": ""root_b"", ""sources"": [""./root_bind.cs""] } ]
-      }");
-      File.WriteAllText(Path.Combine(dir, "root_bind.cs"), "//nothing to read here");
-
-      var proj = ProjectConf.ReadFromFile(Path.Combine(dir, "bhl.proj"));
-
-      var names = proj.bindings.Where(b => !b.is_legacy).Select(b => b.name).ToList();
-      Assert.Equal(new List<string>() { "lib_b", "root_b" }, names);
-    }
-    finally { Directory.Delete(dir, true); }
-  }
 }

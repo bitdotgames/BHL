@@ -78,9 +78,6 @@ public class TestTypesModuleResolve
       //NOTE: mirrors UnityBindings.bhl's shape - cross-references its own module via types.T
       File.WriteAllText(Path.Combine(dir, "bindings.bhl"), @"
 import "":std:symbols""
-func string,string BindingInfo() {
-  return ""testmod"", ""1.0.0""
-}
 func RegisterBindings(std.symbols.Types types) {
   var module = std.symbols.NewModuleDeclared("":testmod"")
   var ns = module.ns.Nest(""testmod"")
@@ -119,7 +116,6 @@ func float test() {
       proj.verbosity = 0;
       proj.bindings.Add(new BindingsEntryConf
       {
-        name = "testmod",
         sources = new List<string> { Path.Combine(dir, "bindings.bhl") }
       });
       proj.Setup();

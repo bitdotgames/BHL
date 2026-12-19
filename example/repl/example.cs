@@ -14,7 +14,7 @@ public class Example
     var vm = CompilationExecutor.CompileAndLoadVM(
       new List<string> { Path.Combine(dir, "example.bhl") },
       tmp_dir: Path.Combine(dir, "tmp"),
-      bindings: BindingsRegistry.CreateCombined(),
+      bindings: new UnityBindings(),
       verbosity: 1
     ).GetAwaiter().GetResult();
 

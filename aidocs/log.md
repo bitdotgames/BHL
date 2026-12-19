@@ -236,3 +236,9 @@ rework (`1e671d51`), the "append a field to a counted record" rule, the table of
 a `FORMAT_VERSION` bump, and the gotchas (seekable writer, `BeginJump` for nested reads,
 append only). Also records what was considered and dropped: trailing sections, a critical
 flag, a minor version, and a per-module runtime level.
+
+## [2026-12-19] update | Named bindings dropped
+
+`architecture/cs-bindings-caching.md`: the `cs_bindings.declared` cache is gone with
+`[BhlBinding]`; only the per-instance parse memo is left. `architecture/binary-format.md`:
+the header's `required_bindings` is kept for the format's sake and always empty.

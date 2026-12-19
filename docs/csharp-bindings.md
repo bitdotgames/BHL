@@ -283,13 +283,13 @@ referenced, so memory of a leaked cycle, which .NET would otherwise collect, is 
 
 ## Reading bindings sources without compiling them
 
-A `bindings` entry of `bhl.proj` may list C# registration sources directly. Without an explicit
-`dll` they are **read, not compiled**: the compiler and the LSP build the symbols from the
+`bindings_sources` of `bhl.proj` may list C# registration sources directly. Without
+`bindings_dll` they are **read, not compiled**: the compiler and the LSP build the symbols from the
 sources themselves, so editing them is picked up at once (the LSP watches them) and no .NET
-build is needed. With `dll` set the sources are built into it as before.
+build is needed. With `bindings_dll` set the sources are built into it as before.
 
 ```json
-"bindings" : [ { "name" : "game", "sources" : ["../autobind/*.cs"] } ]
+"bindings_sources" : ["../autobind/*.cs"]
 ```
 
 The sources are seen as if compiled with `BHL_FRONT` defined, so native code goes into
@@ -301,7 +301,6 @@ error naming the file and line:
   only `Register(Types types)` of the sources. Methods are called with plain positional
   arguments: unqualified within their class, `Class.Method(...)` (short or namespace-qualified)
   across classes. Overloads are not allowed.
-- **Version:** `[BhlBinding("name", "x.y.z")]` on a class declares the entry's (name, version).
 - **Statements:** blocks, local variables (`var`, typed or `const`, always initialized), calls,
   and the one conditional `if(<scope>.Resolve(<name>) == null) <statement>` (defines a symbol
   shared by several modules once). No other control flow, no assignments, no lambdas.
@@ -327,7 +326,7 @@ error naming the file and line:
 
 ## Bindings sources of an included project
 
-A `bhl.proj` pulled in through `includes` (a package's) may list its C# sources in the legacy
+A `bhl.proj` pulled in through `includes` (a package's) may list its C# sources in
 `bindings_sources`, relative to it: they join the including project's `bindings_sources`, read
 together with them, with the one entry point (`IUserBindings`) of the project. That's for the
 generated bindings of a package the project registers itself:
@@ -341,5 +340,4 @@ generated bindings of a package the project registers itself:
 ```
 
 An included `bindings_dll` or `bindings_manual_build` is an error: a dll is the build output of
-one project. A package registering its bindings itself, with its own name and version, is a
-`bindings` entry instead.
+one project.

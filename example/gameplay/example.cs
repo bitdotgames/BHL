@@ -9,7 +9,9 @@ public class Example
   {
     Console.WriteLine("Bindings gameplay example started");
 
-    var vm = VM.FromBytecode(new MemoryStream(File.ReadAllBytes(args[0])));
+    var types = new Types();
+    new MyBindings().Register(types);
+    var vm = VM.FromBytecode(new MemoryStream(File.ReadAllBytes(args[0])), types);
     vm.LoadModule("example");
     vm.Start("Unit");
 

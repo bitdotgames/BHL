@@ -8,26 +8,13 @@ which raised the recurring question: can the result be cached?
 
 ## What is cached today
 
-**The parse, per process.** `CsSourceBindings.Prog` memoizes
-`CsBindingsProgram.Read`. A build asks for the declared versions and then
-registers; the sources can't change in between, so this halves the cost. An
-LSP reload gets the same benefit (it also calls both).
+**The parse, per instance.** `CsSourceBindings` memoizes
+`CsBindingsProgram.Read`, so registering into several `Types` (the LSP) parses
+the sources once.
 
-**The declared `(name, version)` pairs, across processes.** An incremental
-build with nothing to recompile needs *only* the declared versions — it never
-registers — so parsing the sources just for them used to dominate such a build.
-They now live in `<tmp_dir>/cs_bindings.declared`, keyed on a CRC32 of the
-source contents plus `Defines`. A 20k-symbol binding took a no-op build from
-520 ms to 135 ms.
-
-The file is written temp-then-rename: a build and the LSP share it (both get
-`tmp_dir` from the same `bhl.proj`, `use_cache` defaults to `true`) and may run
-at once. A plain write lets a reader see a truncated *yet well formed* file —
-i.e. silently fewer declared versions, surfacing as a bogus "does not declare a
-version" error.
-
-A malformed or missing cache falls back to parsing, so the cache can never make
-a build fail; it is skipped entirely when a name/version contains a separator.
+There used to be a second cache, `<tmp_dir>/cs_bindings.declared`, for the
+`(name, version)` pairs of `[BhlBinding]`: it went away with named bindings
+(see the changelog, v3.0.0-beta57).
 
 ## What is deliberately *not* cached: `Register()`
 

@@ -173,58 +173,6 @@ static class Bindings
     );
   }
 
-  //NOTE: an incremental build with nothing to recompile needs only the declared versions, so
-  //      they're cached in tmp_dir to avoid parsing the sources just for them (cs_bindings.cs)
-  [Fact]
-  public void DeclaredVersionsAreCachedAndInvalidatedBySourceChange()
-  {
-    var dir = MakeTempDir();
-    try
-    {
-      var path = Path.Combine(dir, "bindings.cs");
-
-      void WriteSource(string version) => File.WriteAllText(path, @"
-using bhl;
-[BhlBinding(""cs_cached"", """ + version + @""")]
-static class Bindings
-{
-  public static void Register(Types types)
-  {
-    types.ns.Define(new FuncSymbolNative(new Origin(), ""Foo"", types.T(""int""), null));
-  }
-}
-");
-
-      WriteSource("1.0.0");
-
-      var cache_file = Path.Combine(dir, "cs_bindings.declared");
-      Assert.False(File.Exists(cache_file));
-
-      //NOTE: a fresh instance each time, the cache is what has to carry over
-      List<(string name, string version)> Declared() =>
-        new CsSourceBindings(new List<string>() { path }, dir).GetDeclaredBindings().ToList();
-
-      Assert.Equal(("cs_cached", "1.0.0"), Declared()[0]);
-      Assert.True(File.Exists(cache_file));
-
-      //NOTE: served from the cache now, the source is untouched
-      Assert.Equal(("cs_cached", "1.0.0"), Declared()[0]);
-
-      WriteSource("2.0.0");
-      Assert.Equal(("cs_cached", "2.0.0"), Declared()[0]);
-      //NOTE: the stale cache is replaced, not just bypassed
-      Assert.Contains("cs_cached\t2.0.0", File.ReadAllText(cache_file));
-
-      //NOTE: a corrupted cache must fall back to parsing, not fail the build
-      File.WriteAllText(cache_file, "garbage");
-      Assert.Equal(("cs_cached", "2.0.0"), Declared()[0]);
-    }
-    finally
-    {
-      Directory.Delete(dir, true);
-    }
-  }
-
   //NOTE: a bare new Origin() points at the registration code, an explicit one (e.g. a generated binding's C#
   //      declaration) is kept: go to definition of the LSP jumps there
   [Fact]
@@ -236,7 +184,6 @@ static class Bindings
       var path = Path.Combine(dir, "bindings.cs");
       File.WriteAllText(path, @"
 using bhl;
-[BhlBinding(""cs_origin"", ""1.0.0"")]
 static class Bindings
 {
   public static void Register(Types types)
@@ -250,7 +197,7 @@ static class Bindings
       var proj = new ProjectConf();
       proj.tmp_dir = dir;
       proj.use_cache = false;
-      proj.bindings.Add(new BindingsEntryConf { name = "cs_origin", sources = new List<string> { path } });
+      proj.bindings.Add(new BindingsEntryConf { sources = new List<string> { path } });
       proj.Setup();
 
       var ts = new Types();
@@ -260,54 +207,11 @@ static class Bindings
       //NOTE: Setup() normalizes bindings sources, so the origin carries the canonical form -
       //      on Windows that means forward slashes and a lowercased drive letter
       Assert.Equal(BuildUtils.NormalizeFilePath(path), foo.origin.native_file_path);
-      Assert.Equal(8, foo.origin.native_line);
+      Assert.Equal(7, foo.origin.native_line);
 
       var bar = (Symbol)ts.ns.Resolve("Bar");
       Assert.Equal("/src/Script.cs", bar.origin.native_file_path);
       Assert.Equal(42, bar.origin.native_line);
-    }
-    finally
-    {
-      Directory.Delete(dir, true);
-    }
-  }
-
-  [Fact]
-  public void DeclaredVersionComesFromBhlBindingAttribute()
-  {
-    var dir = MakeTempDir();
-    try
-    {
-      var path = Path.Combine(dir, "bindings.cs");
-      File.WriteAllText(path, @"
-using bhl;
-[BhlBinding(""cs_one"", ""1.2.3"")]
-static class Bindings
-{
-  public static void Register(Types types)
-  {
-    types.ns.Define(new FuncSymbolNative(new Origin(), ""Foo"", types.T(""int""), null));
-  }
-}
-");
-
-      var proj = new ProjectConf();
-      proj.tmp_dir = dir;
-      proj.use_cache = false;
-      proj.bindings.Add(new BindingsEntryConf { name = "cs_one", sources = new List<string> { path } });
-      proj.Setup();
-
-      Assert.Equal("", proj.bindings[0].dll);
-
-      var bindings = (UserBindingsWithInfo)proj.LoadBindings();
-      Assert.Single(bindings.info);
-      Assert.Equal(("cs_one", "1.2.3"), bindings.info[0]);
-
-      var ts = new Types();
-      bindings.Register(ts);
-      Assert.NotNull(ts.ns.Resolve("Foo"));
-      Assert.True(ts.TryGetBindingsVersion("cs_one", out var version));
-      Assert.Equal("1.2.3", version);
     }
     finally
     {
@@ -321,7 +225,7 @@ static class Bindings
     //NOTE: a rooted path of the platform ('/tmp/...' gets a drive letter on Windows)
     string dll = Path.Combine(Path.GetTempPath(), "foo.dll");
     var proj = new ProjectConf();
-    proj.bindings.Add(new BindingsEntryConf { name = "cs_built", sources = new List<string> { "foo.cs" }, dll = dll });
+    proj.bindings.Add(new BindingsEntryConf { sources = new List<string> { "foo.cs" }, dll = dll });
     proj.Setup();
 
     Assert.Equal(BuildUtils.NormalizeFilePath(dll), proj.bindings[0].dll);
@@ -333,7 +237,7 @@ static class Bindings
     var dir = MakeTempDir();
     try
     {
-      File.WriteAllText(Path.Combine(dir, "register.cs"), Wrap("    Register_0(types);").Replace("static class Bindings", "[BhlBinding(\"globbed\", \"1.0.0\")]\nstatic class Bindings"));
+      File.WriteAllText(Path.Combine(dir, "register.cs"), Wrap("    Register_0(types);"));
       File.WriteAllText(Path.Combine(dir, "register_0.cs"), @"
 using bhl;
 namespace test
@@ -349,7 +253,7 @@ static partial class Bindings
 ");
       var proj = new ProjectConf();
       proj.tmp_dir = dir;
-      proj.bindings.Add(new BindingsEntryConf { name = "globbed", sources = new List<string> { dir.Replace('\\', '/') + "/*.cs" } });
+      proj.bindings.Add(new BindingsEntryConf { sources = new List<string> { dir.Replace('\\', '/') + "/*.cs" } });
       proj.Setup();
       var ts = new Types();
       proj.LoadBindings().Register(ts);
@@ -484,7 +388,6 @@ static partial class Bindings
     var ts = ReadSource(@"
 using System;
 namespace bhl {
-[BhlBinding(""hand"", ""1.0.0"")]
 public class HandBindings : IUserBindings
 {
   public class Point

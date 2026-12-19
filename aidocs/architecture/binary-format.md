@@ -36,7 +36,7 @@ and `RequiredBinding` (`src/vm/loader.cs`). `CompilationExecutor.WriteCompilatio
 ```
 u8      FORMAT_VERSION
 record  header {
-  array  required_bindings [ record { str name, str version } ]
+  array  required_bindings [ record { str name, str version } ]   // unused since named bindings were dropped, always empty
   array  blobs [
     record {
       i64  offset          // from the end of the header

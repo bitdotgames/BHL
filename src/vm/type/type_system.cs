@@ -9,10 +9,6 @@ namespace bhl
 
 public partial class Types : INamedResolver, IProxyTypeCache
 {
-  //NOTE: keyed by bindings entry name, since several distinct bindings can register
-  //      into the same Types - see BindingsRegistry.TryGetVersion
-  Dictionary<string, string> bindings_versions = new Dictionary<string, string>();
-
   //global module
   public ModuleDeclared module;
 
@@ -103,7 +99,7 @@ public partial class Types : INamedResolver, IProxyTypeCache
 
     CopyFromStaticModule();
 
-    RegisterBindings(new PreludeBindings());
+    new PreludeBindings().Register(this);
   }
 
   public bool IsImported(ModuleDeclared d)
@@ -148,43 +144,6 @@ public partial class Types : INamedResolver, IProxyTypeCache
     return m;
   }
 
-  //NOTE: attaches bindings the caller already holds, instead of having BindingsRegistry find
-  //      them by name. Only the instance's own type is reflected, for its [BhlBinding] - no
-  //      domain scan, which under IL2CPP materializes metadata that is never released
-  public void RegisterBindings(IUserBindings bindings)
-  {
-    var attr = (BhlBindingAttribute)System.Attribute.GetCustomAttribute(
-      bindings.GetType(), typeof(BhlBindingAttribute));
-
-    //NOTE: an identity is required - without one nothing can require it, check its version or
-    //      pin its place in the registration order, and a forgotten attribute would look
-    //      exactly like a binding that meant not to have one
-    if(attr == null)
-      throw new System.Exception(
-        $"'{bindings.GetType().FullName}' has no [BhlBinding] - bindings registered this way " +
-        "must declare a name and a version"
-      );
-
-    RegisterBindingsVersion(attr.Name, attr.Version);
-    bindings.Register(this);
-  }
-
-  //NOTE: the order matters, it's the order native symbols were indexed in - see
-  //      BindingsRegistry.EnsureRequiredBindings
-  List<string> bindings_order = new List<string>();
-  public IReadOnlyList<string> BindingsOrder => bindings_order;
-
-  public void RegisterBindingsVersion(string name, string version)
-  {
-    bindings_versions.Add(name, version);
-    bindings_order.Add(name);
-  }
-
-  public bool TryGetBindingsVersion(string name, out string version)
-  {
-    return bindings_versions.TryGetValue(name, out version);
-  }
-
   //NOTE: finishes a type declared by bindings once all of them are defined: resolves it by name
   //      and sets up a native class or interface (their parents and interfaces)
   public IType SetupType(string name)
@@ -200,10 +159,6 @@ public partial class Types : INamedResolver, IProxyTypeCache
 
     return tmp;
   }
-
-  //NOTE: lets a caller diff before/after Register() to see what it self-declared
-  //      (see ProjectConf.LoadBindings) - never empty, a fresh Types() already has "prelude"
-  public IEnumerable<string> BindingsVersionNames => bindings_versions.Keys;
 
   public INamed ResolveNamedByPath(NamePath path)
   {
@@ -223,18 +178,9 @@ public partial class Types : INamedResolver, IProxyTypeCache
   }
 }
 
-//NOTE: the built-in std/std.io/std.symbols modules. Types() attaches them directly (no registry
-//      scan); BindingsRegistry still lists them like any other binding (IsRegistered,
-//      TryGetVersion, a bytecode requiring them), discovered by reflection - [Preserve] keeps
-//      IL2CPP/Mono from stripping it as unreferenced by the registry
-#if UNITY_5_3_OR_NEWER
-[UnityEngine.Scripting.Preserve]
-#endif
-[BhlBinding(BindingsRegistry.PreludeName, Version)]
+//NOTE: the built-in std/std.io/std.symbols modules, attached by Types() directly
 public class PreludeBindings : IUserBindings
 {
-  public const string Version = "1.0.0";
-
   public void Register(Types ts)
   {
     ts.RegisterModule(std.MakeModule(ts));

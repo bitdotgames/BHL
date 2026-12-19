@@ -87,6 +87,7 @@ public class ModuleLoader : IModuleLoader
   //      defaults for the ones a file doesn't have
   public class Header : marshall.IMarshallable
   {
+    //NOTE: no longer used, always empty: kept for the format's sake
     public List<RequiredBinding> required_bindings = new List<RequiredBinding>();
     public List<Blob> blobs = new List<Blob>();
     public List<Entry> modules = new List<Entry>();
@@ -118,9 +119,6 @@ public class ModuleLoader : IModuleLoader
   //false for a file compiled before the index existed: its modules must be loaded to see their attributes
   public bool AttrsIndexed { get; private set; }
 
-  List<(string name, string version)> required_bindings = new List<(string name, string version)>();
-  public IEnumerable<(string name, string version)> RequiredBindings => required_bindings;
-
   public ModuleLoader(Types types, Stream source)
   {
     this.types = types;
@@ -130,7 +128,6 @@ public class ModuleLoader : IModuleLoader
   void Init(Stream source_)
   {
     name2entry.Clear();
-    required_bindings.Clear();
 
     source = source_;
     source.Position = 0;
@@ -146,9 +143,6 @@ public class ModuleLoader : IModuleLoader
     marshall.Marshall.Sync(marshall.SyncContext.NewReader(reader), ref header);
 
     data_pos = source.Position;
-
-    foreach(var rb in header.required_bindings)
-      required_bindings.Add((rb.name, rb.version));
 
     blobs = header.blobs;
     AttrsIndexed = header.attrs_indexed;

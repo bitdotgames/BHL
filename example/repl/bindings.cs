@@ -2,15 +2,6 @@ using System;
 
 namespace bhl {
 
-//NOTE: discoverable by reflection so example.cs's driver finds it via BindingsRegistry with
-//      no compile-time reference needed (e.g. a reusable Editor integration shouldn't have to
-//      know about game-specific bindings classes). No required_bindings/hash-check embedding
-//      needed either, since the process compiling it is also the one running it.
-//      [Preserve] guards against IL2CPP/Mono stripping
-#if UNITY_5_3_OR_NEWER
-[UnityEngine.Scripting.Preserve]
-#endif
-[BhlBinding("unity", "1.0.0")]
 public class UnityBindings : IUserBindings
 {
   public class Vector3

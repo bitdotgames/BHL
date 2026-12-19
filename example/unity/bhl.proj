@@ -1,11 +1,6 @@
 {
   "src_dirs" : ["./"],
-  "bindings" : [
-    {
-      "name" : "unity",
-      "sources" : ["./bindings.cs"]
-    }
-  ],
+  "bindings_sources" : ["./bindings.cs"],
   "result_file" : "./tmp/bhl.bytes",
   "use_cache" : false,
   "tmp_dir" : "./tmp"

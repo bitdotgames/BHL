@@ -817,13 +817,6 @@ public class CompilationExecutor
     else
       throw new Exception("Unsupported format: " + conf.proj.module_fmt);
 
-    var required_bindings = (conf.bindings as UserBindingsWithInfo)?.info;
-    if(required_bindings != null)
-    {
-      foreach(var rb in required_bindings)
-        header.required_bindings.Add(new ModuleLoader.RequiredBinding { name = rb.name, version = rb.version });
-    }
-
     //NOTE: built in memory since recording the size of each container seeks a lot
     var header_stream = new MemoryStream();
     var w = new MsgPackDataWriter(header_stream);

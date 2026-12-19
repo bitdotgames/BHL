@@ -32,10 +32,8 @@ public class HotReloadExample
     Console.WriteLine("Compiling...");
     var stream = RecompileModule(dir).GetAwaiter().GetResult();
     var loader = new ModuleLoader(ts, stream);
-    //NOTE: mirrors VM.FromBytecode - attaches the real Trace/Rand delegates (from
-    //      bindings.cs's self-registered MyBindings) to `ts`, matched against the
-    //      bytecode's declared required-bindings list
-    BindingsRegistry.EnsureRequiredBindings(ts, loader);
+    //NOTE: attaches the real Trace/Rand delegates
+    new MyBindings().Register(ts);
 
     var vm = new VM(ts);
     //NOTE: "combat" has to be loaded before "hotreload", since "hotreload" imports it and

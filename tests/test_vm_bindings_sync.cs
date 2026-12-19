@@ -5,17 +5,13 @@ using System.Threading.Tasks;
 using bhl;
 using Xunit;
 
-// Regression coverage for a real bug: a VM constructed BEFORE its bindings are known (e.g.
-// UnityBHL's BHL.cs, which creates an empty VM and attaches bytecode/bindings later) only
-// gets types.modules mirrored into its OWN module registry once, at construction time (see
-// VM's ctor in vm.cs). A native module registered onto types.modules AFTERWARD (e.g. via
-// BindingsRegistry.EnsureRequiredBindings) is invisible to VM.FindModule unless also synced
-// in explicitly via the new public VM.RegisterModule(ModuleDeclared) - see vm.module.cs.
+// A VM constructed before its bindings are known only gets types.modules mirrored into its own
+// module registry once, at construction time (see VM's ctor in vm.cs). A native module registered
+// onto types.modules afterward is invisible to it unless synced in via VM.RegisterModule(ModuleDeclared)
 public class TestVMBindingsSync
 {
   public const string ModName = "test_vm_sync_mod_7c2a";
 
-  [BhlBinding(ModName, "1.0.0")]
   public class FakeModBindings : IUserBindings
   {
     public void Register(Types ts)
@@ -44,7 +40,6 @@ public class TestVMBindingsSync
     proj.error_file = Path.Combine(dir, "error.log");
     proj.use_cache = false;
     proj.verbosity = 0;
-    proj.bindings.Add(new BindingsEntryConf { name = ModName });
     proj.Setup();
 
     var conf = new CompileConf();
@@ -52,10 +47,7 @@ public class TestVMBindingsSync
     conf.logger = new Logger(0, new ConsoleLogger());
     conf.proj = proj;
     conf.files = BuildUtils.NormalizeFilePaths(new List<string> { Path.Combine(dir, "importer.bhl") });
-    //NOTE: resolves via RegistryBindings since FakeModBindings' [BhlBinding] makes it
-    //      discoverable under ModName - embeds required-bindings metadata into the
-    //      compiled bytes (UserBindingsWithInfo)
-    conf.bindings = proj.LoadBindings();
+    conf.bindings = new FakeModBindings();
 
     var executor = new CompilationExecutor();
     var result = await executor.Exec(conf);
@@ -70,10 +62,9 @@ public class TestVMBindingsSync
     var (bytes, dir) = await CompileImporter();
     try
     {
-      //NOTE: mirrors BHL.cs's DefaultVMCreator.MakeVM() - VM built before any bindings exist
       var vm = new VM();
       var loader = new ModuleLoader(vm.types, new MemoryStream(bytes));
-      BindingsRegistry.EnsureRequiredBindings(vm.types, loader);
+      new FakeModBindings().Register(vm.types);
       vm.Loader = loader;
 
       Assert.Throws<Exception>(() => vm.LoadModule("importer"));
@@ -92,14 +83,9 @@ public class TestVMBindingsSync
     {
       var vm = new VM();
       var loader = new ModuleLoader(vm.types, new MemoryStream(bytes));
-      BindingsRegistry.EnsureRequiredBindings(vm.types, loader);
+      new FakeModBindings().Register(vm.types);
 
-      foreach(var (name, _) in loader.RequiredBindings)
-      {
-        var decl = vm.types.FindRegisteredModule(":" + name);
-        if(decl != null)
-          vm.RegisterModule(decl);
-      }
+      vm.RegisterModule(vm.types.FindRegisteredModule(":" + ModName));
 
       vm.Loader = loader;
 

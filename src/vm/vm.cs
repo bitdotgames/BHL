@@ -121,15 +121,12 @@ public partial class VM : INamedResolver
     }
   }
 
-  //NOTE: the runtime-only counterpart to CompilationExecutor.CompileAndLoadVM - no compiler
-  //      frontend involved, just a compiled bundle's raw bytes. Registers whatever native
-  //      bindings the bundle declares as required (see BindingsRegistry.EnsureRequiredBindings)
-  //      before constructing the VM, since VM's own ctor snapshots types.modules as-is
+  //NOTE: the runtime-only counterpart to CompilationExecutor.CompileAndLoadVM: 'types' carries
+  //      the native bindings the bundle was compiled against, registered by the host
   public static VM FromBytecode(Stream bytecode, Types types = null)
   {
     types ??= new Types();
     var loader = new ModuleLoader(types, bytecode);
-    BindingsRegistry.EnsureRequiredBindings(types, loader);
     return new VM(types, loader);
   }
 

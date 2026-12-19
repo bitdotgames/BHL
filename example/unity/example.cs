@@ -8,7 +8,9 @@ public class Example
   {
     Console.WriteLine("Unity alike bindings example started");
 
-    var vm = VM.FromBytecode(new MemoryStream(File.ReadAllBytes(args[0])));
+    var types = new Types();
+    new UnityBindings().Register(types);
+    var vm = VM.FromBytecode(new MemoryStream(File.ReadAllBytes(args[0])), types);
     vm.LoadModule("example");
     vm.Start("Main");
 

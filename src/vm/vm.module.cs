@@ -121,8 +121,7 @@ public partial class VM : INamedResolver
 
   public Action<Module> OnModuleLoaded;
 
-  //NOTE: for registering a native module into an already-constructed VM (e.g. after
-  //      BindingsRegistry.EnsureRequiredBindings adds it to types.modules post-hoc) -
+  //NOTE: for registering a native module into an already-constructed VM -
   //      the ctor only mirrors types.modules into this VM's own registry once, at
   //      construction time, so anything added to types.modules afterward needs this
   public void RegisterModule(ModuleDeclared decl)
