@@ -93,6 +93,8 @@ public class ModuleLoader : IModuleLoader
     public List<Entry> modules = new List<Entry>();
     //NOTE: tells a file whose modules use no attributes from one written before Entry.attrs
     public bool attrs_indexed;
+    //NOTE: Types.NativesFingerprint() of the bindings the file was compiled against, 0 if not recorded
+    public uint natives_fingerprint;
 
     public void Sync(marshall.SyncContext ctx)
     {
@@ -100,6 +102,7 @@ public class ModuleLoader : IModuleLoader
       marshall.Marshall.Sync(ctx, blobs);
       marshall.Marshall.Sync(ctx, modules);
       marshall.Marshall.Sync(ctx, ref attrs_indexed);
+      marshall.Marshall.Sync(ctx, ref natives_fingerprint);
     }
   }
 
@@ -118,6 +121,10 @@ public class ModuleLoader : IModuleLoader
 
   //false for a file compiled before the index existed: its modules must be loaded to see their attributes
   public bool AttrsIndexed { get; private set; }
+
+  //NOTE: not null if the bindings registered in Types aren't the ones the file was compiled against:
+  //      native calls may land on other functions. Only a warning here, it's the host's to make it an error
+  public string NativesMismatch { get; private set; }
 
   public ModuleLoader(Types types, Stream source)
   {
@@ -146,6 +153,13 @@ public class ModuleLoader : IModuleLoader
 
     blobs = header.blobs;
     AttrsIndexed = header.attrs_indexed;
+
+    NativesMismatch = null;
+    if(header.natives_fingerprint != 0 && types != null && header.natives_fingerprint != types.NativesFingerprint())
+    {
+      NativesMismatch = "the bytecode was compiled against other native bindings than the registered ones (their functions, classes or the order they are registered in differ): recompile the scripts";
+      ErrorUtils.OutputWarning(NativesMismatch);
+    }
 
     foreach(var ent in header.modules)
     {

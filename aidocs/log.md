@@ -242,3 +242,8 @@ flag, a minor version, and a per-module runtime level.
 `architecture/cs-bindings-caching.md`: the `cs_bindings.declared` cache is gone with
 `[BhlBinding]`; only the per-instance parse memo is left. `architecture/binary-format.md`:
 the header's `required_bindings` is kept for the format's sake and always empty.
+
+## [2026-12-19] update | Natives fingerprint in the header
+
+`architecture/binary-format.md`: the header ends with `attrs_indexed` and the new
+`natives_fingerprint` (appended fields, no format bump).

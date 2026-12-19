@@ -63,8 +63,8 @@ public class TestVMBindingsSync
     try
     {
       var vm = new VM();
-      var loader = new ModuleLoader(vm.types, new MemoryStream(bytes));
       new FakeModBindings().Register(vm.types);
+      var loader = new ModuleLoader(vm.types, new MemoryStream(bytes));
       vm.Loader = loader;
 
       Assert.Throws<Exception>(() => vm.LoadModule("importer"));
@@ -82,8 +82,8 @@ public class TestVMBindingsSync
     try
     {
       var vm = new VM();
-      var loader = new ModuleLoader(vm.types, new MemoryStream(bytes));
       new FakeModBindings().Register(vm.types);
+      var loader = new ModuleLoader(vm.types, new MemoryStream(bytes));
 
       vm.RegisterModule(vm.types.FindRegisteredModule(":" + ModName));
 

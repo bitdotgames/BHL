@@ -281,6 +281,22 @@ nothing in the report holds is still referenced from a global, a running fiber o
 Keep the define and tracking for development builds: tracking keeps every created object
 referenced, so memory of a leaked cycle, which .NET would otherwise collect, is never returned.
 
+## Bytecode compiled against other bindings
+
+A compiled file refers to native functions and to members of native classes by position, so it
+only works with the bindings it was compiled against, registered in the same order. The compiler
+writes a fingerprint of them into the file (`Types.NativesFingerprint()`), and `ModuleLoader`
+compares it with the one of its `Types`: register the bindings before making the loader. On a
+mismatch it prints a warning and keeps going; the host decides if that's an error:
+
+```csharp
+var loader = new ModuleLoader(types, stream);
+if(loader.NativesMismatch != null)
+  throw new Exception(loader.NativesMismatch);
+```
+
+A file compiled before the fingerprint existed is not checked.
+
 ## Reading bindings sources without compiling them
 
 `bindings_sources` of `bhl.proj` may list C# registration sources directly. Without

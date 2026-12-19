@@ -144,6 +144,48 @@ public partial class Types : INamedResolver, IProxyTypeCache
     return m;
   }
 
+  //NOTE: what the bytecode refers to by position: native functions and methods by their index in
+  //      a module, members of a set up native class by their order. Never 0: that's 'not recorded'
+  public uint NativesFingerprint()
+  {
+    uint h = 2166136261;
+
+    var mods = new List<ModuleDeclared>(modules.Values);
+    mods.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
+    mods.Insert(0, module);
+
+    foreach(var m in mods)
+    {
+      h = Fnv(h, m.name);
+      foreach(var f in m.nfunc_index.index)
+      {
+        if(f.scope is ClassSymbol owner)
+          h = Fnv(h, owner.name);
+        h = Fnv(h, f.name);
+      }
+
+      m.ns.ForAllLocalSymbols(delegate(Symbol s)
+      {
+        if(!(s is ClassSymbolNative cls))
+          return;
+        h = Fnv(h, cls.name);
+        foreach(var member in cls)
+          h = Fnv(h, member.name);
+      });
+    }
+
+    return h == 0 ? 1 : h;
+  }
+
+  static uint Fnv(uint h, string s)
+  {
+    if(s != null)
+      for(int i = 0; i < s.Length; ++i)
+        h = (h ^ s[i]) * 16777619;
+    //a separator: "ab","c" isn't "a","bc"
+    return (h ^ 0xff) * 16777619;
+  }
+
   //NOTE: finishes a type declared by bindings once all of them are defined: resolves it by name
   //      and sets up a native class or interface (their parents and interfaces)
   public IType SetupType(string name)

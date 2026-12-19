@@ -53,6 +53,8 @@ record  header {
       i32  len             // length of the module stream
     }
   ]
+  bool attrs_indexed        // Entry.attrs are written
+  u32  natives_fingerprint  // Types.NativesFingerprint() of the compile, 0 if not recorded; ModuleLoader.NativesMismatch
 }
 bytes   blob data, back to back, in the order of the blobs table
 ```

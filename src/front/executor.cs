@@ -23,6 +23,8 @@ public class CompileConf
   public List<string> global_file_deps = new List<string>();
   public string self_file = "";
   public IUserBindings bindings = new EmptyUserBindings();
+  //NOTE: of conf.ts once the bindings are registered, written into the result file
+  internal uint natives_fingerprint;
   public IFrontPostProcessor postproc = new EmptyPostProcessor();
   public int max_errors_num = 100;
   public bool add_debug_info = true;
@@ -254,6 +256,7 @@ public class CompilationExecutor
           "BHL register bindings",
           (conf) => {
             conf.bindings.Register(conf.ts);
+            conf.natives_fingerprint = conf.ts.NativesFingerprint();
             return conf;
           }
         )
@@ -759,7 +762,7 @@ public class CompilationExecutor
       }
     }
 
-    var header = new ModuleLoader.Header { attrs_indexed = true };
+    var header = new ModuleLoader.Header { attrs_indexed = true, natives_fingerprint = conf.natives_fingerprint };
     //what each of header.blobs holds
     var blobs_bytes = new List<byte[]>();
     long blobs_len = 0;
