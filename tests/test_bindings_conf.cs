@@ -37,24 +37,6 @@ public class TestBindingsConf
   }
 
   [Fact]
-  public void NamedBindingsEntriesAreRejected()
-  {
-    var dir = MakeTempDir();
-    try
-    {
-      string file = Path.Combine(dir, "bhl.proj");
-      File.WriteAllText(file, @"{ ""bindings"" : [ { ""name"" : ""foo"", ""sources"" : [""./foo.cs""] } ] }");
-
-      var e = Assert.ThrowsAny<Exception>(() => ProjectConf.ReadFromFile(file));
-      Assert.Contains("use 'bindings_sources'", e.ToString());
-    }
-    finally
-    {
-      Directory.Delete(dir, true);
-    }
-  }
-
-  [Fact]
   public void NoExplicitDllAutoDerivesOneUnderTmpDirForScripts()
   {
     var proj = new ProjectConf();

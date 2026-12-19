@@ -54,7 +54,7 @@ record  header {
     }
   ]
   bool attrs_indexed        // Entry.attrs are written
-  u32  natives_fingerprint  // Types.NativesFingerprint() of the compile, 0 if not recorded; ModuleLoader.NativesMismatch
+  u32  natives_fingerprint  // Types.NativesFingerprint() of the compile, 0 if not recorded; compared by ModuleLoader
 }
 bytes   blob data, back to back, in the order of the blobs table
 ```

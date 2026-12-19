@@ -122,13 +122,14 @@ public class ModuleLoader : IModuleLoader
   //false for a file compiled before the index existed: its modules must be loaded to see their attributes
   public bool AttrsIndexed { get; private set; }
 
-  //NOTE: not null if the bindings registered in Types aren't the ones the file was compiled against:
-  //      native calls may land on other functions. Only a warning here, it's the host's to make it an error
-  public string NativesMismatch { get; private set; }
+  //NOTE: the file was compiled against other native bindings than the ones in Types: native calls
+  //      may land on other functions. A warning, an exception if asked for
+  bool strict_natives;
 
-  public ModuleLoader(Types types, Stream source)
+  public ModuleLoader(Types types, Stream source, bool strict_natives = false)
   {
     this.types = types;
+    this.strict_natives = strict_natives;
     Init(source);
   }
 
@@ -154,11 +155,12 @@ public class ModuleLoader : IModuleLoader
     blobs = header.blobs;
     AttrsIndexed = header.attrs_indexed;
 
-    NativesMismatch = null;
     if(header.natives_fingerprint != 0 && types != null && header.natives_fingerprint != types.NativesFingerprint())
     {
-      NativesMismatch = "the bytecode was compiled against other native bindings than the registered ones (their functions, classes or the order they are registered in differ): recompile the scripts";
-      ErrorUtils.OutputWarning(NativesMismatch);
+      string msg = "the bytecode was compiled against other native bindings than the registered ones (their functions, classes or the order they are registered in differ): recompile the scripts";
+      if(strict_natives)
+        throw new Exception(msg);
+      ErrorUtils.OutputWarning(msg);
     }
 
     foreach(var ent in header.modules)

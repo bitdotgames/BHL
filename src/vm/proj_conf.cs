@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 
 
 namespace bhl
@@ -70,7 +69,8 @@ public partial class ProjectConf
 
   //NOTE: a library declares its own name here, and every module it contributes is then named
   //      '<name>/<path under its dirs>' regardless of how the including project spelled its
-  //      inc_dirs - identity belongs to the library, not to who includes it. Only meaningful on a bhl.proj pulled in through 'includes'
+  //      inc_dirs - identity belongs to the library, not to who includes it. Only meaningful
+  //      on a bhl.proj pulled in through 'includes'
   public string name = "";
 
   //NOTE: paths to other bhl.proj files whose src_dirs/bindings/inc_dirs get folded in (see
@@ -104,12 +104,6 @@ public partial class ProjectConf
 
   //NOTE: at most one entry, made of the fields below by Setup()
   [JsonIgnore] public List<BindingsEntryConf> bindings = new List<BindingsEntryConf>();
-
-  [JsonProperty("bindings")]
-  JToken bindings_removed
-  {
-    set { throw new Exception("bhl.proj: named 'bindings' entries are no longer supported, use 'bindings_sources' (one entry class registers everything)"); }
-  }
 
   public List<string> bindings_sources = new List<string>();
   public string bindings_dll = "";
@@ -427,7 +421,6 @@ public partial class ProjectConf
           if(!string.IsNullOrEmpty(included.name))
             proj.dir2prefix[entry] = included.name;
         }
-
       }
 
       visiting.Remove(canon);

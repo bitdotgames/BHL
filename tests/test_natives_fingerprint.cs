@@ -69,22 +69,25 @@ public class TestNativesFingerprint
     var bytes = await Compile(new Funcs("Foo", "Bar"));
 
     var ts = MakeTypes(new Funcs("Foo", "Bar"));
-    var loader = new ModuleLoader(ts, new MemoryStream(bytes));
-    Assert.Null(loader.NativesMismatch);
+    var loader = new ModuleLoader(ts, new MemoryStream(bytes), strict_natives: true);
 
     var vm = new VM(ts, loader);
     Assert.True(vm.LoadModule("main"));
     //e.g. a hot reload
-    Assert.Null(new ModuleLoader(ts, new MemoryStream(bytes)).NativesMismatch);
+    new ModuleLoader(ts, new MemoryStream(bytes), strict_natives: true);
   }
 
   [Fact]
-  public async Task AnotherRegistrationOrderIsReportedNotThrown()
+  public async Task AnotherRegistrationOrderThrowsOnlyIfAskedTo()
   {
     var bytes = await Compile(new Funcs("Foo", "Bar"));
+    var ts = MakeTypes(new Funcs("Bar", "Foo"));
 
-    var loader = new ModuleLoader(MakeTypes(new Funcs("Bar", "Foo")), new MemoryStream(bytes));
-    Assert.Contains("other native bindings", loader.NativesMismatch);
+    //a warning
+    new ModuleLoader(ts, new MemoryStream(bytes));
+
+    var e = Assert.Throws<Exception>(() => new ModuleLoader(ts, new MemoryStream(bytes), strict_natives: true));
+    Assert.Contains("other native bindings", e.Message);
   }
 
   [Fact]

@@ -287,12 +287,10 @@ A compiled file refers to native functions and to members of native classes by p
 only works with the bindings it was compiled against, registered in the same order. The compiler
 writes a fingerprint of them into the file (`Types.NativesFingerprint()`), and `ModuleLoader`
 compares it with the one of its `Types`: register the bindings before making the loader. On a
-mismatch it prints a warning and keeps going; the host decides if that's an error:
+mismatch it prints a warning and keeps going, or throws if asked to:
 
 ```csharp
-var loader = new ModuleLoader(types, stream);
-if(loader.NativesMismatch != null)
-  throw new Exception(loader.NativesMismatch);
+var loader = new ModuleLoader(types, stream, strict_natives: true);
 ```
 
 A file compiled before the fingerprint existed is not checked.

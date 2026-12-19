@@ -123,10 +123,10 @@ public partial class VM : INamedResolver
 
   //NOTE: the runtime-only counterpart to CompilationExecutor.CompileAndLoadVM: 'types' carries
   //      the native bindings the bundle was compiled against, registered by the host
-  public static VM FromBytecode(Stream bytecode, Types types = null)
+  public static VM FromBytecode(Stream bytecode, Types types = null, bool strict_natives = false)
   {
     types ??= new Types();
-    var loader = new ModuleLoader(types, bytecode);
+    var loader = new ModuleLoader(types, bytecode, strict_natives);
     return new VM(types, loader);
   }
 
