@@ -5,6 +5,16 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0-beta58]
+
+### Added
+- A compiled file has a fingerprint of the native bindings it was compiled against
+  (`Types.NativesFingerprint()`: native functions and methods in the order they are indexed in, the
+  members of native classes). `ModuleLoader` compares it with the one of its `Types` - the bindings
+  are registered before the loader is made - and on a mismatch prints a warning and sets
+  `ModuleLoader.NativesMismatch`, for the host to make it an error. No new file format; a file
+  compiled earlier is not checked. See `docs/csharp-bindings.md`
+
 ## [3.0.0-beta57]
 
 ### Removed
