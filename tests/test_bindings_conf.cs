@@ -73,7 +73,8 @@ public class TestBindingsConf
       proj.bindings_sources.Add(src);
       proj.Setup();
 
-      Assert.Contains(src, new List<string>(proj.CollectBindingsFileDeps()));
+      //NOTE: Setup() normalizes the sources: on Windows a lowercased drive letter
+      Assert.Contains(BuildUtils.NormalizeFilePath(src), new List<string>(proj.CollectBindingsFileDeps()));
     }
     finally
     {
@@ -101,7 +102,7 @@ public class TestBindingsConf
       var deps = new List<string>(proj.CollectBindingsFileDeps());
       deps.Sort(StringComparer.Ordinal);
 
-      Assert.Equal(new List<string> { a, b }, deps);
+      Assert.Equal(new List<string> { BuildUtils.NormalizeFilePath(a), BuildUtils.NormalizeFilePath(b) }, deps);
     }
     finally
     {
