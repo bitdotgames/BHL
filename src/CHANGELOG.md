@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - A compiled file has a fingerprint of the native bindings it was compiled against
-  (`Types.NativesFingerprint()`: native functions and methods in the order they are indexed in, the
-  members of native classes). `ModuleLoader` compares it with the one of its `Types` - the bindings
+  (`Types.NativesFingerprint()`: native functions and methods in the order they are indexed in, with
+  their signatures; the members of native classes, fields with their types). `ModuleLoader` compares it with the one of its `Types` - the bindings
   are registered before the loader is made - and on a mismatch prints a warning, or throws
   with `strict_natives: true` (`ModuleLoader`, `VM.FromBytecode`). No new file format; a file
   compiled earlier is not checked. See `docs/csharp-bindings.md`

@@ -145,7 +145,8 @@ public partial class Types : INamedResolver, IProxyTypeCache
   }
 
   //NOTE: what the bytecode refers to by position: native functions and methods by their index in
-  //      a module, members of a set up native class by their order. Never 0: that's 'not recorded'
+  //      a module, members of a set up native class by their order - with their signatures and
+  //      types. Never 0: that's 'not recorded'
   public uint NativesFingerprint()
   {
     uint h = 2166136261;
@@ -162,6 +163,8 @@ public partial class Types : INamedResolver, IProxyTypeCache
         if(f.scope is ClassSymbol owner)
           h = Fnv(h, owner.name);
         h = Fnv(h, f.name);
+        h = Fnv(h, f.signature?.GetName());
+        h = (h ^ (uint)f.GetDefaultArgsNum()) * 16777619;
       }
 
       m.ns.ForAllLocalSymbols(delegate(Symbol s)
@@ -170,7 +173,12 @@ public partial class Types : INamedResolver, IProxyTypeCache
           return;
         h = Fnv(h, cls.name);
         foreach(var member in cls)
+        {
           h = Fnv(h, member.name);
+          if(member is VariableSymbol field && field.type != null)
+            for(int i = 0; i < field.type.path.Count; ++i)
+              h = Fnv(h, field.type.path[i]);
+        }
       });
     }
 

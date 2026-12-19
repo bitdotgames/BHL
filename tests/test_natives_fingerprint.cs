@@ -91,6 +91,42 @@ public class TestNativesFingerprint
   }
 
   [Fact]
+  public void FingerprintFollowsSignatures()
+  {
+    Types Make(ProxyType ret, int default_args, params FuncArgSymbol[] args)
+    {
+      var ts = new Types();
+      ts.ns.Define(new FuncSymbolNative(new Origin(), "Foo", FuncAttrib.None, ret, default_args, null, args));
+      return ts;
+    }
+
+    uint fp = Make(Types.Void, 0, new FuncArgSymbol("a", Types.Int)).NativesFingerprint();
+    Assert.Equal(fp, Make(Types.Void, 0, new FuncArgSymbol("b", Types.Int)).NativesFingerprint());
+    Assert.NotEqual(fp, Make(Types.Void, 0, new FuncArgSymbol("a", Types.Float)).NativesFingerprint());
+    Assert.NotEqual(fp, Make(Types.Int, 0, new FuncArgSymbol("a", Types.Int)).NativesFingerprint());
+    Assert.NotEqual(fp, Make(Types.Void, 1, new FuncArgSymbol("a", Types.Int)).NativesFingerprint());
+    Assert.NotEqual(fp, Make(Types.Void, 0, new FuncArgSymbol("a", Types.Int), new FuncArgSymbol("b", Types.Int)).NativesFingerprint());
+  }
+
+  //the compiler reads the sources, the host runs the compiled code: both must give the same
+  [Fact]
+  public void ReadSourcesGiveTheFingerprintOfTheCompiledOnes()
+  {
+    var read = new Types();
+    new CsSourceBindings(new List<string>() { SamplePath() }).Register(read);
+
+    var compiled = new Types();
+    bhl.test_cs_bindings.SampleCsBindings.Register(compiled);
+
+    Assert.Equal(compiled.NativesFingerprint(), read.NativesFingerprint());
+  }
+
+  static string SamplePath([System.Runtime.CompilerServices.CallerFilePath] string self = "")
+  {
+    return Path.Combine(Path.GetDirectoryName(self), "cs_bindings", "sample_bindings.cs");
+  }
+
+  [Fact]
   public void FingerprintFollowsFunctionsAndTheirOrder()
   {
     uint ab = MakeTypes(new Funcs("Foo", "Bar")).NativesFingerprint();

@@ -284,7 +284,8 @@ referenced, so memory of a leaked cycle, which .NET would otherwise collect, is 
 ## Bytecode compiled against other bindings
 
 A compiled file refers to native functions and to members of native classes by position, so it
-only works with the bindings it was compiled against, registered in the same order. The compiler
+only works with the bindings it was compiled against: the same functions and fields with the same
+signatures and types, registered in the same order. The compiler
 writes a fingerprint of them into the file (`Types.NativesFingerprint()`), and `ModuleLoader`
 compares it with the one of its `Types`: register the bindings before making the loader. On a
 mismatch it prints a warning and keeps going, or throws if asked to:
