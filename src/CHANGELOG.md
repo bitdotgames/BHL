@@ -9,11 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - `ValList` and `ValMap` follow one rule for the references of their values, written at the top of `ValList`
-  (docs, "Reference counting"). What changes:
-  - the indexer's set of both takes over the value given and releases the one it replaces (it did neither);
-    `ValMap`'s takes over the key as well
-  - `ValList.AddRange` and `ValList.CopyTo(Val[])` retain the values they copy: the two containers used to
-    share one reference
+  (docs, "Reference counting"). What changes: `ValList.AddRange` and `ValList.CopyTo(Val[])` retain the
+  values they copy, the two containers used to share one reference. The indexer's set stays a raw write
 
 ### Added
 - `At(idx)` is a method of every array, not of a native list only: a script reading `xs.At(1)` doesn't depend

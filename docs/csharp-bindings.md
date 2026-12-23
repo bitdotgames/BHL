@@ -159,10 +159,12 @@ holder). Scripts never see it; a binding follows these rules:
   getter, `native2val`. The caller releases it.
 - **A write borrows**: `ArrSetAt`, `ArrAdd`, `MapSet`, a field setter keep a reference of their
   own, the caller releases the one it has.
-- **`ValList` and `ValMap` used directly take over what is put in** (`Add`, `Insert`, the
-  indexer's set, which also releases the value it replaces) and give a look at what they hold
-  (the indexer's get, `TryGetValue`): `Clone()` a value to keep it. `ReplaceAt` is the one which
-  borrows. A copy between containers (`AddRange`, `CopyFrom`, `CopyTo`) retains.
+- **`ValList` and `ValMap` used directly take over what is put in** (`Add`, `Insert`) and give a
+  look at what they hold (the indexer's get, `TryGetValue`): `Clone()` a value to keep it. To
+  assign a slot use `ReplaceAt`: it retains the new value and releases the one it replaces. The
+  indexer's set is a raw write which retains and releases nothing, for moving the values a
+  container already holds (a swap, a sort). A copy between containers (`AddRange`, `CopyFrom`,
+  `CopyTo`) retains.
 
 ## Native lists
 

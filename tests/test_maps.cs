@@ -1021,29 +1021,6 @@ public class TestMaps : BHL_TestBase
   }
 
   [Fact]
-  public void TestValMapIndexerTakesOver()
-  {
-    var vm = new VM();
-    var item = new RefcItem();
-    var other = new RefcItem();
-    var map = ValMap.New(vm);
-
-    item.Retain();
-    map[Val.NewStr("a")] = Val.NewObj(item, Types.Any);
-    Assert.Equal(2, item.refs);
-
-    //NOTE: the value it replaces is released
-    other.Retain();
-    map[Val.NewStr("a")] = Val.NewObj(other, Types.Any);
-    Assert.Equal(1, item.refs);
-    Assert.Equal(2, other.refs);
-
-    map.Release();
-    Assert.Equal(1, other.refs);
-    CommonChecks(vm);
-  }
-
-  [Fact]
   public void TestNativeMapIsLive()
   {
     string bhl = @"

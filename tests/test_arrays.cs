@@ -748,11 +748,23 @@ public class TestArrays : BHL_TestBase
     lst.Add(Val.NewObj(item, Types.Any));
     Assert.Equal(2, item.refs);
 
-    //NOTE: the indexer's set takes over the new value and releases the one it replaces
-    other.Retain();
-    lst[0] = Val.NewObj(other, Types.Any);
+    //NOTE: ReplaceAt retains the new value and releases the one it replaces
+    lst.ReplaceAt(0, Val.NewObj(other, Types.Any));
     Assert.Equal(1, item.refs);
     Assert.Equal(2, other.refs);
+
+    //NOTE: the indexer's set is a raw write: a swap through it keeps every reference
+    lst.Add(Val.NewObj(item, Types.Any));
+    item.Retain();
+    var tmp = lst[0];
+    lst[0] = lst[1];
+    lst[1] = tmp;
+    Assert.Same(item, lst[0].obj);
+    Assert.Same(other, lst[1].obj);
+    Assert.Equal(2, item.refs);
+    Assert.Equal(2, other.refs);
+    lst.RemoveAt(0);
+    Assert.Equal(1, item.refs);
 
     //NOTE: a copy to another container retains, both hold the value
     var copy = ValList.New(vm);

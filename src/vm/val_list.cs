@@ -8,9 +8,11 @@ namespace bhl
 {
 
 //NOTE: the references of the values it holds:
-//      - a value put in (Add, Insert, the indexer's set) is taken over: the caller gives up its reference,
-//        the indexer's set releases the value it replaces;
-//      - ReplaceAt is the one which borrows: it retains the new value, the caller keeps its reference;
+//      - a value put in (Add, Insert) is taken over: the caller gives up its reference;
+//      - ReplaceAt assigns a slot: it retains the new value (the caller keeps its reference) and releases
+//        the one it replaces;
+//      - the indexer's set is a raw write of a slot, nothing is retained or released: it's for moving the
+//        values the list already holds (a swap, a sort), ReplaceAt is the one to assign with;
 //      - a value read (the indexer's get, the enumerator) is a look at the one the list holds, not a
 //        reference: Clone() it to keep it;
 //      - a copy from or to another container (AddRange, CopyFrom, CopyTo) retains, both sides hold the values;
@@ -122,12 +124,8 @@ public class ValList : IList<Val>, IList, IRefcounted
   public Val this[int i]
   {
     get { return lst[i]; }
-    set
-    {
-      var curr = lst[i];
-      lst[i] = value;
-      curr._refc?.Release();
-    }
+    //NOTE: a raw write, see the note of the class
+    set { lst[i] = value; }
   }
 
   [MethodImpl(MethodImplOptions.AggressiveInlining)]

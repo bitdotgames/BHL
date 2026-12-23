@@ -87,17 +87,11 @@ public class ValMap : IDictionary<Val, Val>, IRefcounted
   {
     //NOTE: a look at the value the map holds, not a reference (as TryGetValue): Clone() it to keep it
     get { return map[k].val; }
-    //NOTE: the key and the value are taken over, as ValList.Add does; ReplaceAt is the one which borrows
+    //NOTE: a raw write, nothing is retained or released (as ValList's): ReplaceAt is the one to assign with
     set
     {
       if(map.TryGetValue(k, out var e))
-      {
-        var curr = e.val;
         e.val = value;
-        curr._refc?.Release();
-        //NOTE: the stored key stays, the one given is not needed
-        k._refc?.Release();
-      }
       else
         AddEntry(k, value);
     }
