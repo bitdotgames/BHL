@@ -7,7 +7,14 @@ using System.Runtime.InteropServices;
 namespace bhl
 {
 
-//NOTE: in case of IList implementation ValList doesn't apply owning semantics
+//NOTE: the references of the values it holds:
+//      - a value put in (Add, Insert, the indexer's set) is taken over: the caller gives up its reference,
+//        the indexer's set releases the value it replaces;
+//      - ReplaceAt is the one which borrows: it retains the new value, the caller keeps its reference;
+//      - a value read (the indexer's get, the enumerator) is a look at the one the list holds, not a
+//        reference: Clone() it to keep it;
+//      - a copy from or to another container (AddRange, CopyFrom, CopyTo) retains, both sides hold the values;
+//      - a value leaving the list (RemoveAt, Clear) is released
 public class ValList : IList<Val>, IList, IRefcounted
 {
   //TODO: use raw array?
@@ -63,7 +70,7 @@ public class ValList : IList<Val>, IList, IRefcounted
   public void AddRange(IList<Val> list)
   {
     for(int i = 0; i < list.Count; ++i)
-      Add(list[i]);
+      Add(list[i].Clone());
   }
 
   public void Remove(object value)
@@ -109,13 +116,18 @@ public class ValList : IList<Val>, IList, IRefcounted
   object IList.this[int index]
   {
     get => lst[index];
-    set => lst[index] = (Val)value;
+    set => this[index] = (Val)value;
   }
 
   public Val this[int i]
   {
     get { return lst[i]; }
-    set { lst[i] = value; }
+    set
+    {
+      var curr = lst[i];
+      lst[i] = value;
+      curr._refc?.Release();
+    }
   }
 
   [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -163,7 +175,7 @@ public class ValList : IList<Val>, IList, IRefcounted
     for(int i = start_idx, j = 0; i < Count; i++, j++)
     {
       var tmp = array[j];
-      array[j] = this[i];
+      array[j] = this[i].Clone();
       tmp._refc?.Release();
     }
   }

@@ -144,6 +144,26 @@ cl.Define(new FuncSymbolNative(new Origin(), "White", FuncAttrib.Static, Types.F
 ));
 ```
 
+## Reference counting
+
+A `Val` may hold a refcounted object (`IRefcounted`: a BHL array, a map, a function pointer, a pooled
+holder). Scripts never see it; a binding follows these rules:
+
+- **`Val.NewObj` and `SetObj` take over a reference.** They record the object and don't retain it:
+  a new object comes with one reference, which becomes the value's. To give out an object
+  somebody else holds, retain it: `v.SetObj(obj, type); v._refc?.Retain();`. `Clone()` is a copy
+  with a reference of its own. `SetObjNoRefc` is for an object which isn't counted.
+- **What is on the stack is owned.** A native function releases the arguments it pops
+  (`arg._refc?.Release()`) and pushes results it owns.
+- **A read gives an owned value**: `ArrGetAt`, `MapTryGet`, `MapEnumeratorCurrent`, a field
+  getter, `native2val`. The caller releases it.
+- **A write borrows**: `ArrSetAt`, `ArrAdd`, `MapSet`, a field setter keep a reference of their
+  own, the caller releases the one it has.
+- **`ValList` and `ValMap` used directly take over what is put in** (`Add`, `Insert`, the
+  indexer's set, which also releases the value it replaces) and give a look at what they hold
+  (the indexer's get, `TryGetValue`): `Clone()` a value to keep it. `ReplaceAt` is the one which
+  borrows. A copy between containers (`AddRange`, `CopyFrom`, `CopyTo`) retains.
+
 ## Native lists
 
 A script array `[]T` is one of two things at runtime: a BHL array (`ValList`) or a C# list

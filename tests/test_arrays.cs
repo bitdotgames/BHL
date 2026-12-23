@@ -736,6 +736,41 @@ public class TestArrays : BHL_TestBase
   }
 
   [Fact]
+  public void TestValListReferences()
+  {
+    var vm = new VM();
+    var item = new RefcItem();
+    var other = new RefcItem();
+    var lst = ValList.New(vm);
+
+    //NOTE: a value put in is taken over
+    item.Retain();
+    lst.Add(Val.NewObj(item, Types.Any));
+    Assert.Equal(2, item.refs);
+
+    //NOTE: the indexer's set takes over the new value and releases the one it replaces
+    other.Retain();
+    lst[0] = Val.NewObj(other, Types.Any);
+    Assert.Equal(1, item.refs);
+    Assert.Equal(2, other.refs);
+
+    //NOTE: a copy to another container retains, both hold the value
+    var copy = ValList.New(vm);
+    copy.AddRange(lst);
+    Assert.Equal(3, other.refs);
+    var arr = new Val[1];
+    lst.CopyTo(arr, 0);
+    Assert.Equal(4, other.refs);
+    arr[0].ReleaseData();
+
+    copy.Release();
+    Assert.Equal(2, other.refs);
+    lst.Release();
+    Assert.Equal(1, other.refs);
+    CommonChecks(vm);
+  }
+
+  [Fact]
   public void TestArrayAt()
   {
     string bhl = @"

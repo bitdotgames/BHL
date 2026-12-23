@@ -85,12 +85,19 @@ public class ValMap : IDictionary<Val, Val>, IRefcounted
 
   public Val this[Val k]
   {
+    //NOTE: a look at the value the map holds, not a reference (as TryGetValue): Clone() it to keep it
     get { return map[k].val; }
-    //NOTE: no refcounting happens here
+    //NOTE: the key and the value are taken over, as ValList.Add does; ReplaceAt is the one which borrows
     set
     {
       if(map.TryGetValue(k, out var e))
+      {
+        var curr = e.val;
         e.val = value;
+        curr._refc?.Release();
+        //NOTE: the stored key stays, the one given is not needed
+        k._refc?.Release();
+      }
       else
         AddEntry(k, value);
     }
