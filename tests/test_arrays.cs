@@ -1038,6 +1038,91 @@ public class TestArrays : BHL_TestBase
     CommonChecks(vm);
   }
 
+  [Fact]
+  public void TestNativeFuncChangesItsArrayArg()
+  {
+    string bhl = @"
+    func int test()
+    {
+      []int a = [1, 2]
+      Change(a)
+      //NOTE: [5, 10, 2, 3]
+      return a.Count * 1000 + a[0] * 100 + a[1] + a[2] + a[3]
+    }
+    ";
+
+    var ts_fn = new Action<Types>((ts) =>
+    {
+      var list_int = NativeListTypeSymbol.DefineOnce<int>(ts.ns, "List_int", (v) => (int)v.num, (itype, n) => Val.NewInt(n), Types.Int);
+
+      var fn = new FuncSymbolNative(new Origin(), "Change", Types.Void,
+        (exec, args_info) =>
+        {
+          var dv = exec.stack.Pop();
+          //NOTE: as BindConv of UnityBHL does: the adapter keeps a reference of the array
+          IList<int> xs = ValList<int>.New((ValList)dv.obj, list_int, dv.type);
+          dv._refc?.Retain();
+          xs.Add(3);
+          xs[0] = 10;
+          xs.Insert(0, 5);
+          (xs as IRefcounted)?.Release();
+          dv._refc?.Release();
+          return null;
+        },
+        new FuncArgSymbol("xs", ts.TArr("int"))
+      );
+      ts.ns.Define(fn);
+    });
+
+    var vm = MakeVM(bhl, ts_fn);
+    Assert.Equal(4000 + 500 + 10 + 2 + 3, Execute(vm, "test").Stack.Pop().num);
+    CommonChecks(vm);
+  }
+
+  [Fact]
+  public void TestValListTypedAdapterWrites()
+  {
+    var ts = new Types();
+    var list_obj = NativeListTypeSymbol.DefineOnce<object>(ts.ns, "List_obj", (v) => v.obj, (itype, n) => Val.NewObj(n, Types.Any), Types.Any);
+
+    var vm = new VM(ts);
+    var vals = ValList.New(vm);
+    var first = new RefcItem();
+    var second = new RefcItem();
+    int refs_before = first.refs;
+
+    var typed = ValList<object>.New(vals, list_obj);
+    typed.Add(first);
+    typed.Insert(0, second);
+    Assert.Equal(2, vals.Count);
+    Assert.Same(second, typed[0]);
+    Assert.Same(first, typed[1]);
+
+    //NOTE: the array has a reference of its own of each item
+    Assert.Equal(refs_before + 1, first.refs);
+
+    //NOTE: the replaced item is released, the array holds the new one once more
+    int second_refs = second.refs;
+    typed[1] = second;
+    Assert.Same(second, vals[1].obj);
+    Assert.Equal(refs_before, first.refs);
+    Assert.Equal(second_refs + 1, second.refs);
+    vals.Retain();
+    typed.Release();
+
+    //NOTE: an adapter made without a native list type only reads
+    var read_only = ValList<object>.New(vals, list_obj.Val2Native);
+    vals.Retain();
+    Assert.Same(second, read_only[0]);
+    Assert.Throws<InvalidOperationException>(() => read_only.Add(first));
+    Assert.Throws<InvalidOperationException>(() => read_only.Insert(0, first));
+    Assert.Throws<InvalidOperationException>(() => read_only[0] = first);
+    read_only.Release();
+
+    vals.Release();
+    CommonChecks(vm);
+  }
+
   string RunError(string bhl, Action<Types> ts_fn = null)
   {
     var vm = MakeVM(bhl, ts_fn);

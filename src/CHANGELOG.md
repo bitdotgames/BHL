@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [3.0.0-beta59]
 
+### Added
+- `ValList<T>`, the typed view of a BHL array a native function gets as `IList<T>`, can write:
+  `Add`, `Insert` and the indexer's set no longer throw `NotImplementedException`. It needs the
+  conversion back, so the view is made of the native list type:
+  `ValList<T>.New(val_list, native_list_type, source_type)`. One made the old way, with `val2native`
+  only, still reads and throws `InvalidOperationException` on a write
+
 ### Changed
 - `NativeListTypeSymbol<T>.CopyTo(src, ref list)` gives a class list (`List<T>`, or a `List<T>` kept
   as `IList<T>`) a new list instead of updating the one it had: a script which read a list field and

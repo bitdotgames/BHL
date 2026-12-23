@@ -6,10 +6,15 @@ using System.Runtime.CompilerServices;
 namespace bhl
 {
 
-//TODO: writing is not implemented yet
+//NOTE: reads need val2native only; writes (Add, Insert, the indexer's set) need native2val as well,
+//      which the adapter gets when it's made of a native list type
 public class ValList<T> : IList<T>, IRefcounted, IDisposable
 {
   Func<Val, T> val2native;
+
+  //NOTE: null if the adapter can't write
+  Func<ProxyType, T, Val> native2val;
+  ProxyType item_type;
 
   ValList val_list;
 
@@ -58,9 +63,33 @@ public class ValList<T> : IList<T>, IRefcounted, IDisposable
     vls._refs = 1;
     vls.val_list = val_list;
     vls.val2native = val2native;
+    vls.native2val = null;
+    vls.item_type = default;
     vls.source_type = source_type;
 
     return vls;
+  }
+
+  //NOTE: the one which can write as well: the conversions and the item type are the native list type's
+  static public ValList<T> New(ValList val_list, NativeListTypeSymbol<T> proxy, IType source_type = null)
+  {
+    var vls = New(val_list, proxy.Val2Native, source_type);
+    vls.native2val = proxy.Native2Val;
+    vls.item_type = proxy.item_type;
+    return vls;
+  }
+
+  //NOTE: the result is owned by the caller: a value which is the refcounted item itself gets a reference
+  //      of its own (the native side keeps the one it has), a holder made for the item already has one
+  [MethodImpl(MethodImplOptions.AggressiveInlining)]
+  Val ToVal(T item)
+  {
+    if(native2val == null)
+      throw new InvalidOperationException("The list is read only: it's made without a native list type");
+    var v = native2val(item_type, item);
+    if(!typeof(T).IsValueType && v._refc != null && ReferenceEquals(v._refc, item))
+      v._refc.Retain();
+    return v;
   }
 
   public ValList(ValList val_list, Func<Val, T> val2native)
@@ -152,7 +181,8 @@ public class ValList<T> : IList<T>, IRefcounted, IDisposable
 
   public void Add(T item)
   {
-    throw new NotImplementedException();
+    //NOTE: the array takes the value over
+    val_list.Add(ToVal(item));
   }
 
   public void Clear()
@@ -199,7 +229,8 @@ public class ValList<T> : IList<T>, IRefcounted, IDisposable
 
   public void Insert(int idx, T item)
   {
-    throw new NotImplementedException();
+    //NOTE: the array takes the value over
+    val_list.Insert(idx, ToVal(item));
   }
 
   public void RemoveAt(int idx)
@@ -210,7 +241,13 @@ public class ValList<T> : IList<T>, IRefcounted, IDisposable
   public T this[int idx]
   {
     get => At(idx);
-    set => throw new NotImplementedException();
+    set
+    {
+      var v = ToVal(value);
+      //NOTE: ReplaceAt retains the new value and releases the one it replaces
+      val_list.ReplaceAt(idx, v);
+      v._refc?.Release();
+    }
   }
 }
 
