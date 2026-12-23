@@ -85,7 +85,7 @@ public class ValList<T> : IList<T>, IRefcounted, IDisposable
   {
     if(native2val == null)
       throw new InvalidOperationException("The list is read only: it's made without a native list type");
-    return NativeListTypeSymbol<T>.OwnedVal(native2val, item_type, item);
+    return native2val(item_type, item);
   }
 
   public ValList(ValList val_list, Func<Val, T> val2native)

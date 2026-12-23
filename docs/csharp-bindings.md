@@ -148,8 +148,9 @@ the boundary has a rule:
 
 - **Out of C# is live.** A list a function returns or a field getter gives
   (`list_type.SetList(ref val, list)`) is the C# list itself: a script which adds to it or sets
-  an item changes the C# object. An item it reads is converted by `native2val`; a refcounted
-  item gets a reference of the script's own.
+  an item changes the C# object. An item it reads is converted by `native2val`, which gives
+  a value the caller owns: if the value tracks a refcounted item (`Val.NewObj`, `SetObj`), the
+  converter retains it, the list keeps the reference it has.
 - **Into C# storage is a copy.** A field setter copies the array into a new list
   (`list_type.CopyTo(val, ref field)`): the list the field had is left as it was, and what the
   script does to its array afterwards doesn't reach the field. The one exception is a field

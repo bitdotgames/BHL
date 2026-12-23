@@ -5,6 +5,14 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0-beta60]
+
+### Changed
+- `native2val` of a native list type gives a value the caller owns: a converter which makes a value
+  tracking a refcounted item (`Val.NewObj`, `SetObj`) retains the item itself.
+  `NativeListTypeSymbol<T>.OwnedVal`, which guessed it on each item read, is removed: a converter
+  which retained already got a second reference from it
+
 ## [3.0.0-beta59]
 
 ### Added

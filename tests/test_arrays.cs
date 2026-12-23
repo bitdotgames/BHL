@@ -1102,7 +1102,7 @@ public class TestArrays : BHL_TestBase
     var ts_fn = new Action<Types>((ts) =>
     {
       //NOTE: the conversions are the ones UnityBHL generates for a list of 'any'
-      var list_any = NativeListTypeSymbol.DefineOnce<object>(ts.ns, "List_any", (v) => v.obj, (itype, n) => Val.NewObj(n, Types.Any), Types.Any);
+      var list_any = NativeListTypeSymbol.DefineOnce<object>(ts.ns, "List_any", (v) => v.obj, (itype, n) => { var v = Val.NewObj(n, Types.Any); v._refc?.Retain(); return v; }, Types.Any);
 
       var fn = new FuncSymbolNative(new Origin(), "Items", ts.TArr("any"),
         (exec, args_info) =>
@@ -1127,7 +1127,7 @@ public class TestArrays : BHL_TestBase
   public void TestValListTypedAdapterWrites()
   {
     var ts = new Types();
-    var list_obj = NativeListTypeSymbol.DefineOnce<object>(ts.ns, "List_obj", (v) => v.obj, (itype, n) => Val.NewObj(n, Types.Any), Types.Any);
+    var list_obj = NativeListTypeSymbol.DefineOnce<object>(ts.ns, "List_obj", (v) => v.obj, (itype, n) => { var v = Val.NewObj(n, Types.Any); v._refc?.Retain(); return v; }, Types.Any);
 
     var vm = new VM(ts);
     var vals = ValList.New(vm);
@@ -1386,7 +1386,7 @@ public class TestArrays : BHL_TestBase
   public void TestNativeListCopyToReleasesItems()
   {
     var ts = new Types();
-    var list_obj = NativeListTypeSymbol.DefineOnce<object>(ts.ns, "List_obj", (v) => v.obj, (itype, n) => Val.NewObj(n, Types.Any), Types.Any);
+    var list_obj = NativeListTypeSymbol.DefineOnce<object>(ts.ns, "List_obj", (v) => v.obj, (itype, n) => { var v = Val.NewObj(n, Types.Any); v._refc?.Retain(); return v; }, Types.Any);
     var arr_type = ts.TArr("any").Get();
 
     var vm = new VM(ts);
