@@ -1191,14 +1191,16 @@ public class TestArrays : BHL_TestBase
     list_int.CopyTo(src, ref lst);
     Assert.Equal(new List<int>() { 1, 2 }, lst);
 
-    //NOTE: an existing one is updated in place and trimmed
-    var same = lst;
-    same.AddRange(new[] { 7, 8, 9 });
+    //NOTE: an existing one is replaced by a new list and is left as it was
+    var old = lst;
+    old.AddRange(new[] { 7, 8, 9 });
     list_int.CopyTo(src, ref lst);
-    Assert.Same(same, lst);
+    Assert.NotSame(old, lst);
     Assert.Equal(new List<int>() { 1, 2 }, lst);
+    Assert.Equal(new List<int>() { 1, 2, 7, 8, 9 }, old);
 
     //NOTE: a list assigned to itself is left as is
+    var same = lst;
     var self = Val.NewObj(lst, list_int);
     list_int.CopyTo(self, ref lst);
     Assert.Same(same, lst);
@@ -1218,6 +1220,19 @@ public class TestArrays : BHL_TestBase
     IList<int> ilst = null;
     list_int.CopyTo(src, ref ilst);
     Assert.Equal(new List<int>() { 1, 2 }, ilst);
+
+    //NOTE: a List<T> kept as IList<T> is replaced as well
+    var iold = ilst;
+    list_int.CopyTo(src, ref ilst);
+    Assert.NotSame(iold, ilst);
+    Assert.Equal(new List<int>() { 1, 2 }, ilst);
+
+    //NOTE: a list of another class kept as IList<T> is updated in place and trimmed
+    var custom = new System.Collections.ObjectModel.Collection<int>() { 7, 8, 9 };
+    IList<int> icustom = custom;
+    list_int.CopyTo(src, ref icustom);
+    Assert.Same(custom, icustom);
+    Assert.Equal(new[] { 1, 2 }, custom);
 
     //NOTE: null makes it null or an empty struct
     list_int.CopyTo(new Val(), ref lst);

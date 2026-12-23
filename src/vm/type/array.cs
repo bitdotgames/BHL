@@ -517,8 +517,9 @@ public class NativeListTypeSymbol<T> : NativeListTypeSymbol
   }
 
   //NOTE: copies a BHL array (a native list or a BHL one) into a native list kept by the caller,
-  //      e.g. a field, which can be a class (List<T>) or a struct (HList<T>): it's updated in place,
-  //      created if null; null makes it default (null or an empty struct)
+  //      e.g. a field, which can be a class (List<T>) or a struct (HList<T>). A class gets a new list:
+  //      the one it had is left as it was for whoever else holds it (a script which read the field
+  //      before assigning it). A struct is updated in place. null makes it default (null or an empty struct)
   public void CopyTo<TList>(Val src, ref TList dst) where TList : IList<T>, new()
   {
     if(src.obj == null)
@@ -526,15 +527,18 @@ public class NativeListTypeSymbol<T> : NativeListTypeSymbol
       dst = default;
       return;
     }
-    //NOTE: always false for a struct
-    if(dst == null)
+    if(!typeof(TList).IsValueType)
+    {
+      //NOTE: a list assigned to itself
+      if(ReferenceEquals(src.obj, dst))
+        return;
       dst = new TList();
-    else if(!typeof(TList).IsValueType && ReferenceEquals(src.obj, dst))
-      return;
+    }
     CopyItems(src, ref dst);
   }
 
-  //NOTE: the one for a list kept as IList<T>, a List<T> is made if it's null
+  //NOTE: the one for a list kept as IList<T>: it gets a new List<T>, unless it holds a list of
+  //      another class, which is updated in place - how to make another one of it isn't known here
   public void CopyTo(Val src, ref IList<T> dst)
   {
     if(src.obj == null)
@@ -542,10 +546,10 @@ public class NativeListTypeSymbol<T> : NativeListTypeSymbol
       dst = null;
       return;
     }
-    if(dst == null)
-      dst = new List<T>();
-    else if(ReferenceEquals(src.obj, dst))
+    if(ReferenceEquals(src.obj, dst))
       return;
+    if(dst == null || dst.GetType() == typeof(List<T>))
+      dst = new List<T>();
     CopyItems(src, ref dst);
   }
 
