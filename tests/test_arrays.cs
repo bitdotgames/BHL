@@ -1291,15 +1291,17 @@ public class TestArrays : BHL_TestBase
     Assert.Same(same, lst);
     Assert.Equal(new List<int>() { 1, 2 }, lst);
 
-    //NOTE: a struct list is updated through the ref
+    //NOTE: a struct list is replaced as well: a copy of it, which shares its storage, is left as it was
     var st = new StructList();
     st.Add(5);
     st.Add(6);
     st.Add(7);
+    var st_copy = st;
     list_int.CopyTo(src, ref st);
     Assert.Equal(2, st.Count);
     Assert.Equal(1, st[0]);
     Assert.Equal(2, st[1]);
+    Assert.Equal(new[] { 5, 6, 7 }, st_copy);
 
     //NOTE: an IList<T> one gets a List<T>
     IList<int> ilst = null;

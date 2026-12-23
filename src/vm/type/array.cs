@@ -517,9 +517,10 @@ public class NativeListTypeSymbol<T> : NativeListTypeSymbol
   }
 
   //NOTE: copies a BHL array (a native list or a BHL one) into a native list kept by the caller,
-  //      e.g. a field, which can be a class (List<T>) or a struct (HList<T>). A class gets a new list:
+  //      e.g. a field, which can be a class (List<T>) or a struct (HList<T>). It gets a new list:
   //      the one it had is left as it was for whoever else holds it (a script which read the field
-  //      before assigning it). A struct is updated in place. null makes it default (null or an empty struct)
+  //      before assigning it) - a copy of a struct list may share its storage as well.
+  //      null makes it default (null or an empty struct)
   public void CopyTo<TList>(Val src, ref TList dst) where TList : IList<T>, new()
   {
     if(src.obj == null)
@@ -527,13 +528,10 @@ public class NativeListTypeSymbol<T> : NativeListTypeSymbol
       dst = default;
       return;
     }
-    if(!typeof(TList).IsValueType)
-    {
-      //NOTE: a list assigned to itself
-      if(ReferenceEquals(src.obj, dst))
-        return;
-      dst = new TList();
-    }
+    //NOTE: a list assigned to itself, always false for a struct
+    if(!typeof(TList).IsValueType && ReferenceEquals(src.obj, dst))
+      return;
+    dst = new TList();
     CopyItems(src, ref dst);
   }
 

@@ -15,10 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only, still reads and throws `InvalidOperationException` on a write
 
 ### Changed
-- `NativeListTypeSymbol<T>.CopyTo(src, ref list)` gives a class list (`List<T>`, or a `List<T>` kept
-  as `IList<T>`) a new list instead of updating the one it had: a script which read a list field and
-  then assigned it no longer sees the list it read change. A struct list, and a list of another
-  class kept as `IList<T>`, are updated in place as before
+- `NativeListTypeSymbol<T>.CopyTo(src, ref list)` gives the list (`List<T>`, a `List<T>` kept as
+  `IList<T>`, a struct list) a new one instead of updating the one it had: a script which read a
+  list field and then assigned it no longer sees the list it read change. A list of another class
+  kept as `IList<T>` is updated in place as before
 
 ## [3.0.0-beta58]
 
