@@ -1088,6 +1088,9 @@ public class TestArrays : BHL_TestBase
       []any xs = Items()
       any x = xs[0]
       any y = xs[0]
+      foreach(any z in xs) {
+        y = z
+      }
       return xs.Count
     }
     ";
