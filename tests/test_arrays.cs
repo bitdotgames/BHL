@@ -736,6 +736,22 @@ public class TestArrays : BHL_TestBase
   }
 
   [Fact]
+  public void TestArrayAt()
+  {
+    string bhl = @"
+    func int test()
+    {
+      []int ns = [10, 20, 30]
+      return ns.At(1) + ns[2]
+    }
+    ";
+
+    var vm = MakeVM(bhl);
+    Assert.Equal(50, Execute(vm, "test").Stack.Pop().num);
+    CommonChecks(vm);
+  }
+
+  [Fact]
   public void TestNativeListProxy()
   {
     string bhl = @"

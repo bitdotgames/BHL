@@ -25,6 +25,7 @@ numbers.RemoveAt(0)
 numbers.Clear()
 
 var first = numbers[0]
+var second = numbers.At(1) // the same as numbers[1]
 var count = numbers.Count
 var index = numbers.IndexOf(3)
 ```

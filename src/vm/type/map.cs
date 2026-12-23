@@ -117,7 +117,7 @@ public abstract class MapTypeSymbol : ClassSymbol
 
   void BindCreateMap(VM.ExecState exec, ref Val v, IType type)
   {
-    MapCreate(exec, ref v);
+    MapCreate(exec.vm, ref v);
   }
 
   void BindGetCount(VM.ExecState exec, Val ctx, ref Val v, FieldSymbol fld)
@@ -224,7 +224,16 @@ public abstract class MapTypeSymbol : ClassSymbol
     return null;
   }
 
-  public abstract void MapCreate(VM.ExecState exec, ref Val map);
+  //NOTE: a map can be written through a variable of a wider type ([any]any), the entry is checked here
+  protected void CheckEntry(Val key, Val val)
+  {
+    if((key.type != key_type.Get() && !Types.IsStorableAs(key, key_type.Get())) ||
+       (val.type != val_type.Get() && !Types.IsStorableAs(val, val_type.Get())))
+      throw new Exception("Invalid map entry: '" + key.type?.GetName() + "' => '" + val.type?.GetName() + "' can't be stored in '" + GetName() + "'");
+  }
+
+  //NOTE: builds the map object the VM owns, so it takes the VM and nothing more
+  public abstract void MapCreate(VM vm, ref Val map);
   public abstract int MapCount(Val map);
   //NOTE: the value is the caller's (it's retained), as the key and the value of MapEnumeratorCurrent are
   public abstract bool MapTryGet(Val map, Val key, out Val val);
@@ -270,9 +279,9 @@ public class GenericMapTypeSymbol : MapTypeSymbol, IEquatable<GenericMapTypeSymb
     return dict;
   }
 
-  public override void MapCreate(VM.ExecState exec, ref Val map)
+  public override void MapCreate(VM vm, ref Val map)
   {
-    var vlmap = ValMap.New(exec.vm);
+    var vlmap = ValMap.New(vm);
     if(key_comparer != null)
     {
       //NOTE: we don't need to bother with restoring the original key comparer,
@@ -319,10 +328,7 @@ public class GenericMapTypeSymbol : MapTypeSymbol, IEquatable<GenericMapTypeSymb
 
   public override void MapSet(Val map, Val key, Val val)
   {
-    //NOTE: a map can be written through a variable of a wider type ([any]any)
-    if((key.type != key_type.Get() && !Types.IsStorableAs(key, key_type.Get())) ||
-       (val.type != val_type.Get() && !Types.IsStorableAs(val, val_type.Get())))
-      throw new Exception("Invalid map entry: '" + key.type?.GetName() + "' => '" + val.type?.GetName() + "' can't be stored in '" + GetName() + "'");
+    CheckEntry(key, val);
     var dict = AsMap(map);
     //NOTE: ReplaceAt manages ownership
     dict.ReplaceAt(key, val);
@@ -577,7 +583,7 @@ public class NativeMapTypeSymbol<K, V> : NativeMapTypeSymbol
     }
   }
 
-  public override void MapCreate(VM.ExecState exec, ref Val map)
+  public override void MapCreate(VM vm, ref Val map)
   {
     map.SetObj(new Dictionary<K, V>(), this);
   }
@@ -600,10 +606,7 @@ public class NativeMapTypeSymbol<K, V> : NativeMapTypeSymbol
 
   public override void MapSet(Val map, Val key, Val val)
   {
-    //NOTE: a map can be written through a variable of a wider type ([any]any)
-    if((key.type != key_type.Get() && !Types.IsStorableAs(key, key_type.Get())) ||
-       (val.type != val_type.Get() && !Types.IsStorableAs(val, val_type.Get())))
-      throw new Exception("Invalid map entry: '" + key.type?.GetName() + "' => '" + val.type?.GetName() + "' can't be stored in '" + GetName() + "'");
+    CheckEntry(key, val);
     AsDict(map)[val2key(key)] = val2native(val);
   }
 

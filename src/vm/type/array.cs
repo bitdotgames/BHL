@@ -63,6 +63,13 @@ public abstract class ArrayTypeSymbol : ClassSymbol
       );
       this.Define(fn);
     }
+
+    {
+      var fn = new FuncSymbolNative(new Origin(), "At", item_type, BindAt,
+        new FuncArgSymbol("idx", Types.Int)
+      );
+      this.Define(fn);
+    }
   }
 
   public override void Setup()
@@ -136,6 +143,18 @@ public abstract class ArrayTypeSymbol : ClassSymbol
     val._refc?.Release();
     arr._refc?.Release();
     stack.Push(idx);
+    return null;
+  }
+
+  Coroutine BindAt(VM.ExecState exec, FuncArgsInfo args_info)
+  {
+    int idx = exec.stack.PopFast();
+    ref var arr = ref exec.stack.Peek();
+
+    var res = ArrGetAt(arr, idx);
+
+    arr._refc?.Release();
+    arr = res;
     return null;
   }
 
@@ -472,30 +491,6 @@ public class NativeListTypeSymbol<T> : NativeListTypeSymbol
   {
     this.val2native = val2native;
     this.native2val = native2val;
-  }
-
-  protected override void DefineMembers()
-  {
-    base.DefineMembers();
-
-    {
-      var fn = new FuncSymbolNative(new Origin(), "At", item_type,
-        (VM.ExecState exec, FuncArgsInfo args_info) =>
-        {
-          int idx = exec.stack.PopFast();
-          ref var arr = ref exec.stack.Peek();
-
-          var res = ArrGetAt(arr, idx);
-
-          arr._refc?.Release();
-          arr = res;
-
-          return null;
-        },
-        new FuncArgSymbol("idx", Types.Int)
-      );
-      Define(fn);
-    }
   }
 
   public override IList CreateList(VM vm)

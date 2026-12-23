@@ -5,6 +5,16 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0-beta63]
+
+### Added
+- `At(idx)` is a method of every array, not of a native list only: a script reading `xs.At(1)` doesn't depend
+  on what is behind `xs`
+
+### Changed
+- `MapTypeSymbol.MapCreate` takes the `VM`, as `ArrayTypeSymbol.ArrCreate` does, not the `ExecState`
+- The check of an entry written to a map is one `MapTypeSymbol.CheckEntry` for a BHL map and a native one
+
 ## [3.0.0-beta62]
 
 ### Changed
