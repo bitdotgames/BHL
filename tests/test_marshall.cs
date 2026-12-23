@@ -399,6 +399,7 @@ public class TestMarshall : BHL_TestBase
     typeof(InterfaceSymbolNative),
     typeof(LambdaSymbol),
     typeof(NativeListTypeSymbol<>),
+    typeof(NativeMapTypeSymbol<,>),
     //NOTE: 'null' is written by its name, 'var' is resolved before
     typeof(NullSymbol),
     typeof(VarSymbol),

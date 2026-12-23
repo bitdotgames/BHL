@@ -161,6 +161,24 @@ the boundary has a rule:
   and write it during the call; the view is pooled and released after the call, so a function
   which keeps the list copies it.
 
+## Native maps
+
+A script map `[K]V` is likewise a BHL map (`ValMap`) or a C# dictionary (`IDictionary<K, V>`) behind
+a native map type, `NativeMapTypeSymbol.DefineOnce<K, V>(types.ns, "Map_K_V", val2key, key2val,
+val2native, native2val, types.T("K"), types.T("V"))`. The rules are the ones of a list:
+
+- **Out of C# is live.** `map_type.SetMap(ref val, dict)` gives the script the C# dictionary
+  itself. A key or a value it reads is converted by `key2val` and `native2val`, which give a
+  value the caller owns.
+- **Into C# storage is a copy.** `map_type.CopyTo(val, ref field)` gives the field a new
+  dictionary. A field kept as `IDictionary<K, V>` which holds a dictionary of a class other than
+  `Dictionary<K, V>` is refilled in place.
+- **An argument is borrowed for the call.** A C# dictionary is passed as it is. There's no typed
+  view of a BHL map: the bindings convert one to a new dictionary, so what the function writes
+  to it doesn't reach the script.
+
+`MapTypeSymbol.MapTryGet` and `MapEnumeratorCurrent` give values the caller owns.
+
 ## Coroutine functions
 
 Return a `Coroutine` object from the callback to make a function a coroutine:

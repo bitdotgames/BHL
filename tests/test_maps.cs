@@ -1006,4 +1006,173 @@ public class TestMaps : BHL_TestBase
     map.Release();
     CommonChecks(vm);
   }
+
+  class RefcItem : IRefcounted
+  {
+    public int refs { get; private set; } = 1;
+    public void Retain() { ++refs; }
+    public void Release() { --refs; }
+  }
+
+  static NativeMapTypeSymbol<string, int> DefineMapStrInt(Types ts)
+  {
+    return NativeMapTypeSymbol.DefineOnce<string, int>(ts.ns, "Map_string_int",
+      (v) => v.str, (t, n) => Val.NewStr(n), (v) => (int)v.num, (t, n) => Val.NewInt(n), Types.String, Types.Int);
+  }
+
+  [Fact]
+  public void TestNativeMapIsLive()
+  {
+    string bhl = @"
+    func int test()
+    {
+      [string]int m = Scores()
+      int sum = m[""a""] * 1000 + m.Count * 100
+      foreach(string k,int v in m) {
+        sum += v
+      }
+      m[""c""] = 3
+      m.Add(""d"", 4)
+      m.Remove(""a"")
+      bool ok,int b = m.TryGet(""b"")
+      if(ok && m.Contains(""c"") && !m.Contains(""a"")) {
+        sum += b * 10
+      }
+      return sum
+    }
+    ";
+
+    var scores = new Dictionary<string, int>() { { "a", 1 }, { "b", 2 } };
+
+    var ts_fn = new Action<Types>((ts) =>
+    {
+      var map_type = DefineMapStrInt(ts);
+      var fn = new FuncSymbolNative(new Origin(), "Scores", ts.TMap("string", "int"),
+        (exec, args_info) =>
+        {
+          var rv = new Val();
+          map_type.SetMap(ref rv, scores);
+          exec.stack.Push(rv);
+          return null;
+        }
+      );
+      ts.ns.Define(fn);
+    });
+
+    var vm = MakeVM(bhl, ts_fn);
+    Assert.Equal(1000 + 200 + 3 + 20, Execute(vm, "test").Stack.Pop().num);
+    //NOTE: the script changed the C# dictionary itself
+    Assert.Equal(new Dictionary<string, int>() { { "b", 2 }, { "c", 3 }, { "d", 4 } }, scores);
+    CommonChecks(vm);
+  }
+
+  [Fact]
+  public void TestNativeMapValueReadKeepsItsRefs()
+  {
+    string bhl = @"
+    func int test()
+    {
+      [string]any m = Items()
+      any x = m[""a""]
+      bool ok,any y = m.TryGet(""a"")
+      foreach(string k,any z in m) {
+        y = z
+      }
+      return m.Count
+    }
+    ";
+
+    var item = new RefcItem();
+    var items = new Dictionary<string, object>() { { "a", item } };
+    int refs_before = item.refs;
+
+    var ts_fn = new Action<Types>((ts) =>
+    {
+      var map_type = NativeMapTypeSymbol.DefineOnce<string, object>(ts.ns, "Map_string_any",
+        (v) => v.str, (t, n) => Val.NewStr(n),
+        (v) => v.obj, (t, n) => { var v = Val.NewObj(n, Types.Any); v._refc?.Retain(); return v; },
+        Types.String, Types.Any);
+      var fn = new FuncSymbolNative(new Origin(), "Items", ts.TMap("string", "any"),
+        (exec, args_info) =>
+        {
+          var rv = new Val();
+          map_type.SetMap(ref rv, items);
+          exec.stack.Push(rv);
+          return null;
+        }
+      );
+      ts.ns.Define(fn);
+    });
+
+    var vm = MakeVM(bhl, ts_fn);
+    Assert.Equal(1, Execute(vm, "test").Stack.Pop().num);
+    Assert.Equal(refs_before, item.refs);
+    CommonChecks(vm);
+  }
+
+  [Fact]
+  public void TestNativeMapCopyTo()
+  {
+    var ts = new Types();
+    var map_type = DefineMapStrInt(ts);
+    var bhl_type = (MapTypeSymbol)ts.TMap("string", "int").Get();
+
+    var vm = new VM(ts);
+    var vals = ValMap.New(vm);
+    vals.ReplaceAt(Val.NewStr("a"), Val.NewInt(1));
+    vals.ReplaceAt(Val.NewStr("b"), Val.NewInt(2));
+    var src = Val.NewObj(vals, bhl_type);
+    var expected = new Dictionary<string, int>() { { "a", 1 }, { "b", 2 } };
+
+    //NOTE: a null one is created
+    Dictionary<string, int> map = null;
+    map_type.CopyTo(src, ref map);
+    Assert.Equal(expected, map);
+
+    //NOTE: an existing one is replaced by a new dictionary and is left as it was
+    var old = map;
+    old["z"] = 9;
+    map_type.CopyTo(src, ref map);
+    Assert.NotSame(old, map);
+    Assert.Equal(expected, map);
+    Assert.Equal(3, old.Count);
+
+    //NOTE: a map assigned to itself is left as is
+    var same = map;
+    map_type.CopyTo(Val.NewObj(map, map_type), ref map);
+    Assert.Same(same, map);
+
+    //NOTE: an IDictionary one gets a Dictionary, one of another class is refilled in place
+    IDictionary<string, int> imap = null;
+    map_type.CopyTo(src, ref imap);
+    Assert.IsType<Dictionary<string, int>>(imap);
+    Assert.Equal(expected, imap);
+    imap = new SortedDictionary<string, int>() { { "z", 9 } };
+    var sorted = imap;
+    map_type.CopyTo(src, ref imap);
+    Assert.Same(sorted, imap);
+    Assert.Equal(expected, imap);
+
+    //NOTE: null makes it null
+    map_type.CopyTo(new Val(), ref map);
+    Assert.Null(map);
+
+    vals.Release();
+    CommonChecks(vm);
+  }
+
+  [Fact]
+  public void TestNativeMapCopyToOfNativeMapSkipsConversions()
+  {
+    var ts = new Types();
+    var map_type = NativeMapTypeSymbol.DefineOnce<string, int>(ts.ns, "Map_string_int",
+      (v) => throw new Exception("val2key"), (t, n) => throw new Exception("key2val"),
+      (v) => throw new Exception("val2native"), (t, n) => throw new Exception("native2val"), Types.String, Types.Int);
+
+    var from = new Dictionary<string, int>() { { "a", 1 } };
+    var map = new Dictionary<string, int>() { { "z", 9 } };
+    map_type.CopyTo(Val.NewObj(from, map_type), ref map);
+    Assert.NotSame(from, map);
+    Assert.Equal(from, map);
+  }
 }

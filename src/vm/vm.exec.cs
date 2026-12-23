@@ -3028,9 +3028,9 @@ public partial class VM
           exec.stack.Pop(out var map);
 
           var class_type = (MapTypeSymbol)map.type;
+          //NOTE: the value is ours already
           class_type.MapTryGet(map, key, out var res);
 
-          res._refc?.Retain();
           exec.stack.Push(res);
 
           key._refc?.Release();

@@ -7,7 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [3.0.0-beta61]
 
+### Added
+- Native maps: `NativeMapTypeSymbol<K, V>` puts a C# `IDictionary<K, V>` behind a script map `[K]V`, as
+  `NativeListTypeSymbol<T>` does for a list. `DefineOnce` defines it, `SetMap` gives the script the
+  dictionary itself, `CopyTo` copies a script map into a new dictionary (docs, "Native maps")
+
 ### Changed
+- `MapTypeSymbol.MapTryGet` and `MapEnumeratorCurrent` give values the caller owns (retained): a
+  native map makes a value for each read, which nobody else holds. Whoever calls them releases the
+  values instead of retaining them
 - `NativeListTypeSymbol<T>.CopyTo` of a native list of the same item type copies its items as they are,
   with no conversion of each one to a `Val` and back. It's still a copy: the list gets a new one
 
