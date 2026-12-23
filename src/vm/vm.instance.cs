@@ -102,8 +102,8 @@ public partial class VM : INamedResolver
 
     var exec = new ExecState { vm = this };
     var res = new Val();
+    //NOTE: the getter gives a value we own
     field_symb.getter(exec, instance, ref res, field_symb);
-    res.RetainData();
     return res;
   }
 

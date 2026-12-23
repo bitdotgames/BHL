@@ -13,6 +13,9 @@ public enum FieldAttrib : byte
 
 public class FieldSymbol : VariableSymbol
 {
+  //NOTE: the result is the caller's: a getter which gives an object somebody else holds (a field
+  //      of the native object, an item of a storage) retains it if it's refcounted, one which makes a
+  //      value (a pooled holder) gives it as it is
   public delegate void FieldGetter(VM.ExecState exec, Val v, ref Val res, FieldSymbol fld);
 
   public delegate void FieldSetter(VM.ExecState exec, ref Val v, Val nv, FieldSymbol fld);
@@ -88,6 +91,7 @@ public class FieldSymbolScript : FieldSymbol
   {
     var m = (IList<Val>)ctx.obj;
     v = m[scope_idx];
+    v._refc?.Retain();
   }
 
   void Setter(VM.ExecState exec, ref Val ctx, Val v, FieldSymbol fld)

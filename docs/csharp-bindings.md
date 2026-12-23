@@ -79,6 +79,11 @@ cl.Define(new FieldSymbol(new Origin(), "r", Types.Float,
 ));
 ```
 
+The value a getter gives is the caller's. A getter which gives a refcounted object somebody else
+holds (a field of the native object) retains it: `v.SetObj(obj, type); v._refc?.Retain();`. One
+which makes a value, e.g. a pooled holder (`ValHolder<T>.NewVal(type, value)`), gives it as it is.
+The setter doesn't own `nv`: it retains what it keeps.
+
 ### Instance methods
 
 Instance methods are `FuncSymbolNative` members of the class. Access `self` via `exec.GetSelfRef()`:

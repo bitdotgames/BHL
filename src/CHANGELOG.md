@@ -5,6 +5,18 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0-beta62]
+
+### Changed
+- A field getter gives a value the caller owns, as an array or a map read does: the VM no longer
+  retains what a getter returned. A getter which gives a refcounted object somebody else holds must
+  retain it (`v.SetObj(obj, type); v._refc?.Retain();`), else the object loses a reference on each read
+
+### Fixed
+- A field getter which makes a value (a pooled holder of a struct field, `ValHolder<T>.NewVal`) left it
+  with a reference nobody released: the holder never went back to its pool, each read allocated one
+- A static field getter and an instance one follow the same rule now (a static one wasn't retained)
+
 ## [3.0.0-beta61]
 
 ### Added

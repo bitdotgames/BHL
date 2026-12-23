@@ -626,4 +626,66 @@ static class Bindings
     Assert.IsType<NativeListTypeSymbol<object>>(lst);
     Assert.Equal("int", ((NativeListTypeSymbol)lst).item_type.Get().GetName());
   }
+
+  struct GetterPos { public int x; }
+
+  class GetterRefc : IRefcounted
+  {
+    public int refs { get; private set; } = 1;
+    public void Retain() { ++refs; }
+    public void Release() { --refs; }
+  }
+
+  [Fact]
+  public void TestFieldGetterGivesAnOwnedValue()
+  {
+    string bhl = @"
+    func int test()
+    {
+      Foo f = new Foo
+      Pos p = f.pos
+      any a = f.kept
+      any b = f.kept
+      return 1
+    }
+    ";
+
+    ValHolder<GetterPos> made = null;
+    var kept = new GetterRefc();
+    int refs_before = kept.refs;
+
+    var ts_fn = new Action<Types>(ts =>
+    {
+      var pos = new ClassSymbolNative(new Origin(), "Pos",
+        delegate(VM.ExecState exec, ref Val v, IType type) { v = ValHolder<GetterPos>.NewVal(type, default); });
+      pos.Setup();
+      ts.ns.Define(pos);
+
+      var foo = new ClassSymbolNative(new Origin(), "Foo",
+        delegate(VM.ExecState exec, ref Val v, IType type) { v.SetObj(new object(), type); });
+      //NOTE: a value made by the getter is given as it is
+      foo.Define(new FieldSymbol(new Origin(), "pos", ts.T("Pos"),
+        delegate(VM.ExecState exec, Val ctx, ref Val v, FieldSymbol fld)
+        {
+          v = ValHolder<GetterPos>.NewVal(fld.type.Get(), default);
+          made = (ValHolder<GetterPos>)v.obj;
+        }, null));
+      //NOTE: an object somebody else holds is retained by the getter
+      foo.Define(new FieldSymbol(new Origin(), "kept", Types.Any,
+        delegate(VM.ExecState exec, Val ctx, ref Val v, FieldSymbol fld)
+        {
+          v.SetObj(kept, Types.Any);
+          v._refc.Retain();
+        }, null));
+      foo.Setup();
+      ts.ns.Define(foo);
+    });
+
+    var vm = MakeVM(bhl, ts_fn);
+    Assert.Equal(1, Execute(vm, "test").Stack.Pop().num);
+    //NOTE: the holder is back in its pool
+    Assert.Equal(-1, made.refs);
+    Assert.Equal(refs_before, kept.refs);
+    CommonChecks(vm);
+  }
 }

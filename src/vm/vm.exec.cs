@@ -2061,8 +2061,7 @@ public partial class VM
           var field_symb = (FieldSymbol)class_symb._all_members[fld_idx];
           var res = new Val();
           field_symb.getter(exec, obj, ref res, field_symb);
-
-          res._refc?.Retain();
+          //NOTE: the getter gives a value we own
           obj._refc?.Release();
           //let's replace the value on the stack
           obj = res;
@@ -2110,8 +2109,7 @@ public partial class VM
           var field_symb = (FieldSymbol)class_symb._all_members[fld_idx];
           var res = new Val();
           field_symb.getter(exec, obj, ref res, field_symb);
-
-          res._refc?.Retain();
+          //NOTE: the getter gives a value we own
           exec.stack.Push(res);
         }
 #if BHL_USE_OPCODE_SWITCH
@@ -2183,8 +2181,7 @@ public partial class VM
           var field_symb = (FieldSymbol)class_symb._all_members[fld_idx];
           var res = new Val();
           field_symb.getter(exec, obj, ref res, field_symb);
-
-          res._refc?.Retain();
+          //NOTE: the getter gives a value we own
           exec.stack.Push(res);
         }
 #if BHL_USE_OPCODE_SWITCH
@@ -2236,8 +2233,7 @@ public partial class VM
           var field_symb = (FieldSymbol)class_symb._all_members[fld_idx];
           var res = new Val();
           field_symb.getter(exec, val_ref.val, ref res, field_symb);
-
-          res._refc?.Retain();
+          //NOTE: the getter gives a value we own
           exec.stack.Push(res);
         }
 #if BHL_USE_OPCODE_SWITCH
