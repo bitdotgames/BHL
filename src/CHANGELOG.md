@@ -5,6 +5,12 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0-beta61]
+
+### Changed
+- `NativeListTypeSymbol<T>.CopyTo` of a native list of the same item type copies its items as they are,
+  with no conversion of each one to a `Val` and back. It's still a copy: the list gets a new one
+
 ## [3.0.0-beta60]
 
 ### Changed

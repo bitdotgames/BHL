@@ -555,13 +555,21 @@ public class NativeListTypeSymbol<T> : NativeListTypeSymbol
   void CopyItems<TList>(Val src, ref TList dst) where TList : IList<T>
   {
     var src_type = (ArrayTypeSymbol)src.type;
-    int count = src_type.ArrCount(src);
+    //NOTE: a native list of the same items gives them as they are, no conversion to a Val and back
+    var native_src = src.obj as IList<T>;
+    int count = native_src != null ? native_src.Count : src_type.ArrCount(src);
     int before = dst.Count;
     for(int i = 0; i < count; ++i)
     {
-      var item = src_type.ArrGetAt(src, i);
-      var native = val2native(item);
-      item.ReleaseData();
+      T native;
+      if(native_src != null)
+        native = native_src[i];
+      else
+      {
+        var item = src_type.ArrGetAt(src, i);
+        native = val2native(item);
+        item.ReleaseData();
+      }
       if(i < before)
         dst[i] = native;
       else

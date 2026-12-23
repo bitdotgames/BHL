@@ -1383,6 +1383,27 @@ public class TestArrays : BHL_TestBase
   }
 
   [Fact]
+  public void TestNativeListCopyToOfNativeListSkipsConversions()
+  {
+    var ts = new Types();
+    var list_int = NativeListTypeSymbol.DefineOnce<int>(ts.ns, "List_int",
+      (v) => throw new Exception("val2native"), (itype, n) => throw new Exception("native2val"), Types.Int);
+
+    var from = new List<int>() { 1, 2, 3 };
+    List<int> lst = new List<int>() { 9 };
+    list_int.CopyTo(Val.NewObj(from, list_int), ref lst);
+    Assert.NotSame(from, lst);
+    Assert.Equal(from, lst);
+
+    //NOTE: the one updated in place
+    IList<int> ilst = new StructList();
+    ilst.Add(7);
+    list_int.CopyTo(Val.NewObj(from, list_int), ref ilst);
+    Assert.IsType<StructList>(ilst);
+    Assert.Equal(from, ilst);
+  }
+
+  [Fact]
   public void TestNativeListCopyToReleasesItems()
   {
     var ts = new Types();
