@@ -79,17 +79,13 @@ public class ValList<T> : IList<T>, IRefcounted, IDisposable
     return vls;
   }
 
-  //NOTE: the result is owned by the caller: a value which is the refcounted item itself gets a reference
-  //      of its own (the native side keeps the one it has), a holder made for the item already has one
+  //NOTE: the result is owned by the caller
   [MethodImpl(MethodImplOptions.AggressiveInlining)]
   Val ToVal(T item)
   {
     if(native2val == null)
       throw new InvalidOperationException("The list is read only: it's made without a native list type");
-    var v = native2val(item_type, item);
-    if(!typeof(T).IsValueType && v._refc != null && ReferenceEquals(v._refc, item))
-      v._refc.Retain();
-    return v;
+    return NativeListTypeSymbol<T>.OwnedVal(native2val, item_type, item);
   }
 
   public ValList(ValList val_list, Func<Val, T> val2native)

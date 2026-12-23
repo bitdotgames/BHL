@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ValList<T>.New(val_list, native_list_type, source_type)`. One made the old way, with `val2native`
   only, still reads and throws `InvalidOperationException` on a write
 
+### Fixed
+- A refcounted item read from a native list (`xs[0]`, `At`) lost a reference of the
+  list's on each read: the value given to the script now has a reference of its own
+  (`NativeListTypeSymbol<T>.OwnedVal`)
+
 ### Changed
 - `NativeListTypeSymbol<T>.CopyTo(src, ref list)` gives the list (`List<T>`, a `List<T>` kept as
   `IList<T>`, a struct list) a new one instead of updating the one it had: a script which read a

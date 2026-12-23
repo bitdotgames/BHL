@@ -139,6 +139,27 @@ cl.Define(new FuncSymbolNative(new Origin(), "White", FuncAttrib.Static, Types.F
 ));
 ```
 
+## Native lists
+
+A script array `[]T` is one of two things at runtime: a BHL array (`ValList`) or a C# list
+(`IList<T>`) behind a native list type, `NativeListTypeSymbol.DefineOnce<T>(types.ns, "List_T",
+val2native, native2val, types.T("T"))`. A script doesn't see the difference, so each way across
+the boundary has a rule:
+
+- **Out of C# is live.** A list a function returns or a field getter gives
+  (`list_type.SetList(ref val, list)`) is the C# list itself: a script which adds to it or sets
+  an item changes the C# object. An item it reads is converted by `native2val`; a refcounted
+  item gets a reference of the script's own.
+- **Into C# storage is a copy.** A field setter copies the array into a new list
+  (`list_type.CopyTo(val, ref field)`): the list the field had is left as it was, and what the
+  script does to its array afterwards doesn't reach the field. The one exception is a field
+  kept as `IList<T>` which holds a list of a class other than `List<T>`: that list is updated
+  in place.
+- **An argument is borrowed for the call.** A BHL array is passed as a typed view of it,
+  `ValList<T>.New(val_list, list_type, val.type)`, a C# list as it is. The function may read
+  and write it during the call; the view is pooled and released after the call, so a function
+  which keeps the list copies it.
+
 ## Coroutine functions
 
 Return a `Coroutine` object from the callback to make a function a coroutine:

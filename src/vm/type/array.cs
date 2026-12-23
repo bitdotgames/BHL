@@ -587,7 +587,19 @@ public class NativeListTypeSymbol<T> : NativeListTypeSymbol
   public override Val ArrGetAt(Val arr, int idx)
   {
     var lst = (IList<T>)arr.obj;
-    return native2val(item_type, lst[idx]);
+    return OwnedVal(native2val, item_type, lst[idx]);
+  }
+
+  //NOTE: a value of a native item the caller owns: one which is the refcounted item itself gets a
+  //      reference of its own (the native side keeps the one it has), a holder made for the item
+  //      already has one
+  [MethodImpl(MethodImplOptions.AggressiveInlining)]
+  public static Val OwnedVal(Func<ProxyType, T, Val> native2val, ProxyType item_type, T item)
+  {
+    var v = native2val(item_type, item);
+    if(!typeof(T).IsValueType && v._refc != null && ReferenceEquals(v._refc, item))
+      v._refc.Retain();
+    return v;
   }
 
   public override void ArrSetAt(Val arr, int idx, Val val)

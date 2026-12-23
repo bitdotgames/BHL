@@ -1080,6 +1080,47 @@ public class TestArrays : BHL_TestBase
   }
 
   [Fact]
+  public void TestNativeListItemReadKeepsItsRefs()
+  {
+    string bhl = @"
+    func int test()
+    {
+      []any xs = Items()
+      any x = xs[0]
+      any y = xs[0]
+      return xs.Count
+    }
+    ";
+
+    var item = new RefcItem();
+    var items = new List<object>() { item };
+    int refs_before = item.refs;
+
+    var ts_fn = new Action<Types>((ts) =>
+    {
+      //NOTE: the conversions are the ones UnityBHL generates for a list of 'any'
+      var list_any = NativeListTypeSymbol.DefineOnce<object>(ts.ns, "List_any", (v) => v.obj, (itype, n) => Val.NewObj(n, Types.Any), Types.Any);
+
+      var fn = new FuncSymbolNative(new Origin(), "Items", ts.TArr("any"),
+        (exec, args_info) =>
+        {
+          var rv = new Val();
+          list_any.SetList(ref rv, items);
+          exec.stack.Push(rv);
+          return null;
+        }
+      );
+      ts.ns.Define(fn);
+    });
+
+    var vm = MakeVM(bhl, ts_fn);
+    Assert.Equal(1, Execute(vm, "test").Stack.Pop().num);
+    //NOTE: the native list still holds the item with the references it had
+    Assert.Equal(refs_before, item.refs);
+    CommonChecks(vm);
+  }
+
+  [Fact]
   public void TestValListTypedAdapterWrites()
   {
     var ts = new Types();
