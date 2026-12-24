@@ -1874,15 +1874,11 @@ public partial class VM
           int ptr_idx = exec.stack.sp - args_num - 1;
           var ptr = (FuncPtr)exec.stack.vals[ptr_idx].obj;
 
-          if(args_num > 0)
-          {
-            //moving args up the stack, replacing ptr
-            int count = exec.stack.sp - ptr_idx - 1;
-            Array.Copy(exec.stack.vals, ptr_idx + 1, exec.stack.vals, ptr_idx, count);
-            ref var tail = ref exec.stack.vals[--exec.stack.sp];
-            tail.obj = null;
-            tail._refc = null;
-          }
+          //moving args down the stack, replacing ptr
+          Array.Copy(exec.stack.vals, ptr_idx + 1, exec.stack.vals, ptr_idx, args_num);
+          ref var tail = ref exec.stack.vals[--exec.stack.sp];
+          tail.obj = null;
+          tail._refc = null;
 
           //checking if it's a native call
           if(ptr.native != null)
