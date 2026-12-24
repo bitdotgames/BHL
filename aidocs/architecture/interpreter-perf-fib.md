@@ -146,11 +146,13 @@ cheap to restructure frame exit for.
 A read of every handler in `src/vm/vm.exec.cs`, 2026-12-24. Shares are the drm
 opcode profile above. Nothing here was built or timed unless it says so.
 
-- **No scalar path for captured vars.** `GetRef` (8.9%) and `SetRef` (1.5%)
-  always copy the whole 56-byte `Val` (three ref stores) and null-check
-  `_refc`; locals and globals have `GetVarScalar`/`GetGVarScalar`, refs do not
-  (`compiler.cs` `EmitVarRead`/`EmitVarWrite` pick the scalar opcode only when
-  `!ci.is_ref`).
+- **No scalar read for captured vars** (fixed 2026-12-24): `GetRefScalar`
+  copies `type` and `num` only, for a captured local or a `ref` param of a
+  scalar type. `bench/bench_captured.cs`: ~1.5 ns a read, which was the whole
+  gap to a plain local (the 8.9% share made it look bigger than it was); a loop
+  in a lambda with two captured reads went 49 -> 45 us. A `SetRefScalar` was
+  built too and dropped: no gain measured, and a declaration would still need
+  the full `SetRef` to clear what the slot held.
 - **Unconditional `type` stores** in `LT`/`LTE`/`GT`/`GTE`/`EqualScalar`/
   `EqualString`/`GetVarScalar`/`SetVarScalar`/`Constant`: the measured
   skip-if-same experiment above (123 -> 110 us) was never merged.

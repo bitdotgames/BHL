@@ -118,9 +118,10 @@ public enum Opcodes
   MakeRef               = 84,
   GetRef                = 85,
   SetRef                = 86,
+  GetRefScalar          = 90,
 
 
-  MAX                   = 90
+  MAX                   = 91
 }
 
 }

@@ -854,6 +854,7 @@ public partial class VM
       op_handlers[(int)Opcodes.MakeRef] = OpcodeMakeRef;
       op_handlers[(int)Opcodes.SetRef] = OpcodeSetRef;
       op_handlers[(int)Opcodes.GetRef] = OpcodeGetRef;
+      op_handlers[(int)Opcodes.GetRefScalar] = OpcodeGetRefScalar;
 
       op_handlers[(int)Opcodes.GetAttr] = OpcodeGetAttr;
       op_handlers[(int)Opcodes.SetAttr] = OpcodeSetAttr;
@@ -969,6 +970,7 @@ public partial class VM
       op_handlers[(int)Opcodes.MakeRef] = &OpcodeMakeRef;
       op_handlers[(int)Opcodes.SetRef] = &OpcodeSetRef;
       op_handlers[(int)Opcodes.GetRef] = &OpcodeGetRef;
+      op_handlers[(int)Opcodes.GetRefScalar] = &OpcodeGetRefScalar;
 
       op_handlers[(int)Opcodes.GetAttr] = &OpcodeGetAttr;
       op_handlers[(int)Opcodes.SetAttr] = &OpcodeSetAttr;
@@ -3178,6 +3180,26 @@ public partial class VM
           val_ref.val = new_val;
           new_val._refc = null;
           new_val.obj = null;
+        }
+#if BHL_USE_OPCODE_SWITCH
+          break;
+#endif
+
+#if BHL_USE_OPCODE_SWITCH
+          case Opcodes.GetRefScalar:
+#else
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        unsafe static void OpcodeGetRefScalar(VM vm, ExecState exec, ref Region region, ref Frame frame, byte* bytes)
+#endif
+        {
+          int local_idx = Bytecode.Decode8(bytes, ref exec.ip);
+
+          ref var val_ref_holder = ref frame.locals.vals[frame.locals_offset + local_idx];
+          var val_ref = (ValRef)val_ref_holder._refc;
+
+          ref Val v = ref exec.stack.Push();
+          v.type = val_ref.val.type;
+          v.num = val_ref.val.num;
         }
 #if BHL_USE_OPCODE_SWITCH
           break;

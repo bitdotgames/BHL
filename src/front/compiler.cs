@@ -895,6 +895,12 @@ public class ModuleCompiler : AST_Visitor
         1 /*local idx*/
       )
     );
+    DeclareOpcode(
+      new Definition(
+        Opcodes.GetRefScalar,
+        1 /*local idx*/
+      )
+    );
   }
 
   static void DeclareOpcode(Definition def)
@@ -1496,7 +1502,9 @@ public class ModuleCompiler : AST_Visitor
         Emit(Opcodes.GetAttr, new int[] {ast.symb_idx}, ast.line_num);
     }
     else if(ci.is_ref && !ast.pass_as_ref)
-      Emit(Opcodes.GetRef, new int[] {ast.symb_idx}, ast.line_num);
+      Emit(ast.symbol is ITyped rtyped && Types.IsScalar(rtyped.GetIType()) ?
+          Opcodes.GetRefScalar : Opcodes.GetRef,
+        new int[] {ast.symb_idx}, ast.line_num);
     else
       //Emit(Opcodes.GetVar, //safe general version
       Emit(!ci.is_ref && ast.symbol is ITyped typed && Types.IsScalar(typed.GetIType()) ?

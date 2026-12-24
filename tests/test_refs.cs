@@ -28,7 +28,7 @@ public class TestRefs : BHL_TestBase
         new ModuleCompiler()
           .UseCode()
           .EmitChain(Opcodes.Frame, new int[] { 1, 0 })
-          .EmitChain(Opcodes.GetRef, new int[] { 0 })
+          .EmitChain(Opcodes.GetRefScalar, new int[] { 0 })
           .EmitChain(Opcodes.Constant, new int[] { ConstIdx(c, 1) })
           .EmitChain(Opcodes.Add)
           .EmitChain(Opcodes.SetRef, new int[] { 0 })
@@ -37,7 +37,7 @@ public class TestRefs : BHL_TestBase
           .EmitChain(Opcodes.MakeRef, new int[] { 0 })
           .EmitChain(Opcodes.GetVar, new int[] { 0 })
           .EmitChain(Opcodes.CallLocal, new int[] { 0, 1 })
-          .EmitChain(Opcodes.GetRef, new int[] { 0 })
+          .EmitChain(Opcodes.GetRefScalar, new int[] { 0 })
           .EmitChain(Opcodes.Return)
       ;
     AssertEqual(c, expected);

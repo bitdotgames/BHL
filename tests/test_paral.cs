@@ -197,7 +197,7 @@ public class TestParal : BHL_TestBase
           .EmitChain(Opcodes.CallFuncPtr, new int[] { 0 })
           .EmitChain(Opcodes.Scope, new int[] { 8 })
           .EmitChain(Opcodes.CallGlobNative, new int[] { ts.module.nfunc_index.IndexOf("suspend"), 0})
-          .EmitChain(Opcodes.GetRef, new int[] { 0 })
+          .EmitChain(Opcodes.GetRefScalar, new int[] { 0 })
           .EmitChain(Opcodes.Return)
           .EmitChain(Opcodes.Frame, new int[] { 1, 0 })
           .EmitChain(Opcodes.Paral, new int[] { 20 })

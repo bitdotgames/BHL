@@ -498,7 +498,7 @@ public class TestLambda : BHL_TestBase
           .EmitChain(Opcodes.Return)
           //lambda
           .EmitChain(Opcodes.Frame, new int[] { 1, 1 })
-          .EmitChain(Opcodes.GetRef, new int[] { 0 })
+          .EmitChain(Opcodes.GetRefScalar, new int[] { 0 })
           .EmitChain(Opcodes.Return)
       ;
     AssertEqual(c, expected);
@@ -554,9 +554,9 @@ public class TestLambda : BHL_TestBase
           .EmitChain(Opcodes.Constant, new int[] { ConstIdx(c, 5) })
           .EmitChain(Opcodes.SetVarScalar, new int[] { 0 })
           .EmitChain(Opcodes.GetVarScalar, new int[] { 0 })
-          .EmitChain(Opcodes.GetRef, new int[] { 1 })
+          .EmitChain(Opcodes.GetRefScalar, new int[] { 1 })
           .EmitChain(Opcodes.Add)
-          .EmitChain(Opcodes.GetRef, new int[] { 2 })
+          .EmitChain(Opcodes.GetRefScalar, new int[] { 2 })
           .EmitChain(Opcodes.Add)
           .EmitChain(Opcodes.Return)
       ;
@@ -617,7 +617,7 @@ public class TestLambda : BHL_TestBase
           .EmitChain(Opcodes.Frame, new int[] { 2, 1 })
           .EmitChain(Opcodes.Constant, new int[] { ConstIdx(c, 123) })
           .EmitChain(Opcodes.SetVarScalar, new int[] { 0 })
-          .EmitChain(Opcodes.GetRef, new int[] { 1 })
+          .EmitChain(Opcodes.GetRefScalar, new int[] { 1 })
           .EmitChain(Opcodes.Return)
       ;
     AssertEqual(c, expected);
