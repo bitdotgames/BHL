@@ -256,4 +256,5 @@ per-handler inefficiencies (no scalar path for captured vars is the first). The 
 read one is fixed, with its `bench/bench_field.cs` numbers, and so is the double copy
 of a store (`bench/bench_store.cs`). `GetRefScalar` added for captured scalars
 (`bench/bench_captured.cs`), its write twin measured and dropped. `is`/`as` take one
-set lookup (`bench/bench_type_check.cs`).
+set lookup (`bench/bench_type_check.cs`). `ValStack.Reserve` doubles
+(`bench/bench_stack.cs`); the direct call of the default map comparer measured nothing.

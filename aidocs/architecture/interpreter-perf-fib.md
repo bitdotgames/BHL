@@ -176,17 +176,22 @@ opcode profile above. Nothing here was built or timed unless it says so.
   a check against a base class, an interface or a miss went from ~38 to ~23 ns
   over the loop; the exact class never reaches the set and stays at ~11.5 ns
   (a reference check before the virtual `Equals` there is untried).
-- **`ValStack.Reserve` grows by the exact amount**, so a stack at its
-  high-water mark reallocates on every deeper call until the fiber is pooled
-  warm. `FuncPtr.InitFrame` passes an absolute index (`local_idx + 1`) where
-  `Reserve` wants a count above `sp`, over-reserving by about `sp`.
+- **`ValStack.Reserve` grew by the exact amount** (fixed 2026-12-24): it now
+  at least doubles, as `Push` does. `bench/bench_stack.cs`, a cold 32-slot
+  stack taking frames of 4 slots: 16 frames 835 -> 157 ns, 500 frames
+  2.3 ms -> 20 us. A one-time cost per stack, fibers are pooled. With it,
+  `FuncPtr.InitFrame` passes `Reserve` a count above `sp`, not an absolute
+  index (it over-reserved by about `sp`).
 - **`New`** on a script class adds a list slot per member, methods included,
   and resolves each field's `ProxyType` per instance.
 - **Named func ptrs** (`GetFuncLocalPtr`/`GetFuncPtr`/`GetFuncNativePtr`) take
   a pooled `FuncPtr` per reference though they never get upvals; with
   `indirect_calls` that is one per call.
 - **Map keys** hash and compare through two interface calls
-  (`Comparer` -> `DefaultComparer`) with `Types.IsScalar` on each.
+  (`Comparer` -> `DefaultComparer`) with `Types.IsScalar` on each. Calling the
+  default one directly (sealed, behind a reference check) was measured
+  2026-12-24 with `BenchStore.MapGet`/`MapSet`/`MapGetStr`: no difference,
+  not applied.
 - **Decided at run time, known at compile time**: `Constant`'s
   `switch(cn.type)`, `TypeCast`'s if-chain, `DeclVar`'s `InitDefaultVal`
   checks, and `CallMethod` looking a non-virtual target up through `self.type`.

@@ -417,7 +417,7 @@ public class ValStack
   {
     int needed = num - (vals.Length - sp);
     if(needed > 0)
-      Array.Resize(ref vals, vals.Length + needed);
+      Array.Resize(ref vals, Math.Max(vals.Length + needed, vals.Length << 1));
   }
 
   [MethodImpl(MethodImplOptions.AggressiveInlining)]

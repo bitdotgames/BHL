@@ -5,6 +5,7 @@ using bhl;
 
 //What a store costs: a non scalar local (SetVar), a captured local (SetRef), a global (SetGVar),
 //a field (SetVarAttr), an array item (ArrIdxW), a map entry (MapIdxW), and a map read (MapIdx)
+//by an int and by a string key
 public class BenchStore : BHL_TestBase
 {
   const int N = 1000;
@@ -96,6 +97,16 @@ public class BenchStore : BHL_TestBase
       }
       return s
     }
+
+    func int map_get_str(int n)
+    {
+      [string]int m = [[""key"", 1]]
+      int s = 0
+      for(int i = 0; i < n; i++) {
+        s = s + m[""key""]
+      }
+      return s
+    }
     ";
 
     vm = MakeVM(new Dictionary<string, string>() {
@@ -104,7 +115,7 @@ public class BenchStore : BHL_TestBase
     ).GetAwaiter().GetResult();
 
     vm.LoadModule("test");
-    foreach(var name in new[] {"empty_loop", "set_var", "set_ref", "set_gvar", "set_attr", "arr_set", "map_set", "map_get"})
+    foreach(var name in new[] {"empty_loop", "set_var", "set_ref", "set_gvar", "set_attr", "arr_set", "map_set", "map_get", "map_get_str"})
     {
       vm.TryFindFuncAddr(name, out var addr);
       funcs[name] = addr.fs;
@@ -138,4 +149,7 @@ public class BenchStore : BHL_TestBase
 
   [Benchmark]
   public void MapGet() => vm.Execute(funcs["map_get"], N);
+
+  [Benchmark]
+  public void MapGetStr() => vm.Execute(funcs["map_get_str"], N);
 }
