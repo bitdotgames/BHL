@@ -17,7 +17,7 @@ public class CompileCacheBlob
 {
   const uint MAGIC = 0x4c48425f;
   //NOTE: bumped whenever the layout changes - an older blob then reads as a cold cache
-  const uint VERSION = 4;
+  const uint VERSION = 5;
 
   struct Entry
   {

@@ -260,3 +260,8 @@ set lookup (`bench/bench_type_check.cs`). `ValStack.Reserve` doubles
 (`bench/bench_stack.cs`); the direct call of the default map comparer measured nothing.
 A script class keeps its instance defaults (`bench/bench_new.cs`), an instance holds
 its fields only, no slots for methods.
+
+## [2026-12-24] update | Binary format page is of version 4
+A function stores `module_idx` and a loaded module places it by that (the loader does not
+recompute the order of the indexes), a namespace stores a 0/1 flag of a linked shadow;
+`CompileCacheBlob.VERSION` is 5.

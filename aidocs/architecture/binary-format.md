@@ -1,7 +1,7 @@
-# Binary format of compiled files (version 3)
+# Binary format of compiled files (version 4)
 
-Describes the `.bhc` bundle and the module stream inside it, as of format version 3
-(2026-12-11). `v3.0.0-beta48` wrote an earlier form of format 3 under the same number and
+Describes the `.bhc` bundle and the module stream inside it, as of format version 4
+(2026-12-24; 3 differs by a function having no `module_idx`, and by its opcodes). `v3.0.0-beta48` wrote an earlier form of format 3 under the same number and
 is not compatible with what is described here. Answers "how is X stored", "can I add a
 field without breaking old runtimes" and "do I need to bump the version". On any conflict
 the code wins; re-verify before acting.
@@ -123,7 +123,7 @@ null       = record { }              // no fields, one byte
 
 namespace  { name, members, is_linked_shadow (a number, 0 or 1) }
 function   { name, attribs, signature, scope_idx, members,
-             local_vars_num, default_args_num, ip_addr, attrs }
+             local_vars_num, default_args_num, ip_addr, attrs, module_idx }
 class      { name, super_class (type ref), members, implements, attrs }
 interface  { name, inherits, members, attrs }
 enum       { name, members, attrs }
