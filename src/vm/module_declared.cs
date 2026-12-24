@@ -140,20 +140,12 @@ public class ModuleDeclared : INamedResolver
 
   void SetupFuncSymbol(FuncSymbolScript fss)
   {
-    //NOTE: the func symbol might be from another module (e.g in case of class inheritance with the base class
-    //      located in a different module). Here we check if module was already set up and if so ignore the symbol
+    //already set up
     if(fss._module != null)
       return;
 
     //interface methods are skipped
     if(fss.scope is InterfaceSymbol)
-      return;
-
-    //NOTE: let's ignore not 'our' functions, e.g methods from other base classes located in other modules.
-    //      This is especially important for cases when the cached module is being setup during the compilation,
-    //      while the module which actually contains the func symbol is not yet parsed and the function is not
-    //      assigned ip_addr yet
-    if(fss.GetModule()?.name != name)
       return;
 
     if(fss._ip_addr == -1)
