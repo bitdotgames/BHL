@@ -86,7 +86,7 @@ public class TypeRefIndex
   public void SetAt(int idx, ProxyType v)
   {
     //let's fill the gap if any
-    for(int i = all.Count - 1; i <= idx; ++i)
+    for(int i = all.Count; i <= idx; ++i)
       all.Add(new ProxyType());
 
     all[idx] = v;
