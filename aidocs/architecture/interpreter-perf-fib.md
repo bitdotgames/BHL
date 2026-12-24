@@ -186,11 +186,15 @@ opcode profile above. Nothing here was built or timed unless it says so.
   (fixed 2026-12-24): `ClassSymbolScript` builds the defaults once and copies
   them; a field of a native class with a `default_init` is still made per
   instance. `bench/bench_new.cs`, create and drop: 2 fields 37 -> 31 ns,
-  8 fields 82 -> 61 ns, 2 fields with 8 methods 94 -> 80 ns. Left: a method
-  still takes a slot of every instance, ~6 ns each, about what a field costs
-  (80 ns against 31 ns for the same 2 fields). Dropping those slots is a
-  layout change: fields need an index of their own, which reaches the field
-  getter and setter, `MigrateInstance` and the debugger's field view.
+  8 fields 82 -> 61 ns, 2 fields with 8 methods 94 -> 80 ns.
+- **An instance of a script class had a slot per member, methods and static
+  fields included** (fixed 2026-12-24): it holds its fields only,
+  `ClassSymbolScript._fields` lists them and `FieldSymbolScript._slot_idx` is
+  the slot; `scope_idx` stays the index among the members, which is what the
+  bytecode carries. A method cost ~6 ns per instance, about what a field
+  costs: 2 fields with 8 methods 80 -> 28 ns, the same as 2 fields alone, and
+  56 bytes less per method. Field reads did not move (`bench/bench_field.cs`).
+  Host code which indexes the `ValList` of an instance must use `_slot_idx`.
 - **Named func ptrs** (`GetFuncLocalPtr`/`GetFuncPtr`/`GetFuncNativePtr`) take
   a pooled `FuncPtr` per reference though they never get upvals; with
   `indirect_calls` that is one per call.

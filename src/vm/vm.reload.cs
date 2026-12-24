@@ -115,25 +115,20 @@ public partial class VM : INamedResolver
     var old_vl = (ValList)instance.obj;
     var new_vl = ValList.New(this);
 
-    for(int i = 0; i < new_class._all_members.Length; ++i)
+    for(int i = 0; i < new_class._fields.Length; ++i)
     {
-      var m = new_class._all_members[i];
-      if(m is VariableSymbol new_field)
+      var new_field = new_class._fields[i];
+      if(TryFindFieldValue(old_class, old_vl, new_field, out var v))
       {
-        if(TryFindFieldValue(old_class, old_vl, new_field, out var v))
-        {
-          v.RetainData();
-          new_vl.Add(v);
-        }
-        else
-        {
-          var dv = new Val();
-          InitDefaultVal(new_field.type.Get(), ref dv);
-          new_vl.Add(dv);
-        }
+        v.RetainData();
+        new_vl.Add(v);
       }
       else
-        new_vl.Add(Null);
+      {
+        var dv = new Val();
+        InitDefaultVal(new_field.type.Get(), ref dv);
+        new_vl.Add(dv);
+      }
     }
 
     old_vl.Release();
@@ -143,10 +138,10 @@ public partial class VM : INamedResolver
 
   static bool TryFindFieldValue(ClassSymbolScript old_class, ValList old_vl, VariableSymbol new_field, out Val value)
   {
-    for(int i = 0; i < old_class._all_members.Length; ++i)
+    for(int i = 0; i < old_class._fields.Length; ++i)
     {
-      if(old_class._all_members[i] is VariableSymbol old_field &&
-         old_field.name == new_field.name &&
+      var old_field = old_class._fields[i];
+      if(old_field.name == new_field.name &&
          old_field.type.Equals(new_field.type))
       {
         value = old_vl[i];

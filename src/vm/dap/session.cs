@@ -421,8 +421,8 @@ public class DebugSession
     {
       if(!(m is FieldSymbolScript fld)) continue;
       if(fld.attribs.HasFlag(FieldAttrib.Static)) continue;
-      if(fld.scope_idx < 0 || fld.scope_idx >= fields.Count) continue;
-      result.Add(ValToVar(fld.name, fields[fld.scope_idx]));
+      if(fld._slot_idx < 0 || fld._slot_idx >= fields.Count) continue;
+      result.Add(ValToVar(fld.name, fields[fld._slot_idx]));
     }
     return result;
   }

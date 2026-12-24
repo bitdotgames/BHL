@@ -12,17 +12,11 @@ public partial class VM : INamedResolver
 
     var vl = ValList.New(this);
 
-    for(int i = 0; i < cls._all_members.Length; ++i)
+    for(int i = 0; i < cls._fields.Length; ++i)
     {
-      var m = cls._all_members[i];
-      if(m is VariableSymbol vs)
-      {
-        var v = new Val();
-        InitDefaultVal(vs.type.Get(), ref v);
-        vl.Add(v);
-      }
-      else
-        vl.Add(Null);
+      var v = new Val();
+      InitDefaultVal(cls._fields[i].type.Get(), ref v);
+      vl.Add(v);
     }
 
     var instance = new Val();

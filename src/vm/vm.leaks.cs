@@ -111,8 +111,8 @@ public partial class VM : INamedResolver
       if(r.idx == -1)
         return "";
       if(obj_types.TryGetValue(r.from, out var type) && type is ClassSymbolScript cs &&
-         cs._all_members != null && r.idx < cs._all_members.Length)
-        return "." + cs._all_members[r.idx].name;
+         cs._fields != null && r.idx < cs._fields.Length)
+        return "." + cs._fields[r.idx].name;
       return "[" + r.idx + "]";
     }
 

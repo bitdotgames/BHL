@@ -258,5 +258,5 @@ of a store (`bench/bench_store.cs`). `GetRefScalar` added for captured scalars
 (`bench/bench_captured.cs`), its write twin measured and dropped. `is`/`as` take one
 set lookup (`bench/bench_type_check.cs`). `ValStack.Reserve` doubles
 (`bench/bench_stack.cs`); the direct call of the default map comparer measured nothing.
-A script class keeps its instance defaults (`bench/bench_new.cs`), method slots are
-measured and left.
+A script class keeps its instance defaults (`bench/bench_new.cs`), an instance holds
+its fields only, no slots for methods.

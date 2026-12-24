@@ -75,6 +75,9 @@ public class FieldSymbolScript : FieldSymbol
 {
   new public const uint CLASS_ID = 9;
 
+  //the slot of the field in an instance, set once its class is set up
+  internal int _slot_idx = -1;
+
   public FieldSymbolScript(Origin origin, string name, ProxyType type)
     : base(origin, name, type, null, null, null)
   {
@@ -90,14 +93,14 @@ public class FieldSymbolScript : FieldSymbol
   void Getter(VM.ExecState exec, Val ctx, ref Val v, FieldSymbol fld)
   {
     var m = (ValList)ctx.obj;
-    v = m[scope_idx];
+    v = m[_slot_idx];
     v._refc?.Retain();
   }
 
   void Setter(VM.ExecState exec, ref Val ctx, Val v, FieldSymbol fld)
   {
     var lst = (ValList)ctx.obj;
-    lst.ReplaceAt(scope_idx, v);
+    lst.ReplaceAt(_slot_idx, v);
   }
 
   public override uint ClassId()

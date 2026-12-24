@@ -35,6 +35,8 @@ public abstract class ClassSymbol : Symbol, IInstantiable, IEnumerable<Symbol>
   public const string CTOR_NAME = "new";
 
   internal Symbol[] _all_members;
+  //the fields an instance of a script class stores, by their slot
+  internal FieldSymbolScript[] _fields;
 
   // we want to prevent resolving of attributes and methods at some point
   // since they might collide with types. For example:
@@ -300,6 +302,18 @@ public abstract class ClassSymbol : Symbol, IInstantiable, IEnumerable<Symbol>
     DoSetupMembers(this, all_members);
 
     _all_members = all_members.list.ToArray();
+
+    //NOTE: a super class comes first, so an inherited field has the slot it has there
+    var fields = new List<FieldSymbolScript>();
+    for(int i = 0; i < _all_members.Length; ++i)
+    {
+      if(_all_members[i] is FieldSymbolScript fld && !fld.IsStatic())
+      {
+        fld._slot_idx = fields.Count;
+        fields.Add(fld);
+      }
+    }
+    _fields = fields.ToArray();
   }
 
   void DoSetupMembers(ClassSymbol curr_class, SymbolsStorage all_members)
@@ -442,35 +456,25 @@ public class ClassSymbolScript : ClassSymbol
   {
   }
 
-  //what a new instance starts with, a slot per member
+  //what a new instance starts with, a slot per field
   Val[] _defaults;
   //slots a native class makes a default for, on each instance
   int[] _native_defaults;
 
   void SetupDefaults()
   {
-    var defaults = new Val[_all_members.Length];
+    var defaults = new Val[_fields.Length];
     var natives = new List<int>();
-    for(int i = 0; i < _all_members.Length; ++i)
+    for(int i = 0; i < _fields.Length; ++i)
     {
-      //NOTE: Members contain all kinds of symbols: methods and attributes,
-      //      however we need to properly setup attributes only.
-      //      Other members will be initialized with special case 'nil' value.
-      //TODO:
-      //      Maybe we should store attributes and methods separately someday.
-      if(_all_members[i] is VariableSymbol vs)
+      var mtype = _fields[i].type.Get();
+      if(mtype is ClassSymbolNative cn && cn.default_init != null)
       {
-        var mtype = vs.type.Get();
-        if(mtype is ClassSymbolNative cn && cn.default_init != null)
-        {
-          defaults[i].type = mtype;
-          natives.Add(i);
-        }
-        else
-          VM.InitDefaultVal(mtype, ref defaults[i]);
+        defaults[i].type = mtype;
+        natives.Add(i);
       }
       else
-        defaults[i] = VM.Null;
+        VM.InitDefaultVal(mtype, ref defaults[i]);
     }
     _native_defaults = natives.ToArray();
     //assigned last, it's the one checked
