@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `&`, `|`, `<<`, `>>` and `~` work on 64 bits, as the rest of `int` does: they took the operands as 32-bit ones,
   and one out of that range gave a result which depends on the CPU. What differs: `1 << 31` is 2147483648, not
   -2147483648; a shift doesn't wrap at 32 bits, mask the result (`& 0xFFFFFFFF`) where it must
+- A hex literal is of 64 bits, not of 32: `0x1FFFFFFFF` compiles, `0xFFFFFFFFFFFFFFFF` is -1. A longer one is an
+  error at the literal, it was an overflow exception without a place
 
 ## [3.0.0-beta64]
 

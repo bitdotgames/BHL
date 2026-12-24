@@ -2420,7 +2420,11 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     {
       ast = new AST_Literal(ConstType.INT);
       Annotate(ctx).eval_type = Types.Int;
-      ast.nval = Convert.ToUInt32(hex_num.GetText(), 16);
+      //NOTE: the 64 bits of an int as they are written, 0xFFFFFFFFFFFFFFFF is -1
+      if(!ulong.TryParse(hex_num.GetText().AsSpan(2), System.Globalization.NumberStyles.HexNumber,
+           System.Globalization.CultureInfo.InvariantCulture, out var hex))
+        AddError(ctx, "hex literal doesn't fit 64 bits");
+      ast.nval = unchecked((long)hex);
     }
     else
     {

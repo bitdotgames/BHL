@@ -9493,4 +9493,41 @@ public class TestVM : BHL_TestBase
     Assert.Equal(4294967295, Execute(vm, "mask").Stack.Pop().num);
     CommonChecks(vm);
   }
+
+  [Fact]
+  public void TestHexLiteralOf64Bits()
+  {
+    string bhl = @"
+    func int low() { return 0xFF }
+    func int max32() { return 0xFFFFFFFF }
+    func int past32() { return 0x1FFFFFFFF }
+    func int all() { return 0xFFFFFFFFFFFFFFFF }
+    func int mask() { return 0x1FFFFFFFF & 0xFFFFFFFF }
+    ";
+
+    var vm = MakeVM(bhl);
+    Assert.Equal(255, Execute(vm, "low").Stack.Pop().num);
+    Assert.Equal(4294967295, Execute(vm, "max32").Stack.Pop().num);
+    Assert.Equal(8589934591, Execute(vm, "past32").Stack.Pop().num);
+    Assert.Equal(-1, Execute(vm, "all").Stack.Pop().num);
+    Assert.Equal(4294967295, Execute(vm, "mask").Stack.Pop().num);
+    CommonChecks(vm);
+  }
+
+  [Fact]
+  public void TestHexLiteralTooBig()
+  {
+    string bhl = @"
+    func int test() { return 0x1FFFFFFFFFFFFFFFF }
+    ";
+
+    AssertError<Exception>(
+      delegate() { Compile(bhl); },
+      "hex literal doesn't fit 64 bits",
+      new PlaceAssert(bhl, @"
+    func int test() { return 0x1FFFFFFFFFFFFFFFF }
+-----------------------------^"
+      )
+    );
+  }
 }
