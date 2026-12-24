@@ -14,28 +14,14 @@ public partial class VM : INamedResolver
     return instance;
   }
 
-  //NOTE: a linear scan - call once and cache the result rather than every call/frame.
-  //      Null if no such method exists.
+  //NOTE: null if no such method exists
   public FuncSymbolScript FindMethod(Val self, string method_name)
   {
     if(self.type is not ClassSymbolScript cls)
       throw new System.Exception($"Not a class instance: {self.type}");
 
-    for(int i = 0; i < cls._all_members.Length; ++i)
-    {
-      var m = cls._all_members[i];
-
-      if(m is FuncSymbolScript fss && fss.name == method_name)
-        return fss;
-
-      //NOTE: a virtual/override method is stored as a FuncSymbolVirtual (a FuncSymbol
-      //      sibling, not a FuncSymbolScript) - resolve to this class's vtable slot
-      //      (the most-derived override), same as what CallMethodVirt does at runtime
-      if(m is FuncSymbolVirtual fsv && fsv.name == method_name)
-        return (FuncSymbolScript)cls._vtable[i];
-    }
-
-    return null;
+    //NOTE: the nearest declaration up the classes, which for a virtual method is its top override
+    return cls.Resolve(method_name) as FuncSymbolScript;
   }
 
   //NOTE: a real Fiber, so the call may genuinely yield. Null if no such method exists.
@@ -44,7 +30,7 @@ public partial class VM : INamedResolver
     return CallMethod(ref self, FindMethod(self, method_name), args, opts);
   }
 
-  //NOTE: skips the by-name scan - pass a FuncSymbolScript already resolved via
+  //NOTE: skips the lookup by name - pass a FuncSymbolScript already resolved via
   //      FindMethod. Re-resolve after MigrateInstance(): a reloaded class is a fresh
   //      object, so a symbol cached from before the reload no longer belongs to it.
   public Fiber CallMethod(ref Val self, FuncSymbolScript func_symb, StackList<Val> args, FiberOptions opts = 0)
@@ -107,11 +93,8 @@ public partial class VM : INamedResolver
     if(instance.type is not ClassSymbol cls)
       throw new System.Exception($"Not a class instance: {instance.type}");
 
-    for(int i = 0; i < cls._all_members.Length; ++i)
-    {
-      if(cls._all_members[i] is FieldSymbol fs && fs.name == field_name)
-        return fs;
-    }
+    if(cls.Resolve(field_name) is FieldSymbol fs)
+      return fs;
 
     throw new System.Exception($"No such field '{field_name}' on '{((Symbol)cls).GetFullTypePath()}'");
   }

@@ -245,11 +245,11 @@ public abstract class ClassSymbol : Symbol, IInstantiable, IEnumerable<Symbol>
 
   public virtual void Setup()
   {
-    ValidateInterfaces();
+    SetupInterfaceTable();
 
     SetupAllMembers();
 
-    SetupVirtTables();
+    SetupVirtTable();
   }
 
   //NOTE: the method implementing an interface's. A name may carry several signatures and each
@@ -270,27 +270,47 @@ public abstract class ClassSymbol : Symbol, IInstantiable, IEnumerable<Symbol>
     return null;
   }
 
-  void ValidateInterfaces()
+  //NOTE: the check that the class implements its interfaces as well: a slot needs the method
+  void SetupInterfaceTable()
   {
-    for (int i = 0; i < implements.Count; ++i)
-      ValidateImplementation(implements[i]);
-  }
+    if (_itable != null)
+      return;
 
-  void ValidateImplementation(InterfaceSymbol iface)
-  {
-    var set = iface.GetAllRelatedTypesSet();
-    foreach (var item in set)
+    var itable = new FuncSymbol[0][];
+
+    void Add(InterfaceSymbol ifs, InterfaceSymbol declared)
     {
-      var item_if = (InterfaceSymbol)item;
-      for (int i = 0; i < item_if.members.Count; ++i)
+      if (ifs.type_id < itable.Length && itable[ifs.type_id] != null)
+        return;
+
+      var methods = new FuncSymbol[ifs.members.Count];
+      for (int i = 0; i < methods.Length; ++i)
       {
-        var m = (FuncSymbol)item_if.members[i];
-        var func_symb = FindImpl(m);
-        if (func_symb == null)
-          throw new SymbolError(this,
-            "class '" + name + "' doesn't implement interface '" + iface.name + "' method '" + m + "'");
+        var m = (FuncSymbol)ifs.members[i];
+        methods[i] = FindImpl(m) ?? throw new SymbolError(this,
+          "class '" + name + "' doesn't implement interface '" + declared.name + "' method '" + m + "'");
       }
+
+      if (itable.Length <= ifs.type_id)
+        Array.Resize(ref itable, ifs.type_id + 1);
+      itable[ifs.type_id] = methods;
     }
+
+    //the ones it declares go first, an error names one of them
+    for (int i = 0; i < implements.Count; ++i)
+    {
+      foreach (var item in implements[i].GetAllRelatedTypesSet())
+        Add((InterfaceSymbol)item, implements[i]);
+    }
+
+    //the ones it has from every class above it
+    foreach (var item in GetAllRelatedTypesSet())
+    {
+      if (item is InterfaceSymbol ifs)
+        Add(ifs, ifs);
+    }
+
+    _itable = itable;
   }
 
   void SetupAllMembers()
@@ -370,50 +390,17 @@ public abstract class ClassSymbol : Symbol, IInstantiable, IEnumerable<Symbol>
     }
   }
 
-  void SetupVirtTables()
+  void SetupVirtTable()
   {
     if (_vtable != null)
       return;
 
-    //virtual methods lookup table
     _vtable = new FuncSymbol[_all_members.Length];
 
     for (int i = 0; i < _all_members.Length; ++i)
     {
       if (_all_members[i] is FuncSymbolVirtual fssv)
         _vtable[i] = fssv.GetTopOverride();
-    }
-
-    //interfaces lookup table
-    var all = new HashSet<IInstantiable>();
-    if (super_class != null)
-    {
-      for (int i = 0; i < super_class.implements.Count; ++i)
-        all.UnionWith(super_class.implements[i].GetAllRelatedTypesSet());
-    }
-
-    for (int i = 0; i < implements.Count; ++i)
-      all.UnionWith(implements[i].GetAllRelatedTypesSet());
-
-    int max_type_id = -1;
-    foreach (var imp in all)
-      if (((InterfaceSymbol)imp).type_id > max_type_id)
-        max_type_id = ((InterfaceSymbol)imp).type_id;
-
-    _itable = new FuncSymbol[max_type_id + 1][];
-    foreach (var imp in all)
-    {
-      var ifs = (InterfaceSymbol)imp;
-      var methods = new FuncSymbol[ifs.members.Count];
-      for (int midx = 0; midx < ifs.members.Count; ++midx)
-      {
-        var m = (FuncSymbol)ifs.members[midx];
-        var symb = FindImpl(m);
-        if (symb == null)
-          throw new Exception("No such method '" + m.name + "' in class '" + this.name + "'");
-        methods[midx] = symb;
-      }
-      _itable[ifs.type_id] = methods;
     }
   }
 

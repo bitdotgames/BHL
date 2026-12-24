@@ -1208,4 +1208,33 @@ public class TestInterface : BHL_TestBase
     vm.LoadModule("bhl2");
     CommonChecks(vm);
   }
+
+  [Fact]
+  public void TestCallByInterfaceOfAClassFarAbove()
+  {
+    string bhl = @"
+    interface IBase { func int base() }
+    interface I : IBase { func int get() }
+    class A : I {
+      func int base() { return 100 }
+      virtual func int get() { return 1 }
+    }
+    class B : A { }
+    class C : B {
+      override func int get() { return 3 }
+    }
+
+    func int call(I i) { return i.get() + i.base() }
+    func int call_base(IBase i) { return i.base() }
+
+    func int test()
+    {
+      return call(new A) * 1000000 + call(new B) * 1000 + call(new C) + call_base(new C)
+    }
+    ";
+
+    var vm = MakeVM(bhl);
+    Assert.Equal(101101203, Execute(vm, "test").Stack.Pop().num);
+    CommonChecks(vm);
+  }
 }

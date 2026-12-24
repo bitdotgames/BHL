@@ -131,15 +131,12 @@ public partial class VM : INamedResolver
 
   static bool TryFindFieldValue(ClassSymbolScript old_class, ValList old_vl, VariableSymbol new_field, out Val value)
   {
-    for(int i = 0; i < old_class._fields.Length; ++i)
+    if(old_class.Resolve(new_field.name) is FieldSymbolScript old_field &&
+       !old_field.IsStatic() &&
+       old_field.type.Equals(new_field.type))
     {
-      var old_field = old_class._fields[i];
-      if(old_field.name == new_field.name &&
-         old_field.type.Equals(new_field.type))
-      {
-        value = old_vl[i];
-        return true;
-      }
+      value = old_vl[old_field._slot_idx];
+      return true;
     }
 
     value = default;

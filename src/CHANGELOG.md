@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A hex literal is of 64 bits, not of 32: `0x1FFFFFFFF` compiles, `0xFFFFFFFFFFFFFFFF` is -1. A longer one is an
   error at the literal, it was an overflow exception without a place
 
+### Fixed
+- A call by an interface threw 'Index was outside the bounds of the array' on an instance of a class two or
+  more levels below the one implementing it (`class A : I`, `class B : A`, `class C : B`)
+
 ## [3.0.0-beta64]
 
 ### Changed
