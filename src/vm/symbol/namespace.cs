@@ -475,9 +475,9 @@ public class Namespace : Symbol, IScope,
     //      will be restored (e.g module setup, during imports, etc)
     marshall.Marshall.Sync(ctx, ref name);
     var _members = members;
-    //NOTE: there's no need to persist members of indirect namespace
-    if(!ctx.is_read && IsLinkedShadow)
-      _members = new SymbolsStorage(this);
+    //NOTE: a linked shadow is not persisted, linking the imports makes it again
+    if(!ctx.is_read)
+      _members = UnlinkAll().members;
     marshall.Marshall.Sync(ctx, ref _members);
     //NOTE: stored as a number, which it once was
     int shadow = IsLinkedShadow ? 1 : 0;
