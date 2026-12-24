@@ -77,6 +77,7 @@ public class FieldSymbolScript : FieldSymbol
 
   //the slot of the field in an instance, set once its class is set up
   internal int _slot_idx = -1;
+  public int slot_idx => _slot_idx;
 
   public FieldSymbolScript(Origin origin, string name, ProxyType type)
     : base(origin, name, type, null, null, null)
