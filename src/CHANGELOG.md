@@ -5,6 +5,12 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- Two type references which don't resolve are equal only when their names are: any two of them were, so
+  a mistyped type name matched another mistyped one
+
 ## [3.0.0-beta65]
 
 ### Changed

@@ -76,6 +76,7 @@ public partial class VM : INamedResolver
   //NOTE: safe only for importers compiled with ModuleCompiler.indirect_calls=true;
   //      a direct-mode caller has the callee's ip baked as a literal operand, which
   //      would now point at garbage in the new module's bytecode. Not automatic/cascading.
+  //      Covers funcs only: an importer of a changed class must be reloaded as well.
   public void RelinkImports(string imported_module_name)
   {
     var fresh = FindModule(imported_module_name);

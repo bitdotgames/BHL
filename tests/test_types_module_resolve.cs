@@ -195,4 +195,14 @@ func float test() {
       }
     }
   }
+
+  [Fact]
+  public void TestUnresolvedProxiesAreEqualOnlyByPath()
+  {
+    var ts = new Types();
+
+    Assert.False(new ProxyType(ts, "Nope1").Equals(new ProxyType(ts, "Nope2")));
+    Assert.True(new ProxyType(ts, "Nope1").Equals(new ProxyType(new Types(), "Nope1")));
+    Assert.True(new ProxyType().Equals(new ProxyType()));
+  }
 }

@@ -357,4 +357,60 @@ public class TestReload : BHL_TestBase
 
     Assert.Equal(122, Execute(vm, "bump").Stack.Pop().num);
   }
+
+  [Fact]
+  public async Task TestReloadChangedClassNeedsReloadOfItsImporter()
+  {
+    string mainSrc = @"
+    import ""lib""
+
+    func int test()
+    {
+      var f = new Foo
+      any made = make()
+      f.x = 10
+      return f.val() * 1000 + ((Foo)made).val() * 100 + f.x + (made is Foo ? 1 : 0)
+    }
+    ";
+
+    CleanTestDir();
+    var files = new List<string>();
+    var lib_path = TestDirPath() + "/lib.bhl";
+    NewTestFile("lib.bhl", @"
+    class Foo {
+      int x
+      func int val() { return 1 }
+    }
+    func Foo make() { return new Foo }
+    ", ref files);
+    NewTestFile("main.bhl", mainSrc, ref files);
+
+    var conf = MakeCompileConf(files, max_threads: 1);
+    conf.indirect_calls = true;
+
+    var vm = new VM(conf.ts, new ModuleLoader(conf.ts, await CompileFiles(conf)));
+    vm.LoadModule("main");
+    Assert.Equal(1111, Execute(vm, "test").Stack.Pop().num);
+
+    File.WriteAllText(lib_path, @"
+    class Foo {
+      func int val() { return 2 }
+      int pad
+      int x
+    }
+    func Foo make() { return new Foo }
+    ");
+
+    var conf2 = MakeCompileConf(files, max_threads: 1);
+    conf2.ts = conf.ts;
+    conf2.indirect_calls = true;
+    var loader2 = new ModuleLoader(conf2.ts, await CompileFiles(conf2));
+
+    vm.Reload(new Module(loader2.Load("lib", null)));
+    vm.RelinkImports("lib");
+    //NOTE: "main" holds the old Foo and its members' indexes until it's reloaded itself
+    vm.Reload(new Module(loader2.Load("main", null)));
+
+    Assert.Equal(2211, Execute(vm, "test").Stack.Pop().num);
+  }
 }

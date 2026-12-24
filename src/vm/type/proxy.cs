@@ -171,8 +171,8 @@ public class ProxyType : IMarshallable, IEquatable<ProxyType>
 
     if(resolved != null)
       return resolved.Equals(o.Get());
-    else //null check
-      return null == o.Get();
+    else //both unresolved: the same only by the path
+      return null == o.Get() && o.path.Equals(path);
   }
 
   public override int GetHashCode()
