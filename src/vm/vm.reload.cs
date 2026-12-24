@@ -113,22 +113,15 @@ public partial class VM : INamedResolver
       return;
 
     var old_vl = (ValList)instance.obj;
-    var new_vl = ValList.New(this);
+
+    var migrated = new Val();
+    new_class.MakeInstance(this, ref migrated);
+    var new_vl = (ValList)migrated.obj;
 
     for(int i = 0; i < new_class._fields.Length; ++i)
     {
-      var new_field = new_class._fields[i];
-      if(TryFindFieldValue(old_class, old_vl, new_field, out var v))
-      {
-        v.RetainData();
-        new_vl.Add(v);
-      }
-      else
-      {
-        var dv = new Val();
-        InitDefaultVal(new_field.type.Get(), ref dv);
-        new_vl.Add(dv);
-      }
+      if(TryFindFieldValue(old_class, old_vl, new_class._fields[i], out var v))
+        new_vl.ReplaceAt(i, v);
     }
 
     old_vl.Release();

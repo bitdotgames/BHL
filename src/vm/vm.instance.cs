@@ -3,24 +3,14 @@ namespace bhl
 
 public partial class VM : INamedResolver
 {
-  //NOTE: mirrors ClassSymbolScript.ClassCreator, resolved by path instead of a compiled
-  //      type ref - no user .init()-style method is called automatically
+  //NOTE: no user .init()-style method is called automatically
   public Val NewInstance(string class_path)
   {
     if(ResolveNamedByPath(class_path) is not ClassSymbolScript cls)
       throw new System.Exception($"Class '{class_path}' not found");
 
-    var vl = ValList.New(this);
-
-    for(int i = 0; i < cls._fields.Length; ++i)
-    {
-      var v = new Val();
-      InitDefaultVal(cls._fields[i].type.Get(), ref v);
-      vl.Add(v);
-    }
-
     var instance = new Val();
-    instance.SetObj(vl, cls);
+    cls.MakeInstance(this, ref instance);
     return instance;
   }
 

@@ -483,9 +483,14 @@ public class ClassSymbolScript : ClassSymbol
 
   void ClassCreator(VM.ExecState exec, ref Val instance, IType type)
   {
+    MakeInstance(exec.vm, ref instance);
+  }
+
+  internal void MakeInstance(VM vm, ref Val instance)
+  {
     //NOTE: object's raw data is a list
-    var vl = ValList.New(exec.vm);
-    instance.SetObj(vl, type);
+    var vl = ValList.New(vm);
+    instance.SetObj(vl, this);
 
     if(_defaults == null)
       SetupDefaults();
@@ -633,7 +638,8 @@ public class ClassSymbolNative : ClassSymbol, INativeType
     : this(origin, name,
       proxy_super_class, null,
       creator,
-      native_type, native_object_getter
+      native_type, native_object_getter,
+      native_comparer
       )
   {
   }
