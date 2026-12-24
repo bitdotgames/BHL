@@ -10,8 +10,6 @@ public struct SyncContext
   public IWriter writer;
   public IFactory factory;
   public TypeRefIndex type_refs;
-  public IReader type_refs_reader;
-  public List<int> type_refs_offsets;
 
   public static SyncContext NewReader(IReader reader, IFactory factory = null, TypeRefIndex refs = null)
   {

@@ -186,14 +186,12 @@ public class MsgPackDataReader : IReader
     public int curr;
     //set for a container the data doesn't have at all
     public bool missing;
-    public long jump_back_pos;
 
     public StructPos(int max)
     {
       this.max = max;
       curr = 0;
       missing = false;
-      jump_back_pos = 0;
     }
   }
 
@@ -239,18 +237,6 @@ public class MsgPackDataReader : IReader
 
     MoveSpaceCursor();
     return true;
-  }
-
-  //NOTE: reads elsewhere in the stream, which must not count as fields of the container being read
-  public void BeginJump(long pos)
-  {
-    structs_pos.Push(new StructPos(int.MaxValue) { jump_back_pos = stream.Position });
-    stream.Position = pos;
-  }
-
-  public void EndJump()
-  {
-    stream.Position = structs_pos.Pop().jump_back_pos;
   }
 
   int NextInt(int v)

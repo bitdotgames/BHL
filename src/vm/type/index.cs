@@ -14,24 +14,27 @@ public class TypeRefIndex
     get { return all.Count; }
   }
 
-  bool TryAdd(ProxyType v)
-  {
-    if(FindIndex(v) == -1)
-    {
-      all.Add(v);
-      return true;
-    }
-
-    return false;
-  }
-
+  //NOTE: what a type is made of comes before it, so a reader meets only the entries it already has.
+  //      A named type is stored by its path alone and goes first: its members may refer back to it
   public void Index(ProxyType v)
   {
-    if(!TryAdd(v))
+    if(FindIndex(v) != -1)
       return;
 
-    if(v.Get() is ITypeRefIndexable itr)
-      itr.IndexTypeRefs(this);
+    var t = v.Get();
+    if(t is IEphemeralType eph)
+    {
+      eph.IndexTypeRefs(this);
+      //a part of it may have added it already
+      if(FindIndex(v) == -1)
+        all.Add(v);
+    }
+    else
+    {
+      all.Add(v);
+      if(t is ITypeRefIndexable itr)
+        itr.IndexTypeRefs(this);
+    }
   }
 
   public void Index(IType v)
@@ -81,20 +84,6 @@ public class TypeRefIndex
   public ProxyType Get(int idx)
   {
     return all[idx];
-  }
-
-  public void SetAt(int idx, ProxyType v)
-  {
-    //let's fill the gap if any
-    for(int i = all.Count; i <= idx; ++i)
-      all.Add(new ProxyType());
-
-    all[idx] = v;
-  }
-
-  public bool IsValid(int idx)
-  {
-    return idx >= 0 && idx < all.Count && !all[idx].IsNull();
   }
 }
 

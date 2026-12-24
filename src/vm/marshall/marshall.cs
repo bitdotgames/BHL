@@ -471,34 +471,13 @@ public static class Marshall
       ctx.writer.EndContainer();
   }
 
-  static public ProxyType ReadTypeRefAt(SyncContext ctx, int idx)
-  {
-    if(!ctx.type_refs.IsValid(idx))
-    {
-      //let's make a temporary specialized copy of the sync ctx
-      var ctx_tmp = ctx;
-      ctx_tmp.reader = ctx.type_refs_reader;
-
-      ctx_tmp.reader.BeginJump(ctx.type_refs_offsets[idx]);
-
-      var tmp = new ProxyType();
-      Sync(ctx_tmp, ref tmp);
-
-      ctx_tmp.reader.EndJump();
-
-      ctx.type_refs.SetAt(idx, tmp);
-    }
-
-    return ctx.type_refs.Get(idx);
-  }
-
   static public void SyncTypeRef(SyncContext ctx, ref ProxyType v)
   {
     if(ctx.is_read)
     {
       int idx = 0;
       ctx.reader.ReadI32(ref idx);
-      v = ReadTypeRefAt(ctx, idx);
+      v = ctx.type_refs.Get(idx);
     }
     else
     {
@@ -563,10 +542,8 @@ public static class Marshall
     Sync(SyncContext.NewWriter(writer), ref obj);
   }
 
-  public static byte[] WriteTypeRefs(TypeRefIndex refs, out List<int> refs_offsets)
+  public static byte[] WriteTypeRefs(TypeRefIndex refs)
   {
-    refs_offsets = new List<int>();
-
     var dst = new MemoryStream();
     var writer = new MsgPackDataWriter(dst);
 
@@ -576,7 +553,6 @@ public static class Marshall
     for(int i = 0; i < refs.all.Count; ++i)
     {
       var tmp = refs.all[i];
-      refs_offsets.Add((int)dst.Position);
       Sync(ctx, ref tmp);
     }
 
@@ -585,13 +561,18 @@ public static class Marshall
     return dst.ToArray();
   }
 
+  //NOTE: in the order written: an entry refers only to the ones before it (TypeRefIndex.Index)
   public static void ReadTypeRefs(SyncContext ctx)
   {
-    for(int i = 0; i < ctx.type_refs_offsets.Count; ++i)
+    var all = ctx.type_refs.all;
+    int size = BeginArray(ctx, all);
+    for(int i = 0; i < size; ++i)
     {
-      if(!ctx.type_refs.IsValid(i))
-        ctx.type_refs.SetAt(i, ReadTypeRefAt(ctx, i));
+      var tmp = new ProxyType();
+      Sync(ctx, ref tmp);
+      all.Add(tmp);
     }
+    EndArray(ctx, all);
   }
 
   static public byte[] Obj2Bytes<T>(T obj, TypeRefIndex refs = null) where T : IMarshallable

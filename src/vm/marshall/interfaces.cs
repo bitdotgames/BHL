@@ -38,8 +38,6 @@ public interface IReader
   void ReadRawEnd(byte[] v);
   int BeginContainer();
   void EndContainer();
-  void BeginJump(long pos);
-  void EndJump();
 }
 
 public interface IWriter

@@ -166,7 +166,7 @@ public class ModuleDeclared : INamedResolver
 
   //NOTE: the only version there is: of a module and of a file with modules. Bump it for any
   //      change a reader can't just skip, bytecode included
-  public const byte FORMAT_VERSION = 4;
+  public const byte FORMAT_VERSION = 5;
 
   //NOTE: a module as it is stored. New fields go to the end only: a reader skips the ones it
   //      doesn't know about and keeps defaults for the ones the data doesn't have
@@ -176,8 +176,6 @@ public class ModuleDeclared : INamedResolver
     public string file_path;
     public int init_func_idx;
     public List<string> imports;
-    //offsets into type_refs
-    public List<int> type_ref_offsets;
     //NOTE: MsgPack of the type references and of the namespace, pooled once read
     public byte[] type_refs;
     public byte[] symbols;
@@ -197,7 +195,6 @@ public class ModuleDeclared : INamedResolver
       Marshall.Sync(ctx, ref file_path);
       Marshall.Sync(ctx, ref init_func_idx);
       Marshall.Sync(ctx, imports);
-      Marshall.Sync(ctx, type_ref_offsets);
       Marshall.SyncRaw(ctx, ref type_refs, pooled: true);
       Marshall.SyncRaw(ctx, ref symbols, pooled: true);
       Marshall.SyncRaw(ctx, ref initcode);
@@ -230,7 +227,7 @@ public class ModuleDeclared : INamedResolver
       line_nums = compiled.ip2src_line.lines,
       local_var_table = compiled.local_var_table,
     };
-    stored.type_refs = Marshall.WriteTypeRefs(compiled.type_refs, out stored.type_ref_offsets);
+    stored.type_refs = Marshall.WriteTypeRefs(compiled.type_refs);
     stored.symbols = Marshall.Obj2Bytes(ns, compiled.type_refs);
 
     var w = new MsgPackDataWriter(dst);
@@ -264,7 +261,6 @@ public class ModuleDeclared : INamedResolver
       file_path = "",
       init_func_idx = -1,
       imports = new List<string>(),
-      type_ref_offsets = new List<int>(),
       line_ips = ip2src_line.ips,
       line_nums = ip2src_line.lines,
     };
@@ -285,10 +281,10 @@ public class ModuleDeclared : INamedResolver
     var ctx = SyncContext.NewReader(reader);
     ctx.factory = symb_factory;
     ctx.type_refs = type_refs;
-    ctx.type_refs_reader = new MsgPackDataReader(new MemoryStream(stored.type_refs));
-    ctx.type_refs_offsets = stored.type_ref_offsets;
 
-    Marshall.ReadTypeRefs(ctx);
+    Marshall.ReadTypeRefs(
+      SyncContext.NewReader(new MsgPackDataReader(new MemoryStream(stored.type_refs)), symb_factory, type_refs)
+    );
 
     var module_ns = module.ns;
     Marshall.Sync(ctx, ref module_ns);

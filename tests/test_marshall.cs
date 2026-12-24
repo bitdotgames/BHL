@@ -426,4 +426,32 @@ public class TestMarshall : BHL_TestBase
       Assert.True(created?.GetType() == t, $"{t.Name} has class id {obj.ClassId()} but the factory creates {created?.GetType().Name ?? "nothing"}");
     }
   }
+
+  [Fact]
+  public void TestTypeRefsOfTypesReferringToEachOther()
+  {
+    string bhl = @"
+    class Foo {
+      []Foo kids
+      func(Foo, []func(Foo)) cb
+      [string]Foo by_name
+      int n
+    }
+
+    func int test()
+    {
+      Foo f = {n: 1}
+      f.kids = [{n: 10}, {n: 20}]
+      f.by_name = [[""a"", {n: 100}]]
+      int sum = 0
+      f.cb = func(Foo x, []func(Foo) more) { sum += x.n }
+      f.cb(f.kids[1], [])
+      return sum + f.kids[0].n + f.by_name[""a""].n + f.n
+    }
+    ";
+
+    var vm = MakeVM(bhl);
+    Assert.Equal(131, Execute(vm, "test").Stack.Pop().num);
+    CommonChecks(vm);
+  }
 }

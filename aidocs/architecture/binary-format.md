@@ -1,7 +1,8 @@
-# Binary format of compiled files (version 4)
+# Binary format of compiled files (version 5)
 
-Describes the `.bhc` bundle and the module stream inside it, as of format version 4
-(2026-12-24; 3 differs by a function having no `module_idx`, and by its opcodes). `v3.0.0-beta48` wrote an earlier form of format 3 under the same number and
+Describes the `.bhc` bundle and the module stream inside it, as of format version 5
+(2026-12-24; 4 had a table of type references in another order with offsets into it, 3 also
+no `module_idx` of a function and other opcodes). `v3.0.0-beta48` wrote an earlier form of format 3 under the same number and
 is not compatible with what is described here. Answers "how is X stored", "can I add a
 field without breaking old runtimes" and "do I need to bump the version". On any conflict
 the code wins; re-verify before acting.
@@ -87,7 +88,6 @@ record  module {
   str    file_path
   i32    init_func_idx
   array  imports [ str ]
-  array  type_ref_offsets [ i32 ]   // offsets into type_refs
   raw    type_refs                  // MsgPack: array of type references
   raw    symbols                    // MsgPack: the module's namespace
   raw    initcode                   // empty if none
@@ -115,7 +115,10 @@ Debug information:
 ## Symbols and type references
 
 `symbols` is the module's `Namespace` serialized by its `Sync`; `type_refs` is an array of
-`ProxyType`, addressed from symbols by index (`Marshall.SyncTypeRef`).
+`ProxyType`, addressed from symbols by index (`Marshall.SyncTypeRef`). An entry refers only
+to entries before it: `TypeRefIndex.Index` adds what a composed type is made of first, and a
+named type, stored as a path alone, before its members. So the array is read once, in order
+(`Marshall.ReadTypeRefs`).
 
 ```
 object     = record { u32 class_id, ...fields of that class }
@@ -163,9 +166,6 @@ bundles as they are.
 - **The writer needs a seekable stream**, because counts are patched in afterwards. The
   bundle header is built in a `MemoryStream` and copied to the file, as patching thousands
   of records on a `FileStream` flushes on every seek.
-- **Reading elsewhere in the same stream must go through `BeginJump`/`EndJump`.** Type
-  references are read lazily from inside another record (`Marshall.ReadTypeRefAt`); without
-  the jump the nested read would be counted as fields of the outer record.
 - **`ReadRawBegin` leaves the length untouched if the field is missing**, so initialize it
   to zero and treat zero as "nothing".
 - **A record holds at most 65535 fields**; the writer throws past that.

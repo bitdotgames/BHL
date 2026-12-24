@@ -265,3 +265,7 @@ its fields only, no slots for methods.
 A function stores `module_idx` and a loaded module places it by that (the loader does not
 recompute the order of the indexes), a namespace stores a 0/1 flag of a linked shadow;
 `CompileCacheBlob.VERSION` is 5.
+
+## [2026-12-24] update | Binary format page is of version 5
+Type references are written parts first and read in order: no offsets, no jumps in a reader.
+`CompileCacheBlob.VERSION` is 6.

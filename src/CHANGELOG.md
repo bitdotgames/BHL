@@ -5,6 +5,14 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- The module format version is 5: a compiled module and a compile cache of an earlier one are refused
+  and must be rebuilt. The type references of a module are written so that each refers only to the ones
+  before it, and are read in order: `Marshall.WriteTypeRefs` gives no offsets, `IReader.BeginJump`/`EndJump`,
+  `TypeRefIndex.SetAt`/`IsValid` and `SyncContext.type_refs_reader`/`type_refs_offsets` are removed
+
 ## [3.0.0-beta64]
 
 ### Changed
