@@ -15,20 +15,8 @@ public class Namespace : Symbol, IScope,
 
   internal List<Namespace> links = new List<Namespace>();
 
-  //NOTE: paramater which reflects 'how deeply' the namespace was linked from other namespaces,
-  //      it's reset to 0 once we add any real members to namespace. 'Deeply linked' namespaces
-  //      are ignored during Resolve(..) which means the namespace was locally added from another
-  //      imported module which in its turn also imported it.
-  internal int indirectness = 0;
-
-  // True when this namespace entry was created as an import-link shadow rather than being
-  // directly defined in the owning module. Such entries should be skipped when collecting
-  // module-local symbols (e.g. for IDE completion across all modules).
-  public bool IsLinkedShadow => indirectness > 0;
-
-  //declared here or a shadow of a directly imported module's one; a shadow of a shadow is not
-  //(imports are not transitive)
-  bool IsReachable => indirectness <= 1;
+  //made by a link for a namespace of an imported module, real once a member is defined in it
+  public bool IsLinkedShadow { get; private set; }
 
   //NOTE: a 'using x = ns' alias, private to the module that declared it - the plain 'using'
   //      form isn't re-exported to importers either, and an alias leaking would additionally
@@ -62,10 +50,7 @@ public class Namespace : Symbol, IScope,
 
   public override string ToString()
   {
-    if(indirectness == 0)
-      return name;
-    else
-      return name + " -> " + indirectness;
+    return IsLinkedShadow ? name + " (linked)" : name;
   }
 
   public INamed ResolveNamedByPath(NamePath path)
@@ -159,8 +144,6 @@ public class Namespace : Symbol, IScope,
           var conflict = this_ns.TryLink(other_ns);
           if(!conflict.Ok)
             return conflict;
-          if(other_ns.indirectness < this_ns.indirectness)
-            this_ns.indirectness = other_ns.indirectness + 1;
         }
         else if(this_symb != null)
           return new LinkConflict(this_symb, other_symb);
@@ -168,10 +151,7 @@ public class Namespace : Symbol, IScope,
         {
           //NOTE: let's create a local version of non-existing namespace
           var ns = new Namespace(module, other_ns.name);
-          //NOTE: increasing indirectness, taking into account 'other ns'
-          //      indirectness as well
-          //      (indirectnes will be reset once any real members added)
-          ns.indirectness += (other_ns.indirectness + 1);
+          ns.IsLinkedShadow = true;
           ns.TryLink(other_ns);
           members.Add(ns);
         }
@@ -385,12 +365,8 @@ public class Namespace : Symbol, IScope,
 
     foreach(var s in members)
     {
-      var ns = s as Namespace;
-      if(ns == null || ns.IsReachable)
-      {
-        seen_names.Add(s.name);
-        yield return s;
-      }
+      seen_names.Add(s.name);
+      yield return s;
     }
 
     foreach(var lnk in links)
@@ -413,11 +389,7 @@ public class Namespace : Symbol, IScope,
   {
     var s = members.Find(name);
     if(s != null)
-    {
-      var ns = s as Namespace;
-      if(ns == null || ns.IsReachable)
-        return s;
-    }
+      return s;
 
     foreach(var lnk in links)
     {
@@ -486,9 +458,8 @@ public class Namespace : Symbol, IScope,
     else if(sym is VariableSymbol vs)
       module?.gvar_index.Index(vs);
 
-    //NOTE: let's reset 'indirectness', it's now considered a 'real' namespace
-    //      since it now contains real symbols
-    indirectness = 0;
+    //NOTE: it's a real namespace now, it has members of its own
+    IsLinkedShadow = false;
 
     members.Add(sym);
   }
@@ -508,7 +479,10 @@ public class Namespace : Symbol, IScope,
     if(!ctx.is_read && IsLinkedShadow)
       _members = new SymbolsStorage(this);
     marshall.Marshall.Sync(ctx, ref _members);
-    marshall.Marshall.Sync(ctx, ref indirectness);
+    //NOTE: stored as a number, which it once was
+    int shadow = IsLinkedShadow ? 1 : 0;
+    marshall.Marshall.Sync(ctx, ref shadow);
+    IsLinkedShadow = shadow != 0;
   }
 }
 

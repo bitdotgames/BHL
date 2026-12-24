@@ -121,7 +121,7 @@ Debug information:
 object     = record { u32 class_id, ...fields of that class }
 null       = record { }              // no fields, one byte
 
-namespace  { name, members, indirectness }
+namespace  { name, members, is_linked_shadow (a number, 0 or 1) }
 function   { name, attribs, signature, scope_idx, members,
              local_vars_num, default_args_num, ip_addr, attrs }
 class      { name, super_class (type ref), members, implements, attrs }
