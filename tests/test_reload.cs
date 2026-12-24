@@ -413,4 +413,44 @@ public class TestReload : BHL_TestBase
 
     Assert.Equal(2211, Execute(vm, "test").Stack.Pop().num);
   }
+
+  [Fact]
+  public async Task TestReloadReportsImportersHoldingOldTypes()
+  {
+    CleanTestDir();
+    var files = new List<string>();
+    NewTestFile("types.bhl", @"
+    class Foo { }
+    ", ref files);
+    NewTestFile("funcs.bhl", @"
+    func int calc() { return 1 }
+    ", ref files);
+    NewTestFile("main.bhl", @"
+    import ""types""
+    import ""funcs""
+
+    func int test()
+    {
+      var f = new Foo
+      return calc()
+    }
+    ", ref files);
+    NewTestFile("other.bhl", @"
+    import ""funcs""
+
+    func int other() { return calc() }
+    ", ref files);
+
+    var conf = MakeCompileConf(files, max_threads: 1);
+    conf.indirect_calls = true;
+
+    var loader = new ModuleLoader(conf.ts, await CompileFiles(conf));
+    var vm = new VM(conf.ts, loader);
+    vm.LoadModule("main");
+    vm.LoadModule("other");
+
+    Assert.Empty(vm.Reload(new Module(loader.Load("funcs", null))).stale_importers);
+    Assert.Equal(new[] {"main"}, vm.Reload(new Module(loader.Load("types", null))).stale_importers);
+    Assert.Empty(vm.Reload(new Module(loader.Load("main", null))).stale_importers);
+  }
 }

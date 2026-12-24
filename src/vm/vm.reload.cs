@@ -15,6 +15,8 @@ public class ReloadReport
 {
   public string module_name;
   public List<GlobalVarMigration> globals = new List<GlobalVarMigration>();
+  //loaded modules which import this one and hold its old types: to be reloaded as well
+  public List<string> stale_importers = new List<string>();
 }
 
 public partial class VM : INamedResolver
@@ -36,10 +38,30 @@ public partial class VM : INamedResolver
 
     var report = new ReloadReport() { module_name = new_module.name };
     MigrateGlobalVars(old_module, new_module, report);
+    FindStaleImporters(old_module, new_module, report);
 
     modules.Remove(old_module.decl);
 
     return report;
+  }
+
+  //NOTE: a type of the new module is another object, whether it changed or not
+  void FindStaleImporters(Module old_module, Module new_module, ReloadReport report)
+  {
+    bool has_types = false;
+    old_module.decl.ns.ForAllLocalSymbols(
+      s => has_types |= s is ClassSymbol || s is InterfaceSymbol || s is EnumSymbol,
+      declared_only: true
+    );
+    if(!has_types)
+      return;
+
+    foreach(var kv in modules)
+    {
+      var m = kv.Value;
+      if(m != old_module && m != new_module && m.decl.imports.Contains(new_module.name))
+        report.stale_importers.Add(m.name);
+    }
   }
 
   static void MigrateGlobalVars(Module old_module, Module new_module, ReloadReport report)

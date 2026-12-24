@@ -125,8 +125,13 @@ public class HotReloadExample
 
             if(vm.FindModule(module_name) != null)
             {
-              vm.Reload(new Module(new_decl));
+              var report = vm.Reload(new Module(new_decl));
               vm.RelinkImports(module_name);
+              foreach(var importer in report.stale_importers)
+              {
+                if(!changed_modules.ContainsKey(importer))
+                  Console.WriteLine($"--- '{importer}' holds the old types of '{module_name}', reload it as well ---");
+              }
               Console.WriteLine($"--- {module_name} reloaded ---");
             }
             else
