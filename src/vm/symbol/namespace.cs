@@ -26,6 +26,10 @@ public class Namespace : Symbol, IScope,
   // module-local symbols (e.g. for IDE completion across all modules).
   public bool IsLinkedShadow => indirectness > 0;
 
+  //declared here or a shadow of a directly imported module's one; a shadow of a shadow is not
+  //(imports are not transitive)
+  bool IsReachable => indirectness <= 1;
+
   //NOTE: a 'using x = ns' alias, private to the module that declared it - the plain 'using'
   //      form isn't re-exported to importers either, and an alias leaking would additionally
   //      name a module the importer never imported
@@ -78,12 +82,12 @@ public class Namespace : Symbol, IScope,
       var ns = member as Namespace;
 
       //NOTE: taking into consideration only 'direct' namespaces
-      if(ns == null || ns.indirectness == 0)
+      if(ns == null || !ns.IsLinkedShadow)
         cb(member);
 
       if(ns != null)
       {
-        if(ns.indirectness == 0)
+        if(!ns.IsLinkedShadow)
           ns.ForAllLocalSymbols(cb, declared_only);
       }
       else if(member is IScope s)
@@ -230,7 +234,7 @@ public class Namespace : Symbol, IScope,
     {
       var s = members[i];
       var ns = s as Namespace;
-      if(ns == null || ns.indirectness == 0)
+      if(ns == null || !ns.IsLinkedShadow)
         clean.members.Add(s);
     }
 
@@ -273,7 +277,7 @@ public class Namespace : Symbol, IScope,
       if(symb is Namespace sub_ns)
       {
         //NOTE: an alias is module private and names nothing of its own
-        if(sub_ns.indirectness != 0 || sub_ns.is_alias)
+        if(sub_ns.IsLinkedShadow || sub_ns.is_alias)
           continue;
 
         string path = prefix + sub_ns.name;
@@ -378,7 +382,7 @@ public class Namespace : Symbol, IScope,
     foreach(var s in members)
     {
       var ns = s as Namespace;
-      if(ns == null || ns.indirectness <= 1)
+      if(ns == null || ns.IsReachable)
       {
         seen_names.Add(s.name);
         yield return s;
@@ -393,7 +397,7 @@ public class Namespace : Symbol, IScope,
           continue;
 
         var ns = s as Namespace;
-        if(ns == null || (ns.indirectness == 0 && !ns.is_alias))
+        if(ns == null || (!ns.IsLinkedShadow && !ns.is_alias))
           yield return s;
       }
     }
@@ -406,10 +410,8 @@ public class Namespace : Symbol, IScope,
     var s = members.Find(name);
     if(s != null)
     {
-      //NOTE: allowing only namespaces which have indirectness <= 1
-      //      (with any real members or directly imported ones)
       var ns = s as Namespace;
-      if(ns == null || ns.indirectness <= 1)
+      if(ns == null || ns.IsReachable)
         return s;
     }
 
@@ -420,7 +422,7 @@ public class Namespace : Symbol, IScope,
       {
         var ns = s as Namespace;
         //NOTE: an alias belongs to the module that declared it, it isn't reachable through a link
-        if(ns == null || (ns.indirectness == 0 && !ns.is_alias))
+        if(ns == null || (!ns.IsLinkedShadow && !ns.is_alias))
           return s;
       }
     }
@@ -499,7 +501,7 @@ public class Namespace : Symbol, IScope,
     marshall.Marshall.Sync(ctx, ref name);
     var _members = members;
     //NOTE: there's no need to persist members of indirect namespace
-    if(!ctx.is_read && indirectness > 0)
+    if(!ctx.is_read && IsLinkedShadow)
       _members = new SymbolsStorage(this);
     marshall.Marshall.Sync(ctx, ref _members);
     marshall.Marshall.Sync(ctx, ref indirectness);
