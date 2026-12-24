@@ -109,10 +109,19 @@ public partial class ANTLR_Processor
 
   List<(Symbol symb, bhlParser.AttrContext[] ctxs)> pending_attrs = new List<(Symbol, bhlParser.AttrContext[])>();
 
-  static public void ProcessAll(ProjectCompilationStateBundle proc_bundle)
+  //NOTE: on_phase gets the name of each phase done and the ms it took, over all the modules
+  static public void ProcessAll(ProjectCompilationStateBundle proc_bundle, Action<string, double> on_phase = null)
   {
+    var sw = System.Diagnostics.Stopwatch.StartNew();
+    void Done(string phase)
+    {
+      on_phase?.Invoke(phase, sw.Elapsed.TotalMilliseconds);
+      sw.Restart();
+    }
+
     foreach(var kv in proc_bundle.file2proc)
       WrapError(kv.Value, () => kv.Value.Phase_Outline());
+    Done("outline");
 
     var name2module = proc_bundle.GroupModulesByName();
 
@@ -123,21 +132,27 @@ public partial class ANTLR_Processor
       ModuleDeclared.SetupFlags.Imports |
       ModuleDeclared.SetupFlags.Gvars
     );
+    Done("cached setup 1");
 
     foreach(var kv in proc_bundle.file2proc)
       WrapError(kv.Value, () => kv.Value.Phase_LinkImports1(proc_bundle));
+    Done("link imports 1");
 
     foreach(var kv in proc_bundle.file2proc)
       WrapError(kv.Value, () => kv.Value.Phase_LinkImports2(proc_bundle));
+    Done("link imports 2");
 
     foreach(var kv in proc_bundle.file2proc)
       WrapError(kv.Value, () => kv.Value.Phase_LinkUsings());
+    Done("link usings");
 
     foreach(var kv in proc_bundle.file2proc)
       WrapError(kv.Value, () => kv.Value.Phase_ParseTypes1());
+    Done("parse types 1");
 
     foreach(var kv in proc_bundle.file2proc)
       WrapError(kv.Value, () => kv.Value.Phase_ParseTypes2());
+    Done("parse types 2");
 
     //NOTE: we may setup cached module classes only when processed classes
     //      are also setup
@@ -147,15 +162,19 @@ public partial class ANTLR_Processor
       ModuleDeclared.SetupFlags.Funcs |
       ModuleDeclared.SetupFlags.Classes
     );
+    Done("cached setup 2");
 
     foreach(var kv in proc_bundle.file2proc)
       WrapError(kv.Value, () => kv.Value.Phase_ParseAttrs());
+    Done("parse attrs");
 
     foreach(var kv in proc_bundle.file2proc)
       WrapError(kv.Value, () => kv.Value.Phase_ParseFuncBodies());
+    Done("parse func bodies");
 
     foreach(var kv in proc_bundle.file2proc)
       WrapError(kv.Value, () => kv.Value.Phase_CheckUnusedImports());
+    Done("check unused imports");
 
     foreach(var kv in proc_bundle.file2proc)
       WrapError(kv.Value, () => kv.Value.Phase_SetResult());

@@ -300,7 +300,8 @@ public class CompilationExecutor
           (bundle) =>
           {
             //TODO: can it be made parallel?
-            ANTLR_Processor.ProcessAll(bundle);
+            ANTLR_Processor.ProcessAll(bundle,
+              (phase, ms) => conf.logger.Log(2, $"BHL proc {phase}: {Math.Round(ms, 1)} ms"));
             //NOTE: let's add processors errors/warnings to the all errors but continue execution
             foreach(var kv in bundle.file2proc)
             {
