@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A pointer to a function called another one when a namespace was opened more than once in a file
 - `VM.Reload` of a module with a static field of a script class threw `ArgumentOutOfRangeException`
 - The `ClassSymbolNative` constructor taking a super class without interfaces dropped its `native_comparer`
+- A name taken by a namespace of an import of an import is reported once, by the project check which names
+  both modules, not as 'already defined symbol' with the errors of a failed import after it
 
 ### Performance
 - Reading a field, storing a value, `is`/`as` of a base class or an interface, creating an instance of a

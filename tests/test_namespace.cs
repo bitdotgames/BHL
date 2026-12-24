@@ -2698,4 +2698,47 @@ public class TestNamespace : BHL_TestBase
     Assert.Equal(32, Execute(vm, "test").Stack.Pop().num);
     CommonChecks(vm);
   }
+
+  [Fact]
+  public async Task TestNamespaceOfAnImportOfAnImportConflictsByTheProjectCheck()
+  {
+    string a = @"
+    namespace foo {
+      func int fa() { return 1 }
+    }
+    ";
+
+    string b = @"
+    import ""a""
+    func int fb() { return foo.fa() }
+    ";
+
+    string c = @"
+    import ""b""
+    func int foo() { return 7 }
+    func int test() { return foo() + fb() }
+    ";
+
+    CompileErrorsException err = null;
+    try
+    {
+      await MakeVM(new Dictionary<string, string>()
+        {
+          {"a.bhl", a},
+          {"b.bhl", b},
+          {"c.bhl", c},
+        }
+      );
+    }
+    catch(CompileErrorsException e)
+    {
+      err = e;
+    }
+
+    //one error, which names both modules; no 'not resolved' ones after a failed link
+    Assert.NotNull(err);
+    Assert.Single(err.errors);
+    Assert.Contains("symbol 'foo' declared in module 'c'", err.errors[0].text);
+    Assert.Contains("conflicts with an existing declaration in module 'a'", err.errors[0].text);
+  }
 }

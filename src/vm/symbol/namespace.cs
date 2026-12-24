@@ -146,6 +146,10 @@ public class Namespace : Symbol, IScope,
       if(other_symb is Namespace alias_ns && alias_ns.is_alias)
         continue;
 
+      //NOTE: what the other one imports is not ours, imports are not transitive
+      if(other_symb is Namespace shadow_ns && shadow_ns.IsLinkedShadow)
+        continue;
+
       var this_symb = _Resolve(other_symb.name);
 
       if(other_symb is Namespace other_ns)
