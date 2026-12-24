@@ -89,7 +89,7 @@ public class FieldSymbolScript : FieldSymbol
 
   void Getter(VM.ExecState exec, Val ctx, ref Val v, FieldSymbol fld)
   {
-    var m = (IList<Val>)ctx.obj;
+    var m = (ValList)ctx.obj;
     v = m[scope_idx];
     v._refc?.Retain();
   }

@@ -121,6 +121,70 @@ time: ~728 ms in total, ~1.4% of wall time, ~0.23 ms per frame at 60 fps.
   frame setup and profiler overhead all contribute).
 - The one script hotspot is `lambda@m3/rules.bhl:30`: 20.9 ms self in 114 ticks.
 
+## Lua-style callee slot for `CallFuncPtr` (rejected)
+
+Tried 2026-12-23/24: leave the func ptr under the args, let the frame exit
+reclaim its slot, drop `CallFuncPtrInv`. Built, all tests passed, reverted.
+`bench/bench_func_ptr.cs` (`BenchFuncPtrCall`, 1000 calls per loop, two runs a
+side, us):
+
+| case | baseline | callee slot |
+|---|---|---|
+| `DirectCall` | 63.2 / 64.6 | 65.3 / 65.2 |
+| `PtrVar` `fn(1)` | 75.6 / 74.6 | 74.4 / 73.4 |
+| `PtrField` `h.cb(1)` | 86.0 / 85.0 | 84.2 / 83.7 |
+| `PtrField3` | 95.3 / 99.2 | 108.6 / 93.1 |
+| `NativePtrVar` | 56.8 / 56.7 | 61.6 / 76.3 |
+
+Script ptr calls move 1-2 ns, inside the noise; every frame exit pays a store
+and a subtract; a native has no frame to reclaim the slot, so a native ptr in a
+var gains the arg shift it did not have. The shift `CallFuncPtrInv` does is too
+cheap to restructure frame exit for.
+
+## Handler review (read, not measured)
+
+A read of every handler in `src/vm/vm.exec.cs`, 2026-12-24. Shares are the drm
+opcode profile above. Nothing here was built or timed unless it says so.
+
+- **No scalar path for captured vars.** `GetRef` (8.9%) and `SetRef` (1.5%)
+  always copy the whole 56-byte `Val` (three ref stores) and null-check
+  `_refc`; locals and globals have `GetVarScalar`/`GetGVarScalar`, refs do not
+  (`compiler.cs` `EmitVarRead`/`EmitVarWrite` pick the scalar opcode only when
+  `!ci.is_ref`).
+- **Unconditional `type` stores** in `LT`/`LTE`/`GT`/`GTE`/`EqualScalar`/
+  `EqualString`/`GetVarScalar`/`SetVarScalar`/`Constant`: the measured
+  skip-if-same experiment above (123 -> 110 us) was never merged.
+- **Field reads copied the value four times** (fixed 2026-12-24): the getter
+  now writes into the pushed stack slot in `GetVarAttr`/`GetRefAttr`/
+  `GetGVarAttr`, and `FieldSymbolScript.Getter` casts to `ValList` instead of
+  `IList<Val>`. `bench/bench_field.cs`: a local `p.x` went from ~8.5 to ~5.3 ns
+  over the loop. Left: `obj` still goes into the getter by value (the
+  `FieldGetter` signature is the bindings' API), `GetAttr` still uses a temp
+  (its slot holds the instance), and `ValList` still wraps a `List<Val>`.
+- **`Pop(out v)` then assign** copies twice in `SetVar`, `SetGVar`, `SetRef`,
+  `SetAttr`, `SetVarAttr`, `MapIdx`, `MapIdxW`, `ArrIdxW`; slot-to-slot is one.
+- **`CallGlobNative`** (9.2%) walks `vm.types.module.nfunc_index[idx]`: four
+  dependent loads and a `List<T>` indexer for a table fixed at load time.
+- **`is`/`as`**: `Types.Is` ends in `tset.IsSupersetOf(dset)`; the sets are
+  transitively closed and contain the type itself, so `tset.Contains(dest)` is
+  the same answer in one lookup.
+- **`ValStack.Reserve` grows by the exact amount**, so a stack at its
+  high-water mark reallocates on every deeper call until the fiber is pooled
+  warm. `FuncPtr.InitFrame` passes an absolute index (`local_idx + 1`) where
+  `Reserve` wants a count above `sp`, over-reserving by about `sp`.
+- **`New`** on a script class adds a list slot per member, methods included,
+  and resolves each field's `ProxyType` per instance.
+- **Named func ptrs** (`GetFuncLocalPtr`/`GetFuncPtr`/`GetFuncNativePtr`) take
+  a pooled `FuncPtr` per reference though they never get upvals; with
+  `indirect_calls` that is one per call.
+- **Map keys** hash and compare through two interface calls
+  (`Comparer` -> `DefaultComparer`) with `Types.IsScalar` on each.
+- **Decided at run time, known at compile time**: `Constant`'s
+  `switch(cn.type)`, `TypeCast`'s if-chain, `DeclVar`'s `InitDefaultVal`
+  checks, and `CallMethod` looking a non-virtual target up through `self.type`.
+- Nothing to trim in arithmetic, jumps, `Pop`, `Scope`, `Defer`, `DefArg`,
+  `Inc`/`Dec`.
+
 ## Caveat: IL2CPP
 
 Shipping builds are IL2CPP, where dispatch defaults to managed delegates

@@ -247,3 +247,10 @@ the header's `required_bindings` is kept for the format's sake and always empty.
 
 `architecture/binary-format.md`: the header ends with `attrs_indexed` and the new
 `natives_fingerprint` (appended fields, no format bump).
+
+## [2026-12-24] update | Func ptr callee slot rejected, handler review
+
+`architecture/interpreter-perf-fib.md`: the Lua-style callee slot for `CallFuncPtr`
+with the `bench/bench_func_ptr.cs` numbers that rejected it, and a read-only list of
+per-handler inefficiencies (no scalar path for captured vars is the first). The field
+read one is fixed, with its `bench/bench_field.cs` numbers.

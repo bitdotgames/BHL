@@ -2103,14 +2103,15 @@ public partial class VM
           int local_idx = Bytecode.Decode8(bytes, ref exec.ip);
           int fld_idx = (int)Bytecode.Decode16(bytes, ref exec.ip);
 
+          //NOTE: the getter gives a value we own, right into its stack slot
+          ref var res = ref exec.stack.Push();
+          res = default;
+
           ref var obj = ref frame.locals.vals[frame.locals_offset + local_idx];
           var class_symb = (ClassSymbol)obj.type;
 
           var field_symb = (FieldSymbol)class_symb._all_members[fld_idx];
-          var res = new Val();
           field_symb.getter(exec, obj, ref res, field_symb);
-          //NOTE: the getter gives a value we own
-          exec.stack.Push(res);
         }
 #if BHL_USE_OPCODE_SWITCH
           break;
@@ -2172,6 +2173,10 @@ public partial class VM
           int local_idx = Bytecode.Decode8(bytes, ref exec.ip);
           int fld_idx = (int)Bytecode.Decode16(bytes, ref exec.ip);
 
+          //NOTE: the getter gives a value we own, right into its stack slot
+          ref var res = ref exec.stack.Push();
+          res = default;
+
           ref var val_ref_holder = ref frame.locals.vals[frame.locals_offset + local_idx];
           var val_ref = (ValRef)val_ref_holder._refc;
 
@@ -2179,10 +2184,7 @@ public partial class VM
           var class_symb = (ClassSymbol)obj.type;
 
           var field_symb = (FieldSymbol)class_symb._all_members[fld_idx];
-          var res = new Val();
           field_symb.getter(exec, obj, ref res, field_symb);
-          //NOTE: the getter gives a value we own
-          exec.stack.Push(res);
         }
 #if BHL_USE_OPCODE_SWITCH
           break;
@@ -2231,10 +2233,10 @@ public partial class VM
           var class_symb = (ClassSymbol)val_ref.val.type;
 
           var field_symb = (FieldSymbol)class_symb._all_members[fld_idx];
-          var res = new Val();
+          //NOTE: the getter gives a value we own, right into its stack slot
+          ref var res = ref exec.stack.Push();
+          res = default;
           field_symb.getter(exec, val_ref.val, ref res, field_symb);
-          //NOTE: the getter gives a value we own
-          exec.stack.Push(res);
         }
 #if BHL_USE_OPCODE_SWITCH
           break;
