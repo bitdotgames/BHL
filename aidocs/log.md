@@ -255,4 +255,5 @@ with the `bench/bench_func_ptr.cs` numbers that rejected it, and a read-only lis
 per-handler inefficiencies (no scalar path for captured vars is the first). The field
 read one is fixed, with its `bench/bench_field.cs` numbers, and so is the double copy
 of a store (`bench/bench_store.cs`). `GetRefScalar` added for captured scalars
-(`bench/bench_captured.cs`), its write twin measured and dropped.
+(`bench/bench_captured.cs`), its write twin measured and dropped. `is`/`as` take one
+set lookup (`bench/bench_type_check.cs`).

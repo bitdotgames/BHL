@@ -68,10 +68,8 @@ public partial class Types : INamedResolver, IProxyTypeCache
 
     if(type is IInstantiable ti && dest_type is IInstantiable di)
     {
-      var tset = ti.GetAllRelatedTypesSet();
-      var dset = di.GetAllRelatedTypesSet();
-
-      return tset.IsSupersetOf(dset);
+      //NOTE: a set holds the whole set of each type in it, one lookup is enough
+      return ti.GetAllRelatedTypesSet().Contains(di);
     }
 
     return false;

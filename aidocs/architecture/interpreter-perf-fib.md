@@ -170,9 +170,12 @@ opcode profile above. Nothing here was built or timed unless it says so.
   `ArrIdxW` was tried and left as it was, no measurable gain.
 - **`CallGlobNative`** (9.2%) walks `vm.types.module.nfunc_index[idx]`: four
   dependent loads and a `List<T>` indexer for a table fixed at load time.
-- **`is`/`as`**: `Types.Is` ends in `tset.IsSupersetOf(dset)`; the sets are
-  transitively closed and contain the type itself, so `tset.Contains(dest)` is
-  the same answer in one lookup.
+- **`is`/`as` did a superset check** (fixed 2026-12-24): `Types.Is` ended in
+  `tset.IsSupersetOf(dset)`; a related-types set holds the whole set of every
+  type in it, so it is now `tset.Contains(dest)`. `bench/bench_type_check.cs`:
+  a check against a base class, an interface or a miss went from ~38 to ~23 ns
+  over the loop; the exact class never reaches the set and stays at ~11.5 ns
+  (a reference check before the virtual `Equals` there is untried).
 - **`ValStack.Reserve` grows by the exact amount**, so a stack at its
   high-water mark reallocates on every deeper call until the fiber is pooled
   warm. `FuncPtr.InitFrame` passes an absolute index (`local_idx + 1`) where
