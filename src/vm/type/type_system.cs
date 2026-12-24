@@ -176,8 +176,11 @@ public partial class Types : INamedResolver, IProxyTypeCache
         {
           h = Fnv(h, member.name);
           if(member is VariableSymbol field && field.type != null)
-            for(int i = 0; i < field.type.path.Count; ++i)
-              h = Fnv(h, field.type.path[i]);
+          {
+            var path = field.type.GetPathForName();
+            for(int i = 0; i < path.Count; ++i)
+              h = Fnv(h, path[i]);
+          }
         }
       });
     }

@@ -22,12 +22,12 @@ public interface IProxyTypeCache
 // For lazy evaluation of types and forward declarations
 public class ProxyType : IMarshallable, IEquatable<ProxyType>
 {
-  public IType resolved;
+  IType resolved;
 
-  public INamedResolver resolver;
+  INamedResolver resolver;
 
-  //NOTE: for symbols it's a full absolute path from the very top namespace
-  public NamePath path;
+  //NOTE: as written
+  public NamePath path { get; private set; }
 
   public ProxyType()
   {
@@ -66,18 +66,6 @@ public class ProxyType : IMarshallable, IEquatable<ProxyType>
   }
 
   [MethodImpl(MethodImplOptions.AggressiveInlining)]
-  public bool IsNull()
-  {
-    return resolved == null && resolver == null && path.Count == 0;
-  }
-
-  public void Clear()
-  {
-    path = default;
-    resolved = null;
-  }
-
-  [MethodImpl(MethodImplOptions.AggressiveInlining)]
   public IType Get()
   {
     if(resolved != null)
@@ -101,16 +89,15 @@ public class ProxyType : IMarshallable, IEquatable<ProxyType>
       return;
     }
 
-    //TODO: some smelly code below - after resolving we re-write the original path
-    //      with the normalized one, this is useful for cases when comparing proxies
-    //      pointing to types withing namespaces, e.g: func(fns.Item) vs func(Item)
-    //NOTE: written before 'resolved' on purpose: stores aren't reordered with each other,
-    //      so a thread seeing a non-null 'resolved' is guaranteed a fully written path.
-    //      Concurrent resolution is otherwise harmless - every thread computes the same
-    //      answer - and 'resolver' is deliberately kept (nulling it for GC used to race
-    //      with the read above; it refers to the Types that owns this instance anyway)
-    path = GetNormalizedTypePath(resolved);
+    //NOTE: concurrent resolution is harmless, every thread computes the same answer
     this.resolved = resolved;
+  }
+
+  //NOTE: func(fns.Item) and func(Item) name one type; the path as written if it doesn't resolve
+  internal NamePath GetPathForName()
+  {
+    var r = Get();
+    return r != null ? GetNormalizedTypePath(r) : path;
   }
 
   static NamePath GetNormalizedTypePath(IType obj)
@@ -138,14 +125,17 @@ public class ProxyType : IMarshallable, IEquatable<ProxyType>
         SetResolved((IType)eph);
     }
     else
-      path.Sync(ctx);
+    {
+      var p = ctx.is_read ? default : GetPathForName();
+      p.Sync(ctx);
+      if(ctx.is_read)
+        path = p;
+    }
   }
 
   public override string ToString()
   {
-    if(path.Count == 0)
-      Get();
-    return path.ToString();
+    return GetPathForName().ToString();
   }
 
   public override bool Equals(object o)
@@ -177,10 +167,8 @@ public class ProxyType : IMarshallable, IEquatable<ProxyType>
 
   public override int GetHashCode()
   {
-    if(resolved != null)
-      return resolved.GetHashCode();
-
-    return path.GetHashCode();
+    //NOTE: of the type's name: the same before and after resolving, for func(fns.Item) and func(Item)
+    return GetPathForName().GetHashCode();
   }
 }
 

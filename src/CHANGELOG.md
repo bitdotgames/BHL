@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ReloadReport.stale_importers`: the loaded modules which import a reloaded one declaring types. They hold
   its old types (`is`, a cast and a call by an interface fail on new instances) until reloaded as well
 
+### Changed
+- `ProxyType.path` is what was written and stays so once the type is resolved, it's not rewritten with the full
+  path of the type; `ToString()` gives the full one as before. It's read only, `resolved` and `resolver` are
+  private (`Get()` gives the type), `Clear()` and `IsNull()` are removed (`IsEmpty()` is the check). The hash
+  of a proxy doesn't change when it resolves
+
 ### Fixed
 - Two type references which don't resolve are equal only when their names are: any two of them were, so
   a mistyped type name matched another mistyped one

@@ -205,4 +205,25 @@ func float test() {
     Assert.True(new ProxyType(ts, "Nope1").Equals(new ProxyType(new Types(), "Nope1")));
     Assert.True(new ProxyType().Equals(new ProxyType()));
   }
+
+  [Fact]
+  public void TestProxyKeepsItsPathAsWrittenOnceResolved()
+  {
+    var ts = new Types();
+    var ns = ts.ns.Nest("fns");
+    ns.Define(new ClassSymbolNative(new Origin(), "Item", typeof(object)));
+
+    var proxy = new ProxyType(ns, "Item");
+    Assert.NotNull(proxy.Get());
+    Assert.Equal("Item", proxy.path.ToString());
+    Assert.Equal("fns.Item", proxy.ToString());
+    Assert.True(proxy.Equals(new ProxyType(ts, "fns.Item")));
+
+    //the hash is the same before and after resolving, and for both spellings
+    var unresolved = new ProxyType(ns, "Item");
+    int hash = unresolved.GetHashCode();
+    Assert.Equal(hash, new ProxyType(ts, "fns.Item").GetHashCode());
+    unresolved.Get();
+    Assert.Equal(hash, unresolved.GetHashCode());
+  }
 }
