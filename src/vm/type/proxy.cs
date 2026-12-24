@@ -167,8 +167,9 @@ public class ProxyType : IMarshallable, IEquatable<ProxyType>
 
   public override int GetHashCode()
   {
-    //NOTE: of the type's name: the same before and after resolving, for func(fns.Item) and func(Item)
-    return GetPathForName().GetHashCode();
+    //NOTE: of the last name only: Item can't tell it's fns.Item before it resolves
+    var p = path.Count > 0 ? path : GetPathForName();
+    return p.Count > 0 ? p[p.Count - 1].GetHashCode() : 0;
   }
 }
 

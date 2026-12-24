@@ -219,11 +219,26 @@ func float test() {
     Assert.Equal("fns.Item", proxy.ToString());
     Assert.True(proxy.Equals(new ProxyType(ts, "fns.Item")));
 
-    //the hash is the same before and after resolving, and for both spellings
-    var unresolved = new ProxyType(ns, "Item");
-    int hash = unresolved.GetHashCode();
-    Assert.Equal(hash, new ProxyType(ts, "fns.Item").GetHashCode());
-    unresolved.Get();
-    Assert.Equal(hash, unresolved.GetHashCode());
+    Assert.Equal(proxy.GetHashCode(), new ProxyType(ts, "fns.Item").GetHashCode());
+    Assert.Equal(proxy.GetHashCode(), new ProxyType(proxy.Get()).GetHashCode());
+  }
+
+  [Fact]
+  public void TestProxyHashIsTheSameOnceItsTypeIsDeclared()
+  {
+    var ts = new Types();
+    var ns = ts.ns.Nest("fns");
+
+    var proxy = new ProxyType(ns, "Item");
+    var seen = new HashSet<ProxyType>() { proxy };
+    int hash = proxy.GetHashCode();
+    Assert.Null(proxy.Get());
+
+    ns.Define(new ClassSymbolNative(new Origin(), "Item", typeof(object)));
+
+    Assert.NotNull(proxy.Get());
+    Assert.Equal(hash, proxy.GetHashCode());
+    Assert.Contains(proxy, seen);
+    Assert.Contains(new ProxyType(ts, "fns.Item"), seen);
   }
 }

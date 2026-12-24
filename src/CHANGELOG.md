@@ -5,6 +5,12 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- The hash of a `ProxyType` is of the last name of its path, so it's the same once the type is declared: it
+  changed for a type declared after the hash was taken (written as `Item`, resolved to `fns.Item`)
+
 ## [3.0.0-beta66]
 
 ### Added
