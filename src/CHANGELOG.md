@@ -5,6 +5,28 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- The module format version is 4: a compiled module and a compile cache of an earlier one are refused
+  and must be rebuilt. A script function stores its index in the module, and there is a new opcode,
+  `GetRefScalar`
+- An instance of a script class holds its fields only: no slots for methods and static fields. A host which
+  indexes the `ValList` of an instance must use `FieldSymbolScript.slot_idx`, not `scope_idx` (it is the
+  index among the members of the class, as before). The getter, the setter, `VM.GetFieldValue` and
+  `VM.SetFieldValue` are not affected
+- `ModuleDeclared.Setup` walks what a class declares, not what it inherits, and puts each function and
+  global variable at the index it was compiled with
+
+### Fixed
+- A pointer to a function called another one when a namespace was opened more than once in a file
+- `VM.Reload` of a module with a static field of a script class threw `ArgumentOutOfRangeException`
+- The `ClassSymbolNative` constructor taking a super class without interfaces dropped its `native_comparer`
+
+### Performance
+- Reading a field, storing a value, `is`/`as` of a base class or an interface, creating an instance of a
+  script class, a captured scalar read and a cold stack growth are faster (`aidocs/architecture/interpreter-perf-fib.md`)
+
 ## [3.0.0-beta63]
 
 ### Changed
