@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and must be rebuilt. The type references of a module are written so that each refers only to the ones
   before it, and are read in order: `Marshall.WriteTypeRefs` gives no offsets, `IReader.BeginJump`/`EndJump`,
   `TypeRefIndex.SetAt`/`IsValid` and `SyncContext.type_refs_reader`/`type_refs_offsets` are removed
+- `&`, `|`, `<<`, `>>` and `~` work on 64 bits, as the rest of `int` does: they took the operands as 32-bit ones,
+  and one out of that range gave a result which depends on the CPU. What differs: `1 << 31` is 2147483648, not
+  -2147483648; a shift doesn't wrap at 32 bits, mask the result (`& 0xFFFFFFFF`) where it must
 
 ## [3.0.0-beta64]
 

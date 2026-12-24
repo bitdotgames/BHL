@@ -2392,7 +2392,7 @@ public partial class VM
           ref Val l_operand = ref stack.vals[stack.sp - 1];
 
           //resulting operand is Int as well, so we don't replace it
-          l_operand.num = (int)l_operand.num | (int)r_operand.num;
+          l_operand.num = (long)l_operand.num | (long)r_operand.num;
         }
 #if BHL_USE_OPCODE_SWITCH
           break;
@@ -2411,7 +2411,7 @@ public partial class VM
           ref Val l_operand = ref stack.vals[stack.sp - 1];
 
           //resulting operand is Int as well, so we don't replace it
-          l_operand.num = (int)l_operand.num & (int)r_operand.num;
+          l_operand.num = (long)l_operand.num & (long)r_operand.num;
         }
 #if BHL_USE_OPCODE_SWITCH
           break;
@@ -2575,7 +2575,7 @@ public partial class VM
 
           ref Val val = ref stack.vals[stack.sp - 1];
           //resulting operand is Int as well, so we don't replace it
-          val.num = ~((int)val.num);
+          val.num = ~((long)val.num);
         }
 #if BHL_USE_OPCODE_SWITCH
           break;
@@ -3011,7 +3011,7 @@ public partial class VM
           ref Val l_operand = ref stack.vals[stack.sp - 1];
 
           //resulting operand is Int as well, so we don't replace it
-          l_operand.num = (int)l_operand.num >> (int)r_operand.num;
+          l_operand.num = (long)l_operand.num >> (int)r_operand.num;
         }
 #if BHL_USE_OPCODE_SWITCH
           break;
@@ -3030,7 +3030,7 @@ public partial class VM
           ref Val l_operand = ref stack.vals[stack.sp - 1];
 
           //resulting operand is Int as well, so we don't replace it
-          l_operand.num = (int)l_operand.num << (int)r_operand.num;
+          l_operand.num = (long)l_operand.num << (int)r_operand.num;
         }
 #if BHL_USE_OPCODE_SWITCH
           break;

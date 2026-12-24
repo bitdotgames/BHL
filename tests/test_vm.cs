@@ -9465,4 +9465,32 @@ public class TestVM : BHL_TestBase
     ts.ns.Define(fn);
     return fn;
   }
+
+  [Fact]
+  public void TestBitOpsPast32Bits()
+  {
+    string bhl = @"
+    func int or0() { return 3000000000 | 0 }
+    func int neg_or0() { return -3000000000 | 0 }
+    func int shl31() { return 1 << 31 }
+    func int shl40() { return 1 << 40 }
+    func int shr() { return 4294967296 >> 1 }
+    func int not0() { return ~0 }
+    func int not_big() { return ~4294967295 }
+    func bool high_bit() { return (0xF0000001 & 0x80000000) == 0x80000000 }
+    func int mask() { return 8589934591 & 0xFFFFFFFF }
+    ";
+
+    var vm = MakeVM(bhl);
+    Assert.Equal(3000000000, Execute(vm, "or0").Stack.Pop().num);
+    Assert.Equal(-3000000000, Execute(vm, "neg_or0").Stack.Pop().num);
+    Assert.Equal(2147483648, Execute(vm, "shl31").Stack.Pop().num);
+    Assert.Equal(1099511627776, Execute(vm, "shl40").Stack.Pop().num);
+    Assert.Equal(2147483648, Execute(vm, "shr").Stack.Pop().num);
+    Assert.Equal(-1, Execute(vm, "not0").Stack.Pop().num);
+    Assert.Equal(-4294967296, Execute(vm, "not_big").Stack.Pop().num);
+    Assert.Equal(1, Execute(vm, "high_bit").Stack.Pop().num);
+    Assert.Equal(4294967295, Execute(vm, "mask").Stack.Pop().num);
+    CommonChecks(vm);
+  }
 }
