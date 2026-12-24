@@ -182,8 +182,15 @@ opcode profile above. Nothing here was built or timed unless it says so.
   2.3 ms -> 20 us. A one-time cost per stack, fibers are pooled. With it,
   `FuncPtr.InitFrame` passes `Reserve` a count above `sp`, not an absolute
   index (it over-reserved by about `sp`).
-- **`New`** on a script class adds a list slot per member, methods included,
-  and resolves each field's `ProxyType` per instance.
+- **`New` on a script class worked out every slot's default per instance**
+  (fixed 2026-12-24): `ClassSymbolScript` builds the defaults once and copies
+  them; a field of a native class with a `default_init` is still made per
+  instance. `bench/bench_new.cs`, create and drop: 2 fields 37 -> 31 ns,
+  8 fields 82 -> 61 ns, 2 fields with 8 methods 94 -> 80 ns. Left: a method
+  still takes a slot of every instance, ~6 ns each, about what a field costs
+  (80 ns against 31 ns for the same 2 fields). Dropping those slots is a
+  layout change: fields need an index of their own, which reaches the field
+  getter and setter, `MigrateInstance` and the debugger's field view.
 - **Named func ptrs** (`GetFuncLocalPtr`/`GetFuncPtr`/`GetFuncNativePtr`) take
   a pooled `FuncPtr` per reference though they never get upvals; with
   `indirect_calls` that is one per call.

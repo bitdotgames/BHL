@@ -442,29 +442,61 @@ public class ClassSymbolScript : ClassSymbol
   {
   }
 
+  //what a new instance starts with, a slot per member
+  Val[] _defaults;
+  //slots a native class makes a default for, on each instance
+  int[] _native_defaults;
+
+  void SetupDefaults()
+  {
+    var defaults = new Val[_all_members.Length];
+    var natives = new List<int>();
+    for(int i = 0; i < _all_members.Length; ++i)
+    {
+      //NOTE: Members contain all kinds of symbols: methods and attributes,
+      //      however we need to properly setup attributes only.
+      //      Other members will be initialized with special case 'nil' value.
+      //TODO:
+      //      Maybe we should store attributes and methods separately someday.
+      if(_all_members[i] is VariableSymbol vs)
+      {
+        var mtype = vs.type.Get();
+        if(mtype is ClassSymbolNative cn && cn.default_init != null)
+        {
+          defaults[i].type = mtype;
+          natives.Add(i);
+        }
+        else
+          VM.InitDefaultVal(mtype, ref defaults[i]);
+      }
+      else
+        defaults[i] = VM.Null;
+    }
+    _native_defaults = natives.ToArray();
+    //assigned last, it's the one checked
+    _defaults = defaults;
+  }
+
   void ClassCreator(VM.ExecState exec, ref Val instance, IType type)
   {
     //NOTE: object's raw data is a list
     var vl = ValList.New(exec.vm);
     instance.SetObj(vl, type);
 
-    for(int i = 0; i < _all_members.Length; ++i)
+    if(_defaults == null)
+      SetupDefaults();
+
+    var defaults = _defaults;
+    for(int i = 0; i < defaults.Length; ++i)
+      vl.Add(defaults[i]);
+
+    var natives = _native_defaults;
+    for(int i = 0; i < natives.Length; ++i)
     {
-      var m = _all_members[i];
-      //NOTE: Members contain all kinds of symbols: methods and attributes,
-      //      however we need to properly setup attributes only.
-      //      Other members will be initialized with special case 'nil' value.
-      //TODO:
-      //      Maybe we should store attributes and methods separately someday.
-      if(m is VariableSymbol vs)
-      {
-        var mtype = vs.type.Get();
-        var v = new Val();
-        VM.InitDefaultVal(mtype, ref v);
-        vl.Add(v);
-      }
-      else
-        vl.Add(VM.Null);
+      int idx = natives[i];
+      var v = new Val();
+      VM.InitDefaultVal(defaults[idx].type, ref v);
+      vl[idx] = v;
     }
   }
 
