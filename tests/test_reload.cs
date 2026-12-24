@@ -325,4 +325,36 @@ public class TestReload : BHL_TestBase
 
     unit_val.ReleaseData();
   }
+
+  [Fact]
+  public void TestReloadModuleWithStaticField()
+  {
+    var ts = new Types();
+
+    string bhl = @"
+    class Foo {
+      static int x
+    }
+
+    int counter = 10
+
+    func int bump()
+    {
+      Foo.x += 1
+      counter += 1
+      return counter * 10 + Foo.x
+    }
+    ";
+
+    var vm = new VM(ts);
+    vm.LoadModule(new Module(CompileModule(bhl, ts)));
+    Assert.Equal(111, Execute(vm, "bump").Stack.Pop().num);
+
+    var report = vm.Reload(new Module(CompileModule(bhl, ts)));
+    Assert.Equal(2, report.globals.Count);
+    Assert.True(report.globals[0].migrated);
+    Assert.True(report.globals[1].migrated);
+
+    Assert.Equal(122, Execute(vm, "bump").Stack.Pop().num);
+  }
 }

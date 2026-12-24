@@ -32,6 +32,14 @@ public class ModuleIndexer<T> where T : Symbol, IModuleIndexed
     index.Add(sym);
   }
 
+  //for a loaded symbol, which keeps the index it was given
+  internal void Place(T sym, int idx)
+  {
+    while(index.Count <= idx)
+      index.Add(null);
+    index[idx] = sym;
+  }
+
   public T this[int i]
   {
     get { return index[i]; }
@@ -68,6 +76,14 @@ public class ScopeIndexer<T> where T : Symbol, IScopeIndexed
     //if(sym.scope_idx == -1)
     sym.scope_idx = index.Count;
     index.Add(sym);
+  }
+
+  //for a loaded symbol, which keeps the index it was given
+  internal void Place(T sym, int idx)
+  {
+    while(index.Count <= idx)
+      index.Add(null);
+    index[idx] = sym;
   }
 
   public T this[int i]

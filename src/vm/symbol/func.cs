@@ -226,7 +226,7 @@ public abstract class FuncSymbol : Symbol, ITyped, IScope,
   //      phase
   internal FuncSymbolVirtual _virtual;
 
-  int _module_idx = -1;
+  protected int _module_idx = -1;
 
   public int module_idx
   {
@@ -565,6 +565,7 @@ public class FuncSymbolScript : FuncSymbol
     marshall.Marshall.Sync(ctx, ref _default_args_num);
     marshall.Marshall.Sync(ctx, ref _ip_addr);
     marshall.Marshall.Sync(ctx, ref attrs);
+    marshall.Marshall.Sync(ctx, ref _module_idx);
   }
 }
 

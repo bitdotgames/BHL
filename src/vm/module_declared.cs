@@ -106,20 +106,20 @@ public class ModuleDeclared : INamedResolver
         ns.Link(import2module(imp).ns);
     }
 
+    //NOTE: declared only: what a class inherits belongs to the module declaring it
     ns.ForAllLocalSymbols(delegate(Symbol s)
       {
         if(flags.HasFlag(SetupFlags.Funcs) && s is FuncSymbolScript fs)
           SetupFuncSymbol(fs);
-        else if(flags.HasFlag(SetupFlags.Funcs) && s is FuncSymbolVirtual fssv &&
-                fssv.GetTopOverride() is FuncSymbolScript vsf)
-          SetupFuncSymbol(vsf);
-        else if(flags.HasFlag(SetupFlags.Gvars) && s is VariableSymbol vs && vs.scope is Namespace)
-          gvar_index.index.Add(vs);
+        else if(flags.HasFlag(SetupFlags.Gvars) && s is VariableSymbol vs &&
+                (vs.scope is Namespace || (vs.scope is ClassSymbolScript && vs.IsStatic())))
+          gvar_index.Place(vs, vs.scope_idx);
         else if(flags.HasFlag(SetupFlags.Classes) && s is ClassSymbol cs)
           cs.Setup();
         else if(flags.HasFlag(SetupFlags.Namespaces) && s is Namespace sns)
           sns.module = this;
-      }
+      },
+      declared_only: true
     );
 
     compiled.ResolveTypeRefs();
@@ -162,9 +162,9 @@ public class ModuleDeclared : INamedResolver
     //caching declared data; serves as a guard that the symbol was set up
     fss._module = this;
 
-    //TODO: there's definitely questionable code duplication - we add script functions
-    //      to index when defining them in the scope them and here, when setting up the module
-    func_index.index.Add(fss);
+    //NOTE: at the index the compiler gave it, which the bytecode refers to
+    if(fss.module_idx != -1)
+      func_index.Place(fss, fss.module_idx);
   }
 
   public INamed ResolveNamedByPath(NamePath path)
@@ -174,7 +174,7 @@ public class ModuleDeclared : INamedResolver
 
   //NOTE: the only version there is: of a module and of a file with modules. Bump it for any
   //      change a reader can't just skip, bytecode included
-  public const byte FORMAT_VERSION = 3;
+  public const byte FORMAT_VERSION = 4;
 
   //NOTE: a module as it is stored. New fields go to the end only: a reader skips the ones it
   //      doesn't know about and keeps defaults for the ones the data doesn't have

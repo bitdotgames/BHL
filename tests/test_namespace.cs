@@ -2671,4 +2671,31 @@ public class TestNamespace : BHL_TestBase
     ns.ForAllLocalSymbols(s => locals.Add(s));
     return locals;
   }
+
+  [Fact]
+  public void TestFuncPtrsInNamespaceOpenedTwice()
+  {
+    string bhl = @"
+    namespace a {
+      func int f1() { return 1 }
+    }
+
+    func int g() { return 2 }
+
+    namespace a {
+      func int f2() { return 3 }
+    }
+
+    func int test()
+    {
+      func int() p = a.f2
+      func int() q = g
+      return p() * 10 + q()
+    }
+    ";
+
+    var vm = MakeVM(bhl);
+    Assert.Equal(32, Execute(vm, "test").Stack.Pop().num);
+    CommonChecks(vm);
+  }
 }
