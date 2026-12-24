@@ -161,8 +161,11 @@ opcode profile above. Nothing here was built or timed unless it says so.
   over the loop. Left: `obj` still goes into the getter by value (the
   `FieldGetter` signature is the bindings' API), `GetAttr` still uses a temp
   (its slot holds the instance), and `ValList` still wraps a `List<Val>`.
-- **`Pop(out v)` then assign** copies twice in `SetVar`, `SetGVar`, `SetRef`,
-  `SetAttr`, `SetVarAttr`, `MapIdx`, `MapIdxW`, `ArrIdxW`; slot-to-slot is one.
+- **`Pop(out v)` then assign copied twice** (fixed 2026-12-24): `SetVar`,
+  `SetGVar`, `SetRef`, the five field setters, `MapIdx` and `MapIdxW` now work
+  on the stack slot. `bench/bench_store.cs`: 1-2.5 ns a store for `SetVar`,
+  `SetGVar`, a field set and a map read; `SetRef` stayed inside the noise.
+  `ArrIdxW` was tried and left as it was, no measurable gain.
 - **`CallGlobNative`** (9.2%) walks `vm.types.module.nfunc_index[idx]`: four
   dependent loads and a `List<T>` indexer for a table fixed at load time.
 - **`is`/`as`**: `Types.Is` ends in `tset.IsSupersetOf(dset)`; the sets are

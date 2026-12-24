@@ -253,4 +253,5 @@ the header's `required_bindings` is kept for the format's sake and always empty.
 `architecture/interpreter-perf-fib.md`: the Lua-style callee slot for `CallFuncPtr`
 with the `bench/bench_func_ptr.cs` numbers that rejected it, and a read-only list of
 per-handler inefficiencies (no scalar path for captured vars is the first). The field
-read one is fixed, with its `bench/bench_field.cs` numbers.
+read one is fixed, with its `bench/bench_field.cs` numbers, and so is the double copy
+of a store (`bench/bench_store.cs`).

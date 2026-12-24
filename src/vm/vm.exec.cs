@@ -1245,10 +1245,12 @@ public partial class VM
         {
           int local_idx = Bytecode.Decode8(bytes, ref exec.ip);
 
-          exec.stack.Pop(out var new_val);
+          ref var new_val = ref exec.stack.vals[--exec.stack.sp];
           ref var current = ref frame.locals.vals[frame.locals_offset + local_idx];
           current._refc?.Release();
           current = new_val;
+          new_val._refc = null;
+          new_val.obj = null;
         }
 #if BHL_USE_OPCODE_SWITCH
           break;
@@ -1323,12 +1325,14 @@ public partial class VM
         {
           int var_idx = (int)Bytecode.Decode24(bytes, ref exec.ip);
 
-          exec.stack.Pop(out var new_val);
+          ref var new_val = ref exec.stack.vals[--exec.stack.sp];
 
           ref var val_ref_holder = ref frame.module.gvars.vals[var_idx];
           var val_ref = (ValRef)val_ref_holder._refc;
           val_ref.val._refc?.Release();
           val_ref.val = new_val;
+          new_val._refc = null;
+          new_val.obj = null;
         }
 #if BHL_USE_OPCODE_SWITCH
           break;
@@ -2080,13 +2084,16 @@ public partial class VM
           int fld_idx = (int)Bytecode.Decode16(bytes, ref exec.ip);
 
           exec.stack.Pop(out var obj);
-          exec.stack.Pop(out var val);
+          ref var val = ref exec.stack.vals[--exec.stack.sp];
+          var val_refc = val._refc;
 
           var class_symb = (ClassSymbol)obj.type;
           var field_symb = (FieldSymbol)class_symb._all_members[fld_idx];
           field_symb.setter(exec, ref obj, val, field_symb);
 
-          val._refc?.Release();
+          val_refc?.Release();
+          val._refc = null;
+          val.obj = null;
           obj._refc?.Release();
         }
 #if BHL_USE_OPCODE_SWITCH
@@ -2127,7 +2134,9 @@ public partial class VM
           int local_idx = Bytecode.Decode8(bytes, ref exec.ip);
           int fld_idx = (int)Bytecode.Decode16(bytes, ref exec.ip);
 
-          exec.stack.Pop(out var val);
+          ref var val = ref exec.stack.vals[--exec.stack.sp];
+          //NOTE: taken now, a setter is free to use the stack
+          var val_refc = val._refc;
 
           ref var obj = ref frame.locals.vals[frame.locals_offset + local_idx];
           var class_symb = (ClassSymbol)obj.type;
@@ -2135,7 +2144,9 @@ public partial class VM
           var field_symb = (FieldSymbol)class_symb._all_members[fld_idx];
           field_symb.setter(exec, ref obj, val, field_symb);
 
-          val._refc?.Release();
+          val_refc?.Release();
+          val._refc = null;
+          val.obj = null;
         }
 #if BHL_USE_OPCODE_SWITCH
           break;
@@ -2150,14 +2161,18 @@ public partial class VM
         {
           int fld_idx = (int)Bytecode.Decode16(bytes, ref exec.ip);
 
-          exec.stack.Pop(out var val);
+          ref var val = ref exec.stack.vals[--exec.stack.sp];
+          //NOTE: taken now, a setter is free to use the stack
+          var val_refc = val._refc;
           ref var obj = ref exec.stack.Peek();
 
           var class_symb = (ClassSymbol)obj.type;
           var field_symb = (FieldSymbol)class_symb._all_members[fld_idx];
           field_symb.setter(exec, ref obj, val, field_symb);
 
-          val._refc?.Release();
+          val_refc?.Release();
+          val._refc = null;
+          val.obj = null;
         }
 #if BHL_USE_OPCODE_SWITCH
           break;
@@ -2200,7 +2215,9 @@ public partial class VM
           int local_idx = Bytecode.Decode8(bytes, ref exec.ip);
           int fld_idx = (int)Bytecode.Decode16(bytes, ref exec.ip);
 
-          exec.stack.Pop(out var val);
+          ref var val = ref exec.stack.vals[--exec.stack.sp];
+          //NOTE: taken now, a setter is free to use the stack
+          var val_refc = val._refc;
 
           ref var val_ref_holder = ref frame.locals.vals[frame.locals_offset + local_idx];
           var val_ref = (ValRef)val_ref_holder._refc;
@@ -2211,7 +2228,9 @@ public partial class VM
           var field_symb = (FieldSymbol)class_symb._all_members[fld_idx];
           field_symb.setter(exec, ref obj, val, field_symb);
 
-          val._refc?.Release();
+          val_refc?.Release();
+          val._refc = null;
+          val.obj = null;
         }
 #if BHL_USE_OPCODE_SWITCH
           break;
@@ -2252,7 +2271,9 @@ public partial class VM
           int gvar_idx = (int)Bytecode.Decode24(bytes, ref exec.ip);
           int fld_idx = (int)Bytecode.Decode16(bytes, ref exec.ip);
 
-          exec.stack.Pop(out var val);
+          ref var val = ref exec.stack.vals[--exec.stack.sp];
+          //NOTE: taken now, a setter is free to use the stack
+          var val_refc = val._refc;
 
           ref var val_ref_holder = ref frame.module.gvars.vals[gvar_idx];
           var val_ref = (ValRef)val_ref_holder._refc;
@@ -2261,7 +2282,9 @@ public partial class VM
           var field_symb = (FieldSymbol)class_symb._all_members[fld_idx];
           field_symb.setter(exec, ref val_ref.val, val, field_symb);
 
-          val._refc?.Release();
+          val_refc?.Release();
+          val._refc = null;
+          val.obj = null;
         }
 #if BHL_USE_OPCODE_SWITCH
           break;
@@ -3022,17 +3045,20 @@ public partial class VM
         unsafe static void OpcodeMapIdx(VM vm, ExecState exec, ref Region region, ref Frame frame, byte* bytes)
 #endif
         {
-          exec.stack.Pop(out var key);
-          exec.stack.Pop(out var map);
+          var stack = exec.stack;
+          ref var key = ref stack.vals[--stack.sp];
+          ref var map = ref stack.vals[stack.sp - 1];
 
           var class_type = (MapTypeSymbol)map.type;
           //NOTE: the value is ours already
           class_type.MapTryGet(map, key, out var res);
 
-          exec.stack.Push(res);
-
           key._refc?.Release();
+          key._refc = null;
+          key.obj = null;
           map._refc?.Release();
+          //let's replace with the result
+          map = res;
         }
 #if BHL_USE_OPCODE_SWITCH
           break;
@@ -3045,16 +3071,23 @@ public partial class VM
         unsafe static void OpcodeMapIdxW(VM vm, ExecState exec, ref Region region, ref Frame frame, byte* bytes)
 #endif
         {
-          exec.stack.Pop(out var key);
-          exec.stack.Pop(out var map);
-          exec.stack.Pop(out var val);
+          var stack = exec.stack;
+          ref var key = ref stack.vals[--stack.sp];
+          ref var map = ref stack.vals[--stack.sp];
+          ref var val = ref stack.vals[--stack.sp];
 
           var class_type = (MapTypeSymbol)map.type;
           class_type.MapSet(map, key, val);
 
           key._refc?.Release();
+          key._refc = null;
+          key.obj = null;
           val._refc?.Release();
+          val._refc = null;
+          val.obj = null;
           map._refc?.Release();
+          map._refc = null;
+          map.obj = null;
         }
 #if BHL_USE_OPCODE_SWITCH
           break;
@@ -3137,12 +3170,14 @@ public partial class VM
         {
           int local_idx = Bytecode.Decode8(bytes, ref exec.ip);
 
-          exec.stack.Pop(out var new_val);
+          ref var new_val = ref exec.stack.vals[--exec.stack.sp];
 
           ref var val_ref_holder = ref frame.locals.vals[frame.locals_offset + local_idx];
           var val_ref = (ValRef)val_ref_holder._refc;
           val_ref.val._refc?.Release();
           val_ref.val = new_val;
+          new_val._refc = null;
+          new_val.obj = null;
         }
 #if BHL_USE_OPCODE_SWITCH
           break;
