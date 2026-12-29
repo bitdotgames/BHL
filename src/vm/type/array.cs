@@ -384,6 +384,8 @@ public abstract class NativeListTypeSymbol :
   //NOTE: the one for C# bindings sources read by the compiler (BHL_FRONT): no native type and conversions
   public static void DefineOnce(Namespace ns, string name, ProxyType item_type)
   {
+    if(ns.Resolve(name) is NativeListTypeSymbol)
+      return;
     DefineOnce<object>(ns, name, null, null, item_type);
   }
 

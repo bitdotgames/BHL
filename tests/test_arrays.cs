@@ -1504,6 +1504,26 @@ public class TestArrays : BHL_TestBase
   }
 
   [Fact]
+  public void TestNativeListDefineOnceDeclarationKeepsDefined()
+  {
+    var ts = new Types();
+
+    var lst = NativeListTypeSymbol.DefineOnce<int>(ts.ns, "List_int", (v) => v, (itype, n) => n, Types.Int);
+    NativeListTypeSymbol.DefineOnce(ts.ns, "List_int", Types.Int);
+
+    Assert.Same(lst, ts.ns.Resolve("List_int"));
+  }
+
+  [Fact]
+  public void TestNativeListDefineOnceDeclarationOfTakenName()
+  {
+    var ts = new Types();
+
+    var err = Assert.Throws<Exception>(() => NativeListTypeSymbol.DefineOnce(ts.ns, "int", Types.Int));
+    Assert.Contains("'int' is already defined", err.Message);
+  }
+
+  [Fact]
   public void TestValListTypedAdapaterCopyTo()
   {
     var ArrayInts = new NativeListTypeSymbol<int>(
