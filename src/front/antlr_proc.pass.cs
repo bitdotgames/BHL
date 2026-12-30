@@ -1126,7 +1126,7 @@ public partial class ANTLR_Processor
       for(int i = 0; i < ext_names.Length; ++i)
       {
         var ext_name = ext_names[i];
-        var ext = ns.ResolveSymbolByPath(ext_name.GetText());
+        var ext = curr_scope.ResolveSymbolByPath(ext_name.GetText());
         if(ext is InterfaceSymbol ifs)
         {
           if(ext == pass.iface_symb)
