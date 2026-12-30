@@ -272,3 +272,7 @@ Type references are written parts first and read in order: no offsets, no jumps 
 
 ## [2026-12-30] update | Bindings caching page: natives are referenced by index
 Only native types are referenced by name; functions and class members go by position.
+
+## [2026-12-30] update | Binary format page is of version 6
+`init_func_idx` is an index among the functions of a module: the one among its symbols counted
+linked namespaces, which are not stored. The header has no `required_bindings`. `CompileCacheBlob.VERSION` is 7.

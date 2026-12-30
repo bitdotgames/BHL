@@ -7,9 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- The module format version is 6: a compiled module and a compile cache of an earlier one are refused
+  and must be rebuilt. The index of a module's `init` is the one among its functions, the header has no
+  list of required bindings (`ModuleLoader.RequiredBinding`), always empty since beta57
+
 ### Fixed
-- `static func init()` of a module wasn't called, another function was, if native bindings had a namespace.
-  Files compiled earlier are fixed as well
+- `static func init()` of a module wasn't called, another function was, if native bindings had a namespace
 - `CachingModuleLoader` threw `IndexOutOfRangeException` for a module with initialized global variables: one
   written before it was set up had their number as 0
 

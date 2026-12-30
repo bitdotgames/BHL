@@ -1088,10 +1088,10 @@ public class ModuleCompiler : AST_Visitor
 
   int FindInitFuncIdx()
   {
-    var fs = curr_scope.Resolve("init") as FuncSymbol;
+    var fs = curr_scope.Resolve("init") as FuncSymbolScript;
     if(fs == null)
       return -1;
-    return fs.scope == curr_scope && fs.attribs.HasFlag(FuncAttrib.Static) ? fs.scope_idx : -1;
+    return fs.scope == curr_scope && fs.attribs.HasFlag(FuncAttrib.Static) ? fs.module_idx : -1;
   }
 
   public override void DoVisit(AST_Interim ast)

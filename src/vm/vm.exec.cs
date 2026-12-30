@@ -228,9 +228,7 @@ public partial class VM
     if(module.decl.compiled.init_func_idx == -1)
       return;
 
-    //NOTE: not by the index: it counts linked namespaces, which a stored module doesn't have
-    var fs = (FuncSymbolScript)module.decl.ns.members.Find("init");
-    Execute(fs);
+    Execute(module.decl.func_index[module.decl.compiled.init_func_idx]);
   }
 
   [MethodImpl(MethodImplOptions.AggressiveInlining)]

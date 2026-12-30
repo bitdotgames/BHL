@@ -166,7 +166,7 @@ public class ModuleDeclared : INamedResolver
 
   //NOTE: the only version there is: of a module and of a file with modules. Bump it for any
   //      change a reader can't just skip, bytecode included
-  public const byte FORMAT_VERSION = 5;
+  public const byte FORMAT_VERSION = 6;
 
   //NOTE: a module as it is stored. New fields go to the end only: a reader skips the ones it
   //      doesn't know about and keeps defaults for the ones the data doesn't have

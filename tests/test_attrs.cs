@@ -347,13 +347,11 @@ public class TestAttrs : BHL_TestBase
       }
     }
 
-    public List<ModuleLoader.RequiredBinding> required_bindings = new List<ModuleLoader.RequiredBinding>();
     public List<ModuleLoader.Blob> blobs = new List<ModuleLoader.Blob>();
     public List<Entry> modules = new List<Entry>();
 
     public void Sync(SyncContext ctx)
     {
-      Marshall.Sync(ctx, required_bindings);
       Marshall.Sync(ctx, blobs);
       Marshall.Sync(ctx, modules);
     }

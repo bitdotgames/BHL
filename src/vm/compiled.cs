@@ -175,6 +175,7 @@ public class CompiledModule
 
   public Ip2SrcLine ip2src_line;
   public LocalVarTable local_var_table;
+  //in ModuleDeclared.func_index
   public int init_func_idx = -1;
 
   public unsafe CompiledModule(

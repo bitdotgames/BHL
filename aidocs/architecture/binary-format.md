@@ -1,7 +1,8 @@
-# Binary format of compiled files (version 5)
+# Binary format of compiled files (version 6)
 
-Describes the `.bhc` bundle and the module stream inside it, as of format version 5
-(2026-12-24; 4 had a table of type references in another order with offsets into it, 3 also
+Describes the `.bhc` bundle and the module stream inside it, as of format version 6
+(2026-12-30; 5 had the index of `init` among the symbols of the module and
+`required_bindings` in the header, 4 also a table of type references in another order with offsets into it, 3 also
 no `module_idx` of a function and other opcodes). `v3.0.0-beta48` wrote an earlier form of format 3 under the same number and
 is not compatible with what is described here. Answers "how is X stored", "can I add a
 field without breaking old runtimes" and "do I need to bump the version". On any conflict
@@ -30,14 +31,13 @@ Where it lives, all in `src/vm/marshall/msgpack.cs`:
 
 ## Bundle file (`.bhc`)
 
-The layout is described once, by the `Sync` methods of `ModuleLoader.Header`, `Blob`, `Entry`
-and `RequiredBinding` (`src/vm/loader.cs`). `CompilationExecutor.WriteCompilationResultToFile`
+The layout is described once, by the `Sync` methods of `ModuleLoader.Header`, `Blob` and
+`Entry` (`src/vm/loader.cs`). `CompilationExecutor.WriteCompilationResultToFile`
 (`src/front/executor.cs`) fills a `Header` and writes it, `ModuleLoader.Init` reads one.
 
 ```
 u8      FORMAT_VERSION
 record  header {
-  array  required_bindings [ record { str name, str version } ]   // unused since named bindings were dropped, always empty
   array  blobs [
     record {
       i64  offset          // from the end of the header
@@ -86,7 +86,7 @@ u8      FORMAT_VERSION
 record  module {
   str    name
   str    file_path
-  i32    init_func_idx
+  i32    init_func_idx              // by module_idx of a function, -1 if there is none
   array  imports [ str ]
   raw    type_refs                  // MsgPack: array of type references
   raw    symbols                    // MsgPack: the module's namespace

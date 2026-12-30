@@ -70,25 +70,11 @@ public class ModuleLoader : IModuleLoader
     }
   }
 
-  public struct RequiredBinding : marshall.IMarshallable
-  {
-    public string name;
-    public string version;
-
-    public void Sync(marshall.SyncContext ctx)
-    {
-      marshall.Marshall.Sync(ctx, ref name);
-      marshall.Marshall.Sync(ctx, ref version);
-    }
-  }
-
   //NOTE: what a file starts with, right after the format version. It and everything in it may
   //      get new fields at the end: a reader skips the ones it doesn't know about and keeps
   //      defaults for the ones a file doesn't have
   public class Header : marshall.IMarshallable
   {
-    //NOTE: no longer used, always empty: kept for the format's sake
-    public List<RequiredBinding> required_bindings = new List<RequiredBinding>();
     public List<Blob> blobs = new List<Blob>();
     public List<Entry> modules = new List<Entry>();
     //NOTE: tells a file whose modules use no attributes from one written before Entry.attrs
@@ -98,7 +84,6 @@ public class ModuleLoader : IModuleLoader
 
     public void Sync(marshall.SyncContext ctx)
     {
-      marshall.Marshall.Sync(ctx, required_bindings);
       marshall.Marshall.Sync(ctx, blobs);
       marshall.Marshall.Sync(ctx, modules);
       marshall.Marshall.Sync(ctx, ref attrs_indexed);
