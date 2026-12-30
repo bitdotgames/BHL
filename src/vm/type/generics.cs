@@ -62,6 +62,9 @@ public static class Generics
 
   public static IType Erase(IType type)
   {
+    //NOTE: the declaration itself is what the code shared by all of Stack<..> works with
+    if(type is ClassSymbolScript cs && HasTypeParams(cs))
+      return cs.GetGenericDecl();
     return Replace(type, _ => Types.Any, erase: true);
   }
 
@@ -82,6 +85,34 @@ public static class Generics
     var res = new Dictionary<string, IType>();
     for(int i = 0; i < args.Count; ++i)
       res[cs.GetGenericDecl().type_params[i].GetName()] = args[i].Get();
+    return res;
+  }
+
+  static IType Substitute(IType type, List<ProxyType> type_args)
+  {
+    return Replace(type, tp => type_args[tp.Idx].Get());
+  }
+
+  //NOTE: 'ctx' is what knows the type arguments of the code being executed: 'this' of a generic class
+  //      or the hidden argument of a generic function
+  internal static IType ResolveOwnType(in Val ctx, IType type)
+  {
+    if(ctx.obj is TupleType types)
+      return ResolveOwnType(type, types.items, ref types.own_types);
+    if(ctx.type is GenericClassSymbol gen)
+      return type == gen.GetGenericDecl() ? gen : ResolveOwnType(type, gen.GetTypeArgs(), ref gen.own_types);
+    return type;
+  }
+
+  static IType ResolveOwnType(IType type, List<ProxyType> type_args, ref Dictionary<IType, IType> cache)
+  {
+    cache ??= new Dictionary<IType, IType>();
+    if(!cache.TryGetValue(type, out var res))
+    {
+      res = Substitute(type, type_args);
+      (res as GenericClassSymbol)?.Setup();
+      cache.Add(type, res);
+    }
     return res;
   }
 
@@ -119,9 +150,9 @@ public static class Generics
       }
       case FuncSignature sig:
         return new FuncSignature(sig.attribs, Sub(sig.return_type), sig.arg_types.ConvertAll(Sub));
-      //NOTE: the declaration itself is what the code shared by all of Stack<..> works with
+      //NOTE: []Stack<T> is []any, otherwise it wouldn't take Stack<int>
       case ClassSymbolScript cs:
-        return erase ? cs.GetGenericDecl() : cs.GetGenericDecl().WithTypeArgs(cs.GetTypeArgs().ConvertAll(Sub));
+        return erase ? Types.Any : cs.GetGenericDecl().WithTypeArgs(cs.GetTypeArgs().ConvertAll(Sub));
       default:
         return type;
     }
@@ -152,12 +183,15 @@ public static class Generics
   //      The space makes it impossible to use the name in a script
   const string FACTORY_PREFIX = "new ";
 
+  //NOTE: a generic function gets its type arguments as the first hidden argument, it's a TupleType
+  public const string TYPES_ARG = FACTORY_PREFIX + "<>";
+
   public static string FactoryName(TypeParamType tp)
   {
     return FACTORY_PREFIX + tp.GetName();
   }
 
-  public static bool IsFactory(Symbol arg)
+  public static bool IsHiddenArg(Symbol arg)
   {
     return arg.name.StartsWith(FACTORY_PREFIX, StringComparison.Ordinal);
   }

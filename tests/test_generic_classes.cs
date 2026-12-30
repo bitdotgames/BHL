@@ -81,6 +81,15 @@ public class TestGenericClasses : BHL_TestBase
         return res
       }
 
+      func []Stack<T> Pack() {
+        []Stack<T> res = [this]
+        res.Add(this.Clone())
+        [string]Stack<T> named = []
+        named[""a""] = this
+        res.Add(named[""a""])
+        return res
+      }
+
       func Pair<string, T> Named(string name) {
         return new Pair<string, T>(name, this.last)
       }
@@ -189,6 +198,51 @@ public class TestGenericClasses : BHL_TestBase
 
     func T pop<T>(Stack<T> s) { return s.Pop() }
 
+    func Stack<T> to_stack<T>([]T arr) {
+      var res = new Stack<T>
+      foreach(T it in arr) {
+        res.Push(it)
+      }
+      return res
+    }
+
+    func Stack<T> to_stack2<T>([]T arr) { return to_stack(arr) }
+
+    func Pair<V, K> flip<K, V>(K k, V v) {
+      return new Pair<V, K>(v, k)
+    }
+
+    func Pair<V, K> flip2<V, K>(V v, K k) {
+      return flip(k, v)
+    }
+
+    func Stack<Stack<T>> wrap<T>(T v) {
+      func Stack<T>() fn = func Stack<T>() { return new Stack<T> {items: [v]} }
+      return to_stack<Stack<T>>([fn()])
+    }
+
+    func Pool<Stack<T>> pool_of<T>(T v) {
+      return new Pool<Stack<T>>
+    }
+
+    func Stack<T> made<T>(T v) {
+      return make<Stack<T>>()
+    }
+
+    func Stack<T> rec<T>(T v, int n) {
+      if(n == 0) {
+        return to_stack<T>([v])
+      }
+      return rec(v, n - 1)
+    }
+
+    class Outer<A, T> {
+      A a
+      T val
+      func Stack<T> Make() { return to_stack<T>([this.val]) }
+      func Stack<Pair<T, A>> Pairs() { return to_stack<Pair<T, A>>([new Pair<T, A>(this.val, this.a)]) }
+    }
+
     func K pop2<K>(Stack<K> s) {
       K v = s.Pop()
       s.Push(v)
@@ -271,6 +325,17 @@ public class TestGenericClasses : BHL_TestBase
   [InlineData("var p = ints.Stacks().Get()\n p.Push(4)\n any x = p\n return (string)p.Pop() + yes(x is Stack<int>)", "4y")]
   [InlineData("var p = new Pools<Counted>\n any x = p.Make()\n return (string)p.Make().Get().n + yes(x is Pool<Counted>)", "7y")]
   [InlineData("var p = new Pools<Counted>\n any x = p.Deep().Get()\n return (string)p.Me().Deep().Get().Get().n + yes(x is Pool<Counted>)", "7y")]
+  [InlineData("var all = ints.Pack()\n any x = all\n any y = all[1]\n return (string)all.Count + yes(x is []Stack<int>) + yes(y is Stack<int>)", "3yy")]
+  //created by a generic function
+  [InlineData("var s = to_stack<string>([\"a\", \"b\"])\n any x = s\n return s.Pop() + yes(x is Stack<string>) + yes(x is Stack<int>)", "byn")]
+  [InlineData("any x = to_stack2<float>([1.5])\n return yes(x is Stack<float>)", "y")]
+  [InlineData("var p = flip(1, \"a\")\n any x = p\n return p.key + (string)p.val + yes(x is Pair<string, int>)", "a1y")]
+  [InlineData("var p = flip2(1, \"a\")\n any x = p\n return (string)p.key + p.val + yes(x is Pair<int, string>)", "1ay")]
+  [InlineData("var s = wrap(3)\n any x = s\n any y = s.last\n return yes(x is Stack<Stack<int>>) + yes(y is Stack<int>) + (string)s.Pop().Pop()", "yy3")]
+  [InlineData("any x = pool_of(1).Get()\n return yes(x is Stack<int>)", "y")]
+  [InlineData("any x = made(\"a\")\n return yes(x is Stack<string>)", "y")]
+  [InlineData("var s = rec(4, 3)\n any x = s\n return (string)s.Pop() + yes(x is Stack<int>)", "4y")]
+  [InlineData("Outer<Orc, int> o = {val: 6}\n any x = o.Make()\n any y = o.Pairs()\n return (string)o.Make().Pop() + yes(x is Stack<int>) + yes(y is Stack<Pair<int, Orc>>)", "6yy")]
   //generic functions
   [InlineData("return (string)pop(ints)", "2")]
   [InlineData("return (string)pop2(ints)", "2")]
@@ -319,7 +384,6 @@ public class TestGenericClasses : BHL_TestBase
   [InlineData("class B<T> {}\n class A : B {}", "inheritance of generic classes is not supported")]
   [InlineData("class A<T, T> {}", "already defined type parameter 'T'")]
   [InlineData("class A<T : Foo> {}", "unknown constraint 'Foo'")]
-  [InlineData("class A<T> {}\n func foo<K>(K k) { var a = new A<K> }", "can't create an instance of 'A<..>' here")]
   [InlineData("class A<T> { func T foo() { return new T } }", "can't create an instance of type parameter 'T'")]
   [InlineData("class A<T> { func bool foo(any a) { return a is A<T> } }", "a type parameter is unknown in the runtime")]
   [InlineData("class A<T> { func bool foo(T a, T b) { return a > b } }", "operator '>' cannot be applied")]
@@ -400,6 +464,11 @@ public class TestGenericClasses : BHL_TestBase
   public void TestCoroAndVirtualMethods()
   {
     var vm = MakeVM(@"
+    coro func Task<T> later<T>(T v) {
+      yield()
+      return new Task<T> {res: v}
+    }
+
     class Task<T> {
       T res
       coro func T Wait() {
@@ -416,7 +485,8 @@ public class TestGenericClasses : BHL_TestBase
     coro func bool test() {
       Task<int> t = {res: 5}
       any all = yield t.WaitAll()
-      return yield t.Wait() + t.Get() == 10 && all is []int
+      any made = yield later(""a"")
+      return made is Task<string> && yield t.Wait() + t.Get() == 10 && all is []int
     }
     ");
     Assert.True(Execute(vm, "test").Stack.Pop().bval);
@@ -448,6 +518,11 @@ public class TestGenericClasses : BHL_TestBase
           return res.Add(this.last)
         }
         func string Name() { return this.last.Name() }
+      }
+
+      func Bag<T> bag_of<T : INamed>(T v) {
+        var res = new Bag<T>
+        return res.Add(v)
       }
 
       class Box<T : new> {
@@ -486,8 +561,10 @@ public class TestGenericClasses : BHL_TestBase
         any box = make_box()
         col.INamed named = bag
         any copy = bag.Copy()
+        any made = col.bag_of(bag.last)
         return a is col.Bag<col.Item> &&
           copy is col.Bag<col.Item> &&
+          made is col.Bag<col.Item> &&
           !(a is col.Box<col.Item>) &&
           box is col.Box<col.Item> &&
           !(box is col.Box<Item>) &&

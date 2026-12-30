@@ -978,7 +978,7 @@ public class Workspace
     for(int i = 0; i < arg_count; i++)
     {
       var arg = func_sym.GetArg(i);
-      if(Generics.IsFactory(arg))
+      if(Generics.IsHiddenArg(arg))
         continue;
       bool variadic = func_sym.signature.attribs.HasFlag(FuncSignatureAttrib.VariadicArgs)
                       && i == arg_count - 1;
@@ -1479,7 +1479,7 @@ public class Workspace
     // '$'-prefixed names (e.g. '$yield', the hidden native backing the 'yield' keyword) are
     // compiler-internal — the NAME token can't start with '$' (grammar/bhlLexer.g), so BHL
     // source can never reference them by name. Keep them out of completions.
-    if(sym.name != null && (sym.name.StartsWith("$") || Generics.IsFactory(sym)))
+    if(sym.name != null && (sym.name.StartsWith("$") || Generics.IsHiddenArg(sym)))
       return;
 
     // only make sense after '@', see AddAttrCompletions

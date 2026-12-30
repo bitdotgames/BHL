@@ -465,12 +465,6 @@ public class ClassSymbolScript : ClassSymbol
     return this;
   }
 
-  //NOTE: Stack<T> used by the code of Stack<int> is Stack<int>
-  internal virtual ClassSymbolScript ResolveOwnType(IType type)
-  {
-    return (ClassSymbolScript)type;
-  }
-
   internal virtual IType GetFieldType(FieldSymbolScript fld)
   {
     return fld.type.Get();

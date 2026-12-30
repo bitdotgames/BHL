@@ -221,7 +221,7 @@ public class AST_New : AST_Tree
   public IType type;
   public int line_num;
 
-  //reads 'this' if type arguments of the type are known only to it
+  //reads what knows T if there's one in the type
   public AST_VarRead self;
 
   public AST_New(IType type, int line_num)
@@ -556,6 +556,8 @@ public class AST_Typeof : IAST
   public void Accept(AST_Visitor v) => v.DoVisit(this);
 
   public IType type;
+  //reads what knows T if there's one in the type
+  public AST_VarRead self;
 
   public AST_Typeof(IType type)
   {
@@ -710,7 +712,7 @@ public class AST_JsonObj : AST_Tree
   public IType type;
   public int line_num;
 
-  //reads 'this' if type arguments of the type are known only to it
+  //reads what knows T if there's one in the type
   public AST_VarRead self;
 
   public AST_JsonObj(IType type, int line_num)

@@ -693,7 +693,11 @@ public partial class ANTLR_Processor
     type_params = null;
 
     if(pass.type_params != null)
-      pass.func_symb.signature.arg_types.InsertRange(0, MakeFactoryTypes(pass).ConvertAll(f => f.type));
+    {
+      var hidden = MakeFactoryTypes(pass).ConvertAll(f => f.type);
+      hidden.Insert(0, new ProxyType(Types.Type));
+      pass.func_symb.signature.arg_types.InsertRange(0, hidden);
+    }
 
     CheckTypeParamsAreUsed(pass);
   }
@@ -707,17 +711,21 @@ public partial class ANTLR_Processor
     return res;
   }
 
-  void DeclareFactoryArgs(ParserPass pass)
+  void DeclareHiddenArgs(ParserPass pass)
   {
     if(pass.type_params == null)
       return;
 
-    foreach(var (param, type) in MakeFactoryTypes(pass))
+    void Declare(string name, ProxyType type)
     {
-      var arg = new FuncArgSymbol(new Origin(), Generics.FactoryName(param), type);
+      var arg = new FuncArgSymbol(new Origin(), name, type);
       pass.func_symb.Define(arg);
       pass.func_ast.fparams().AddChild(new AST_VarDecl(arg, pass.func_ctx.Start.Line));
     }
+
+    Declare(Generics.TYPES_ARG, new ProxyType(Types.Type));
+    foreach(var (param, type) in MakeFactoryTypes(pass))
+      Declare(Generics.FactoryName(param), type);
   }
 
   void ParseTypeParams(ParserPass pass, bhlParser.TypeParamsContext ctx)
@@ -951,19 +959,11 @@ public partial class ANTLR_Processor
 
     if(Generics.HasTypeParams(type))
     {
-      if(curr_scope.ResolveWithFallback("this") is VariableSymbol self && (self.type.Get() as ClassSymbolScript)?.type_params != null)
-      {
-        var read_self = new AST_VarRead(ctx.Start.Line, self);
-        if(PeekAST() is AST_New ast_new)
-          ast_new.self = read_self;
-        else
-          ((AST_JsonObj)PeekAST()).self = read_self;
-      }
+      var self = ReadTypesKeeper(ctx.Start.Line);
+      if(PeekAST() is AST_New ast_new)
+        ast_new.self = self;
       else
-      {
-        AddError(ctx, $"can't create an instance of '{decl.name}<..>' here: its type arguments are unknown in the runtime");
-        return;
-      }
+        ((AST_JsonObj)PeekAST()).self = self;
     }
 
     var type_args = cs.GetTypeArgs();
@@ -1080,7 +1080,7 @@ public partial class ANTLR_Processor
     //      several of them can finally be told from a redefinition
     CheckSignatureIsFree(pass.func_symb, pass.func_ctx.NAME());
 
-    DeclareFactoryArgs(pass);
+    DeclareHiddenArgs(pass);
 
     type_params = pass.type_params;
     ParseFuncParams(pass.func_ctx, pass.func_ast);

@@ -601,10 +601,11 @@ public class TestGenerics : BHL_TestBase
     var expected =
         new ModuleCompiler()
           .UseCode()
-          .EmitChain(Opcodes.Frame, new int[] { 2, 1 })
+          //the hidden argument with the actual T goes first
+          .EmitChain(Opcodes.Frame, new int[] { 3, 1 })
           .EmitChain(Opcodes.New, new int[] { TypeIdx(c, c.ns.TArr("any")) })
-          .EmitChain(Opcodes.SetVar, new int[] { 1 })
-          .EmitChain(Opcodes.GetVar, new int[] { 1 })
+          .EmitChain(Opcodes.SetVar, new int[] { 2 })
+          .EmitChain(Opcodes.GetVar, new int[] { 2 })
           .EmitChain(Opcodes.Return)
       ;
     AssertEqual(c, expected);

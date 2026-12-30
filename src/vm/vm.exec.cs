@@ -946,6 +946,7 @@ public partial class VM
 
       op_handlers[(int)Opcodes.New] = OpcodeNew;
       op_handlers[(int)Opcodes.NewGeneric] = OpcodeNewGeneric;
+      op_handlers[(int)Opcodes.TypeofGeneric] = OpcodeTypeofGeneric;
 
 #else
       //binary ops
@@ -1064,6 +1065,7 @@ public partial class VM
 
       op_handlers[(int)Opcodes.New] = &OpcodeNew;
       op_handlers[(int)Opcodes.NewGeneric] = &OpcodeNewGeneric;
+      op_handlers[(int)Opcodes.TypeofGeneric] = &OpcodeTypeofGeneric;
 
 #endif
 #endif
@@ -2733,6 +2735,24 @@ public partial class VM
 #endif
 
 #if BHL_USE_OPCODE_SWITCH
+          case Opcodes.TypeofGeneric:
+#else
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        unsafe static void OpcodeTypeofGeneric(VM vm, ExecState exec, ref Region region, ref Frame frame, byte* bytes)
+#endif
+        {
+          int type_idx = (int)Bytecode.Decode24(bytes, ref exec.ip);
+
+          ref var val = ref exec.stack.Peek();
+          var type = Generics.ResolveOwnType(val, frame.type_refs[type_idx]);
+          val._refc?.Release();
+          val = Val.NewObj(type, Types.Type);
+        }
+#if BHL_USE_OPCODE_SWITCH
+          break;
+#endif
+
+#if BHL_USE_OPCODE_SWITCH
           case Opcodes.SetType:
 #else
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2928,10 +2948,10 @@ public partial class VM
         {
           int type_idx = (int)Bytecode.Decode24(bytes, ref exec.ip);
 
-          //NOTE: 'this' knows what T is, its place is taken by the new instance
+          //NOTE: what knows T is replaced with the new instance
           ref var val = ref exec.stack.Peek();
           var self = val;
-          var cls = ((ClassSymbolScript)self.type).ResolveOwnType(frame.type_refs[type_idx]);
+          var cls = (ClassSymbolScript)Generics.ResolveOwnType(self, frame.type_refs[type_idx]);
           val = default;
           cls.creator(exec, ref val, cls);
           self._refc?.Release();

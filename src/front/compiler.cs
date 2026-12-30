@@ -844,6 +844,12 @@ public class ModuleCompiler : AST_Visitor
     );
     DeclareOpcode(
       new Definition(
+        Opcodes.TypeofGeneric,
+        3 /*type idx*/
+      )
+    );
+    DeclareOpcode(
+      new Definition(
         Opcodes.SetType,
         3 /*type idx*/, 1 /*offset from the stack top*/
       )
@@ -1401,7 +1407,10 @@ public class ModuleCompiler : AST_Visitor
 
   public override void DoVisit(AST_Typeof ast)
   {
-    Emit(Opcodes.Typeof, new int[] { AddTypeRef(ast.type) });
+    if(ast.self != null)
+      EmitGeneric(Opcodes.TypeofGeneric, ast.type, ast.self, ast.self.line_num);
+    else
+      Emit(Opcodes.Typeof, new int[] { AddTypeRef(ast.type) });
   }
 
   void EmitNew(IType type, AST_VarRead self, int line_num)
@@ -1412,10 +1421,15 @@ public class ModuleCompiler : AST_Visitor
       return;
     }
 
+    EmitGeneric(Opcodes.NewGeneric, type, self, line_num);
+  }
+
+  void EmitGeneric(Opcodes op, IType type, AST_VarRead self, int line_num)
+  {
     Visit(self);
     var tp = new ProxyType(type);
     type_refs.Index(tp);
-    Emit(Opcodes.NewGeneric, new int[] { type_refs.GetIndex(tp) }, line_num);
+    Emit(op, new int[] { type_refs.GetIndex(tp) }, line_num);
   }
 
   public override void DoVisit(AST_New ast)

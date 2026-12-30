@@ -744,12 +744,12 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     }
 
     //NOTE: only a script function is generic: a method of []T has T of the function it's called in
-    int factories_num = 0;
+    int hidden_num = 0;
     if(func_symb is FuncSymbolScript && Generics.HasTypeParams(func_symb.signature))
     {
       call.type_args ??= new Dictionary<string, IType>();
-      while(factories_num < total_args_num && Generics.IsFactory(norm_cargs[factories_num].orig))
-        ++factories_num;
+      while(hidden_num < total_args_num && Generics.IsHiddenArg(norm_cargs[hidden_num].orig))
+        ++hidden_num;
     }
     else
       call.type_args = null;
@@ -783,7 +783,7 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
       var ca = call_args[ci];
       var ca_name = ca.NAME();
 
-      var idx = ci + factories_num;
+      var idx = ci + hidden_num;
       //NOTE: checking if it's a named arg and finding its index
       if(ca_name != null)
       {
@@ -805,7 +805,7 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
         variadic_args.Add(ca);
       else if(idx >= total_args_num)
       {
-        AddError(ca, "there is no argument " + (ci + 1) + ", total arguments " + (total_args_num - factories_num));
+        AddError(ca, "there is no argument " + (ci + 1) + ", total arguments " + (total_args_num - hidden_num));
         return;
       }
       else
@@ -820,7 +820,7 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
       var na = norm_cargs[i];
 
       //NOTE: filled below, once the type arguments are known
-      if(i < factories_num)
+      if(i < hidden_num)
       {
         args_info.IncArgsNum();
         call.AddChild(new AST_Interim());
@@ -1069,8 +1069,13 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
       generic_varg_ast.type = Generics.Substitute(generic_varg_ast.type, call.type_args);
 
     if(CheckTypeArgs(func_symb, cargs, call))
-      for(int i = 0; i < factories_num; ++i)
+      for(int i = 0; i < hidden_num; ++i)
       {
+        if(norm_cargs[i].orig.name == Generics.TYPES_ARG)
+        {
+          ((AST_Tree)call.children[i]).AddChild(MakeTypesArg(func_symb, call));
+          continue;
+        }
         var param = (TypeParamType)((FuncSignature)func_symb.signature.arg_types[i].Get()).return_type.Get();
         ((AST_Tree)call.children[i]).AddChild(MakeFactory(cargs, call.type_args[param.GetName()]));
       }
@@ -1108,6 +1113,34 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
       return false;
     }
     return true;
+  }
+
+  IAST MakeTypesArg(FuncSymbol func_symb, AST_Invoke call)
+  {
+    var tuple = new TupleType();
+    bool is_own = true;
+    foreach(var tp in Generics.GetTypeParams(func_symb.signature))
+    {
+      var type = call.type_args[tp.GetName()];
+      is_own &= type is TypeParamType arg && arg.Idx == tuple.Count;
+      tuple.Add(new ProxyType(type));
+    }
+
+    if(!Generics.HasTypeParams(tuple))
+      return new AST_Typeof(tuple);
+
+    var self = ReadTypesKeeper(call.line_num);
+    //NOTE: e.g. a recursive call: what we have is passed further
+    if(is_own && self.symbol.name == Generics.TYPES_ARG && tuple.Count == type_params.Count)
+      return self;
+    return new AST_Typeof(tuple) { self = self };
+  }
+
+  //NOTE: what knows T in the runtime: the hidden argument of a generic function or 'this' of a generic class
+  AST_VarRead ReadTypesKeeper(int line)
+  {
+    var symb = curr_scope.ResolveWithFallback(Generics.TYPES_ARG) ?? curr_scope.ResolveWithFallback("this");
+    return new AST_VarRead(line, symb);
   }
 
   //NOTE: it's an argument of a generic function and a field of a generic class

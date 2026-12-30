@@ -10,7 +10,8 @@ public class TupleType : IEphemeralType, IEquatable<TupleType>
 
   string name;
 
-  List<ProxyType> items = new List<ProxyType>();
+  internal List<ProxyType> items = new List<ProxyType>();
+  internal Dictionary<IType, IType> own_types;
 
   public string GetName()
   {

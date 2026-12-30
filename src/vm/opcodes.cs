@@ -122,9 +122,10 @@ public enum Opcodes
 
   SetType               = 91,
   NewGeneric            = 92,
+  TypeofGeneric         = 93,
 
 
-  MAX                   = 93
+  MAX                   = 94
 }
 
 }
