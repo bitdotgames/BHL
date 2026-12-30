@@ -1237,4 +1237,33 @@ public class TestInterface : BHL_TestBase
     Assert.Equal(101101203, Execute(vm, "test").Stack.Pop().num);
     CommonChecks(vm);
   }
+
+  [Fact]
+  public void TestInterfaceInheritsFromTheSameNamespace()
+  {
+    var vm = MakeVM(@"
+    interface A {
+      func int Wrong()
+    }
+    namespace g {
+      interface A {
+        func int F()
+      }
+      interface B : A {
+        func int G()
+      }
+      class C : B {
+        func int F() { return 1 }
+        func int G() { return 2 }
+      }
+    }
+    func int test() {
+      g.A a = new g.C
+      g.B b = new g.C
+      return a.F() + b.F() + b.G()
+    }
+    ");
+    Assert.Equal(4, Execute(vm, "test").Stack.Pop().num);
+    CommonChecks(vm);
+  }
 }
