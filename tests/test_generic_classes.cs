@@ -524,6 +524,8 @@ public class TestGenericClasses : BHL_TestBase
         return res.Add(v)
       }
 
+      func bool is_a<A, B>(any a) { return a is A && !(a is B) }
+
       func bool is_bag<T : INamed>(any a, T like) {
         return a is Bag<T> && like is T && typeof(Bag<T>) == typeof(Bag<Item>)
       }
@@ -577,6 +579,24 @@ public class TestGenericClasses : BHL_TestBase
       return res
     }
 
+    //T isn't in the signature
+    func bool has<T>([]any items) {
+      foreach(any it in items) {
+        if(it is T) {
+          return true
+        }
+      }
+      return false
+    }
+    func bool has2<A, B>([]any items) { return has<A>(items) && has<B>(items) }
+    func bool first_is<A, B, C>(any a, B b) { return a is A && !(a is C) }
+    func bool swapped<A, C, B>(any a, B b) { return first_is<C, B, A>(a, b) }
+    func bool deep<T>(any a, int n) { return n == 0 ? a is T : deep<T>(a, n - 1) }
+    func int made<T : new>() {
+      any a = new T
+      return a is T ? 1 : 0
+    }
+    func bool no_args<T>() { return typeof(T) == typeof(int) }
     func T cast<T>(any a, T def) { return (T)a }
     func T as_t<T>(any a, T def) { return a as T }
     func bool is_t<T>(any a, T def) { return a is T }
@@ -686,6 +706,9 @@ public class TestGenericClasses : BHL_TestBase
   [InlineData("return yes(is_a(1, 2, \"a\")) + yes(is_b(1, \"a\", 2)) + yes(is_a(1, \"a\", 2)) + yes(is_b(1, 2, \"a\")) + yes(both(1, 2, \"a\"))", "yynny")]
   [InlineData("[]int ints = [1]\n return kind(1) + kind(ints) + kind(\"a\")", "intintsother")]
   [InlineData("return yes(is_unit(orc, orc))", "y")]
+  [InlineData("return yes(has<Orc>(mix)) + yes(has<Kind>(mix)) + yes(has<[]int>(mix)) + yes(has<[]int>([mix, only<int>(mix)]))", "ynny")]
+  [InlineData("return yes(has2<Orc, int>(mix)) + yes(has2<int, []int>(mix)) + yes(first_is<int, int, string>(1, 2)) + yes(swapped<string, int, int>(1, 2)) + yes(swapped<int, string, int>(1, 2))", "ynyyn")]
+  [InlineData("return yes(deep<int>(1, 3)) + yes(deep<string>(1, 3)) + (string)made<Orc>() + yes(no_args<int>()) + yes(no_args<string>())", "yn1yn")]
   //created arrays and maps
   [InlineData("return yes(arr(1)) + yes(arr(orc)) + yes(new_arr(1)) + yes(new_arr(\"a\")) + yes(map(1)) + yes(map(orc))", "yyyyyy")]
   [InlineData("return yes(in_lambda(1)) + yes(def_arg(1)) + yes(vargs(1, 2)) + yes(infer([1])) + yes(pass(1)) + yes(make_arr(1))", "yyyyyy")]
@@ -757,7 +780,7 @@ public class TestGenericClasses : BHL_TestBase
         col.INamed named = bag
         any copy = bag.Copy()
         any made = col.bag_of(bag.last)
-        if(!col.is_bag<col.Item>(a, bag.last) || col.is_bag<col.Item>(box, bag.last)) {
+        if(!col.is_a<col.Bag<col.Item>, Item>(a) || !col.is_bag<col.Item>(a, bag.last) || col.is_bag<col.Item>(box, bag.last)) {
           return false
         }
         return a is col.Bag<col.Item> &&

@@ -38,6 +38,10 @@ public class TestLSPGenerics : TestLSPShared, IDisposable
   func sum(int a, int b) {
   }
 
+  func int has<T, K : IUnit>(any v) {
+    return v is T ? 1 : 0
+  }
+
   class Pool<T : new> {
     T last
     func T Get(int num) { return new T }
@@ -49,6 +53,7 @@ public class TestLSPGenerics : TestLSPShared, IDisposable
     create<Orc>(1, weakest(orcs))
     create(2, orcs[0])
     sum(pair<int, Orc>(1, orcs[0]), 3)
+    has<int, Orc>(orcs)
   }
   ";
 
@@ -87,6 +92,7 @@ public class TestLSPGenerics : TestLSPShared, IDisposable
   [InlineData("IUnit>([]T", "interface IUnit")]
   [InlineData("ool<Orc> pool", "class Pool<T : new>")]
   [InlineData("et(5)", "func T Get(int num)")]
+  [InlineData("as<int, Orc>(orcs", "func int has<T, K : IUnit>(any v)")]
   public async Task hover(string needle, string text)
   {
     await SendInit(srv);
@@ -96,6 +102,7 @@ public class TestLSPGenerics : TestLSPShared, IDisposable
   [Theory]
   [InlineData("create<Orc>(", "func T create<T : new>(int num,T like)", 0)]
   [InlineData("create<Orc>(1,", "func T create<T : new>(int num,T like)", 1)]
+  [InlineData("has<int, Orc>(", "func int has<T, K : IUnit>(any v)", 0)]
   [InlineData("pool.Get(", "func T Get(int num)", 0)]
   [InlineData("create(2,", "func T create<T : new>(int num,T like)", 1)]
   [InlineData("pair<int, Orc>(1,", "func int pair<K, V>(K k,V v)", 1)]

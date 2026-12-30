@@ -695,11 +695,19 @@ public partial class ANTLR_Processor
     if(pass.type_params != null)
     {
       var hidden = MakeFactoryTypes(pass).ConvertAll(f => f.type);
-      hidden.Insert(0, new ProxyType(Types.Type));
+      hidden.Insert(0, MakeTypesArgType(pass));
       pass.func_symb.signature.arg_types.InsertRange(0, hidden);
     }
 
-    CheckTypeParamsAreUsed(pass);
+  }
+
+  //NOTE: it lists all type parameters, so the signature has them even if no other argument does
+  static ProxyType MakeTypesArgType(ParserPass pass)
+  {
+    var tuple = new TupleType();
+    foreach(var tp in pass.type_params.Values)
+      tuple.Add(tp);
+    return new ProxyType(tuple);
   }
 
   static List<(TypeParamType param, ProxyType type)> MakeFactoryTypes(ParserPass pass)
@@ -723,7 +731,7 @@ public partial class ANTLR_Processor
       pass.func_ast.fparams().AddChild(new AST_VarDecl(arg, pass.func_ctx.Start.Line));
     }
 
-    Declare(Generics.TYPES_ARG, new ProxyType(Types.Type));
+    Declare(Generics.TYPES_ARG, MakeTypesArgType(pass));
     foreach(var (param, type) in MakeFactoryTypes(pass))
       Declare(Generics.FactoryName(param), type);
   }
@@ -771,19 +779,6 @@ public partial class ANTLR_Processor
     }
     LSP_SetSymbol(constraint.dotName().NAME(), (Symbol)iface.Get());
     return new TypeParamType(name, idx, iface);
-  }
-
-  void CheckTypeParamsAreUsed(ParserPass pass)
-  {
-    if(pass.type_params == null)
-      return;
-
-    var used = Generics.GetTypeParams(pass.func_symb.signature);
-    foreach(var ctx in pass.func_ctx.typeParams().typeParam())
-    {
-      if(ctx.NAME() is {} name && !used.Exists(tp => tp.GetName() == name.GetText()))
-        AddError(name, $"type parameter '{name.GetText()}' isn't used in the signature");
-    }
   }
 
   //NOTE: a script func is defined into its scope before its signature is parsed, so at that
