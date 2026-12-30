@@ -93,6 +93,9 @@ public class ProxyType : IMarshallable, IEquatable<ProxyType>
     this.resolved = resolved;
   }
 
+  //NOTE: such types can't be cached by name: every generic function has its own T
+  internal bool HasTypeParams => resolved != null && Generics.HasTypeParams(resolved);
+
   //NOTE: func(fns.Item) and func(Item) name one type; the path as written if it doesn't resolve
   internal NamePath GetPathForName()
   {

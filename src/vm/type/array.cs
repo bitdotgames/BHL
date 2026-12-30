@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
@@ -208,26 +209,72 @@ public abstract class ArrayTypeSymbol : ClassSymbol
   public abstract void ArrClear(Val arr);
   public abstract void ArrInsert(Val arr, int idx, Val val);
 
-  [ThreadStatic] static double[] sort_nums;
-
   //NOTE: items are numbers, so sorting raw doubles is enough and it doesn't move Vals around
   public void ArrSortNums(Val arr)
   {
     int count = ArrCount(arr);
-    if(sort_nums == null || sort_nums.Length < count)
-      sort_nums = new double[Math.Max(count, 64)];
+    var nums = ArrayPool<double>.Shared.Rent(count);
 
     for(int i = 0; i < count; ++i)
-      sort_nums[i] = ArrGetAt(arr, i).num;
+      nums[i] = ArrGetAt(arr, i).num;
 
-    Array.Sort(sort_nums, 0, count);
+    Array.Sort(nums, 0, count);
 
     var item = item_type.Get();
     for(int i = 0; i < count; ++i)
     {
-      Val val = sort_nums[i];
+      Val val = nums[i];
       val.type = item;
       ArrSetAt(arr, i, val);
+    }
+
+    ArrayPool<double>.Shared.Return(nums);
+  }
+
+  //NOTE: items with equal keys keep their order. All keys are taken before anything is moved, so if 'key'
+  //      throws the array stays as it was
+  public void ArrSortBy(VM.ExecState exec, Val arr, VM.FuncPtr key)
+  {
+    int count = ArrCount(arr);
+    var keys = ArrayPool<double>.Shared.Rent(count);
+    var order = ArrayPool<int>.Shared.Rent(count);
+    var items = ArrayPool<Val>.Shared.Rent(count);
+    try
+    {
+      for(int i = 0; i < count; ++i)
+      {
+        exec.stack.Push(ArrGetAt(arr, i));
+        exec.Call(key, 1);
+        keys[i] = exec.stack.Pop().num;
+        order[i] = i;
+
+        if(ArrCount(arr) != count)
+          throw new Exception("Array was changed while being sorted");
+      }
+
+      Array.Sort(keys, order, 0, count);
+
+      for(int from = 0, i = 1; i <= count; ++i)
+      {
+        if(i < count && keys[i].Equals(keys[from]))
+          continue;
+        if(i - from > 1)
+          Array.Sort(order, from, i - from);
+        from = i;
+      }
+
+      for(int i = 0; i < count; ++i)
+        items[i] = ArrGetAt(arr, i);
+      for(int i = 0; i < count; ++i)
+        ArrSetAt(arr, i, items[order[i]]);
+      for(int i = 0; i < count; ++i)
+        items[i]._refc?.Release();
+    }
+    finally
+    {
+      ArrayPool<double>.Shared.Return(keys);
+      ArrayPool<int>.Shared.Return(order);
+      ArrayPool<Val>.Shared.Return(items, clearArray: true);
     }
   }
 }

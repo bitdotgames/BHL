@@ -47,6 +47,112 @@ public class TestNativeGenerics : BHL_TestBase
     AssertError<Exception>(() => Compile(Script + "func test() {\n" + code + "\n}"), error);
   }
 
+  const string Units = @"
+    class Unit { string name
+     int hp }
+
+    func []Unit units() {
+      return [{name: ""a"", hp: 3}, {name: ""b"", hp: 1}, {name: ""c"", hp: 3}, {name: ""d"", hp: 1}, {name: ""e"", hp: 2}]
+    }
+
+    func string names([]Unit us) {
+      string s = """"
+      foreach(Unit u in us) {
+        s += u.name
+      }
+      return s
+    }
+
+    func int hp(Unit u) { return u.hp }
+    func int zero(Unit u) { return 0 }
+    func bool fail(Unit u) { []int a = []
+     return a[5] == 1 }
+    func []T sorted_by<T, K : comparable>([]T arr, func K(T) key) {
+      std.SortBy(arr, key)
+      return arr
+    }
+    ";
+
+  [Theory]
+  [InlineData("var u = units()\n std.SortBy(u, func int(Unit u) { return u.hp })\n return names(u)", "bdeac")]
+  [InlineData("var u = units()\n std.SortBy(u, func float(Unit u) { return -u.hp * 0.5 })\n return names(u)", "acebd")]
+  [InlineData("var u = units()\n std.SortBy(u, hp)\n std.SortBy(u, zero)\n return names(u)", "bdeac")]
+  [InlineData("return names(sorted_by(units(), hp))", "bdeac")]
+  [InlineData("[]Unit u = []\n std.SortBy(u, hp)\n return names(u)", "")]
+  //captures and nested calls
+  [InlineData("var u = units()\n int calls = 0\n int sign = -1\n std.SortBy(u, func int(Unit u) { calls++\n return u.hp * sign })\n return names(u) + (string)calls", "acebd5")]
+  [InlineData("var u = units()\n std.SortBy(u, func int(Unit u) { var other = units()\n std.SortBy(other, hp)\n return other[0].hp + u.hp })\n return names(u)", "bdeac")]
+  [InlineData("[]string s = [\"ccc\", \"a\", \"bb\"]\n std.SortBy(s, func int(string s) { defer { s = \"\" }\n return s.Count })\n return s[0] + s[1] + s[2]", "abbccc")]
+  [InlineData("[]int a = [1, 2, 3]\n std.SortBy(a, func int(int i) { return -i })\n return show(a)", "3 2 1 ")]
+  public void TestSortBy(string code, string result)
+  {
+    var vm = MakeVM(Script + Units + "func string test() {\n" + code + "\n}");
+    Assert.Equal(result, Execute(vm, "test").Stack.Pop().str);
+    CommonChecks(vm);
+  }
+
+  [Theory]
+  [InlineData("func int(Unit u) { return fail(u) ? 1 : 0 }", "Index was out of range")]
+  [InlineData("func int(Unit u) { us.Add(u)\n return 0 }", "Array was changed while being sorted")]
+  [InlineData("func int(Unit u) { us.Clear()\n return 0 }", "Array was changed while being sorted")]
+  public void TestSortByKeyFails(string key, string error)
+  {
+    var vm = MakeVM(Script + Units + "[]Unit us = []\nfunc test() {\n us = units()\n std.SortBy(us, " + key + ")\n}\nfunc string left() { return names(us) }\nfunc reset() { us = [] }");
+    var fb = vm.Start("test");
+    AssertError<Exception>(() => vm.Tick(), error);
+    fb.Stop();
+    if(error.StartsWith("Index"))
+      Assert.Equal("abcde", Execute(vm, "left").Stack.Pop().str);
+    Execute(vm, "reset");
+    CommonChecks(vm);
+  }
+
+  [Theory]
+  [InlineData("std.SortBy(units(), coro func int(Unit u) { yield()\n return 1 })", "incompatible types")]
+  [InlineData("std.SortBy(units(), func string(Unit u) { return u.name })", "type 'string' doesn't satisfy 'K : comparable' of 'SortBy'")]
+  [InlineData("std.SortBy(units(), func int(int u) { return u })", "incompatible types")]
+  public void TestSortByErrors(string code, string error)
+  {
+    AssertError<Exception>(() => Compile(Script + Units + "func test() {\n" + code + "\n}"), error);
+  }
+
+  [Fact]
+  public void TestSortByNativeKey()
+  {
+    var ts_fn = new Action<Types>(ts =>
+      ts.ns.Define(new FuncSymbolNative(new Origin(), "neg", Types.Int, (exec, _) =>
+      {
+        exec.stack.Push(-exec.stack.Pop().num);
+        return null;
+      }, new FuncArgSymbol("n", Types.Int))));
+    var vm = MakeVM(Script + @"func string test() { []int a = [2, 3, 1]
+      std.SortBy(a, neg)
+      return show(a) }", ts_fn);
+    Assert.Equal("3 2 1 ", Execute(vm, "test").Stack.Pop().str);
+    CommonChecks(vm);
+  }
+
+  //std.Sort has []T too, but its T is comparable
+  [Fact]
+  public void TestSameTypeParamNameInAnotherFunction()
+  {
+    var ts_fn = new Action<Types>(ts =>
+    {
+      var T = new TypeParamType("T", 0);
+      var arr = ts.TArr(new ProxyType(T));
+      ts.ns.Define(new FuncSymbolNative(new Origin(), "same", new[] { T }, arr, (exec, _) =>
+      {
+        var res = exec.stack.Pop();
+        exec.stack.Pop();
+        exec.stack.Push(res);
+        return null;
+      }, new FuncArgSymbol("arr", arr)));
+    });
+    var vm = MakeVM(Script + Units + "func string test() { return names(same(units())) }", ts_fn);
+    Assert.Equal("abcde", Execute(vm, "test").Stack.Pop().str);
+    CommonChecks(vm);
+  }
+
   [Fact]
   public void TestSortOfNativeList()
   {

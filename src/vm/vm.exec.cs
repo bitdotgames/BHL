@@ -782,6 +782,36 @@ public partial class VM
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    //NOTE: for native code: calls a function right away, its arguments are on top of the stack in the natural
+    //      order and get replaced with what it returns. What native code needs after the call should stay
+    //      on the stack below: that's what is released if the function throws
+    public void Call(FuncPtr ptr, int args_num)
+    {
+      int ip_orig = ip;
+
+      if(ptr.native != null)
+      {
+        if(CallNative(this, ptr.native, (uint)args_num))
+          throw new Exception("Not expected to be running: " + ptr.native);
+      }
+      else
+      {
+        int region_idx = regions_count;
+        int frame_idx = frames_count;
+        ref var frame = ref PushFrame();
+        frame.args_info = new FuncArgsInfo(args_num);
+        ptr.InitFrame(this, ref frames[regions[region_idx - 1].frame_idx], ref frame);
+        CallFrame(this, ref frame, frame_idx);
+        ++ip;
+
+        Execute(region_idx);
+        if(status != BHS.SUCCESS)
+          throw new Exception("Not expected to be running: " + status);
+      }
+
+      ip = ip_orig;
+    }
+
     internal void PushFrameRegion(ref Frame frame, int frame_idx)
     {
       ip = frame.start_ip;

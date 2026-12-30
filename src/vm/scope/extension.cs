@@ -405,7 +405,7 @@ public static class ScopeExtensions
       return self.T(arr_type);
     }
 
-    if(self is IProxyTypeCache cache)
+    if(self is IProxyTypeCache cache && !item_type.HasTypeParams)
       return cache.InternProxyType("[]" + item_type, _ => Make());
     return Make();
   }
@@ -422,7 +422,7 @@ public static class ScopeExtensions
       return self.T(map_type);
     }
 
-    if(self is IProxyTypeCache cache)
+    if(self is IProxyTypeCache cache && !key_type.HasTypeParams && !val_type.HasTypeParams)
       return cache.InternProxyType("[" + key_type + "]" + val_type, _ => Make());
     return Make();
   }
@@ -448,7 +448,7 @@ public static class ScopeExtensions
       return self.T(sig);
     }
 
-    if(self is IProxyTypeCache cache)
+    if(self is IProxyTypeCache cache && !ret.HasTypeParams && !Array.Exists(args, a => a.HasTypeParams))
       return cache.InternProxyType(
         "func#" + (int)attribs + " " + ret + "(" + string.Join(",", (object[])args) + ")",
         _ => Make()
@@ -481,7 +481,7 @@ public static class ScopeExtensions
       return self.T(tuple);
     }
 
-    if(self is IProxyTypeCache cache)
+    if(self is IProxyTypeCache cache && !Array.Exists(items, i => i.HasTypeParams))
       return cache.InternProxyType("tuple#" + string.Join(",", (object[])items), _ => Make());
     return Make();
   }
