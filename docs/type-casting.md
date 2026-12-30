@@ -241,6 +241,8 @@ var dynamicArray = new []any [
 
 ### Functions with any
 
+If a function takes `any` only to work with several types, consider making it [generic](generics.md): it needs no casts.
+
 ```bhl
 // Function accepting any type
 func void ProcessValue(any value) {
