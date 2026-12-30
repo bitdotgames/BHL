@@ -212,11 +212,19 @@ public partial class VM
     init_frame.locals_offset = 0;
     init_exec.PushRegion(0, 0, module.decl.compiled.initcode.Length - 1);
 
-    while(init_exec.regions_count > 0)
+    try
     {
-      init_exec.ExecuteOnce(debugger);
-      if(init_exec.status == BHS.RUNNING)
-        throw new Exception("Invalid state in init mode: " + init_exec.status);
+      while(init_exec.regions_count > 0)
+      {
+        init_exec.ExecuteOnce(debugger);
+        if(init_exec.status == BHS.RUNNING)
+          throw new Exception("Invalid state in init mode: " + init_exec.status);
+      }
+    }
+    catch(Exception)
+    {
+      init_exec.Abort();
+      throw;
     }
     --init_exec.frames_count;
     if(init_exec.frames_count > 0)

@@ -31,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Using a VM after an error of a script could crash the process: `VM.Tick` ran the failed fiber again from the
   middle of an opcode and could release or tick the others twice, `VM.Execute` ran on what was left of the
   failed call. A failed fiber is stopped now, its defers are run once it's released: on the next `Tick` or `Stop`
+- After an error in `init()` or in an initializer of a global, `VM.LoadModule` and `VM.Reload` left the module
+  registered: the next load reported success, a reload could pick the broken one. Nothing of a failed load stays
+  now, and a failed reload leaves the old module
 - A change made to a struct-like value by its native method was lost if called on a static field of a script class
 
 ## [3.0.0-beta68]

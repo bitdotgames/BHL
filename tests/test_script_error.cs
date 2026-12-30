@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Text;
+using System.Threading.Tasks;
 using bhl;
 using Xunit;
 
@@ -140,5 +142,97 @@ public class TestScriptError : BHL_TestBase
 
     vm.Stop();
     CommonChecks(vm);
+  }
+
+  //fails while 'fail' is set
+  static Types MakeFlakyTypes(Func<bool> fail)
+  {
+    var ts = new Types();
+    ts.ns.Define(new FuncSymbolNative(new Origin(), "flaky", Types.Int,
+      (VM.ExecState exec, FuncArgsInfo args_info) =>
+      {
+        if(fail())
+          throw new Exception("boom");
+        exec.stack.Push(5);
+        return null;
+      }));
+    var cl = new ClassSymbolNative(new Origin(), "Flaky",
+      (VM.ExecState exec, ref Val v, IType type) =>
+      {
+        if(fail())
+          throw new Exception("boom");
+        v.SetObj(new object(), type);
+      });
+    ts.ns.Define(cl);
+    cl.Setup();
+    return ts;
+  }
+
+  async Task<ModuleLoader> CompileModules(Types ts, string lib, string main)
+  {
+    CleanTestDir();
+    var files = new List<string>();
+    NewTestFile("lib.bhl", lib, ref files);
+    NewTestFile("main.bhl", main, ref files);
+    NewTestFile("other.bhl", "[]int o = [3]\n func int other() { return o[0] }", ref files);
+    var conf = MakeCompileConf(files, max_threads: 1);
+    conf.ts = ts;
+    return new ModuleLoader(ts, await CompileFiles(conf));
+  }
+
+  const string InitGlobal = "[]int a = [1, 5]\n []Flaky f = [new Flaky]\n func int lib() { return a[1] }";
+  const string InitFunc = "[]int a = [1, 0]\n static func init() {\n a[1] = flaky()\n }\n func int lib() { return a[1] }";
+  const string Main = "import \"lib\"\n []int m = [2]\n func int test() { return lib() + m[0] }";
+
+  [Theory]
+  [InlineData(InitGlobal)]
+  [InlineData(InitFunc)]
+  public async Task TestLoadModuleAfterAFailedInit(string lib)
+  {
+    bool fail = true;
+    var ts = MakeFlakyTypes(() => fail);
+    var vm = new VM(ts, await CompileModules(ts, lib, Main));
+
+    for(int i = 0; i < 2; ++i)
+    {
+      Assert.Contains("boom", Assert.ThrowsAny<Exception>(() => vm.LoadModule("main")).ToString());
+      Assert.Null(vm.FindModule("main"));
+      Assert.Null(vm.FindModule("lib"));
+    }
+
+    Assert.True(vm.LoadModule("other"));
+    Assert.Equal(3, Execute(vm, "other").Stack.Pop().num);
+
+    fail = false;
+    Assert.True(vm.LoadModule("main"));
+    Assert.Equal(7, Execute(vm, "test").Stack.Pop().num);
+    CommonChecks(vm);
+  }
+
+  [Theory]
+  [InlineData(InitGlobal)]
+  [InlineData(InitFunc)]
+  public async Task TestReloadAfterAFailedInit(string lib)
+  {
+    bool fail = false;
+    var ts = MakeFlakyTypes(() => fail);
+    var loader = await CompileModules(ts, lib, Main);
+    var vm = new VM(ts, loader);
+    vm.LoadModule("main");
+    var old = vm.FindModule("lib");
+
+    fail = true;
+    for(int i = 0; i < 2; ++i)
+    {
+      Assert.Contains("boom", Assert.ThrowsAny<Exception>(() => vm.Reload(new Module(loader.Load("lib", null)))).ToString());
+      Assert.Same(old, vm.FindModule("lib"));
+      Assert.Equal(7, Execute(vm, "test").Stack.Pop().num);
+    }
+
+    fail = false;
+    vm.Reload(new Module(loader.Load("lib", null)));
+    vm.RelinkImports("lib");
+    Assert.NotSame(old, vm.FindModule("lib"));
+    Assert.Equal(7, Execute(vm, "test").Stack.Pop().num);
   }
 }

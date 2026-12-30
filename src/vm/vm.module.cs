@@ -61,37 +61,53 @@ public partial class VM : INamedResolver
     if(loading_modules.Count > 0)
       throw new Exception("Already loading modules");
 
-    var add_result = TryAddToLoadingList(module_name, out module);
-    if(add_result == AddToLoadingListResult.AlreadyLoaded)
+    try
+    {
+      var add_result = TryAddToLoadingList(module_name, out module);
+      if(add_result == AddToLoadingListResult.AlreadyLoaded)
+        return true;
+      if(add_result != AddToLoadingListResult.Added)
+      {
+        module = null;
+        return false;
+      }
+
+      if(loading_modules.Count == 0)
+      {
+        // loader returned null — module does not exist
+        module = null;
+        return false;
+      }
+
+      //NOTE: loading_modules[0] is always the requested module — it was added first
+      //      by TryAddToLoadingList before recursing into imports
+      module = loading_modules[0].loaded;
+
+      //NOTE: initing modules in reverse order
+      for(int i = loading_modules.Count; i-- > 0;)
+        SetupDeclared(loading_modules[i].loaded);
+      for(int i = loading_modules.Count; i-- > 0;)
+        Init_Phase2(loading_modules[i].loaded);
+      for(int i = loading_modules.Count; i-- > 0;)
+        Init_Phase3(loading_modules[i].loaded);
+
       return true;
-    if(add_result != AddToLoadingListResult.Added)
-    {
-      module = null;
-      return false;
     }
-
-    if(loading_modules.Count == 0)
+    catch(Exception)
     {
-      // loader returned null — module does not exist
+      //NOTE: otherwise the next attempt would find them as loaded ones
+      foreach(var lm in loading_modules)
+      {
+        if(lm.loaded != null)
+          DiscardModule(lm.loaded);
+      }
       module = null;
-      return false;
+      throw;
     }
-
-    //NOTE: loading_modules[0] is always the requested module — it was added first
-    //      by TryAddToLoadingList before recursing into imports
-    module = loading_modules[0].loaded;
-
-    //NOTE: initing modules in reverse order
-    for(int i = loading_modules.Count; i-- > 0;)
-      SetupDeclared(loading_modules[i].loaded);
-    for(int i = loading_modules.Count; i-- > 0;)
-      Init_Phase2(loading_modules[i].loaded);
-    for(int i = loading_modules.Count; i-- > 0;)
-      Init_Phase3(loading_modules[i].loaded);
-
-    loading_modules.Clear();
-
-    return true;
+    finally
+    {
+      loading_modules.Clear();
+    }
   }
 
   //NOTE: this method is public only for testing convenience
@@ -225,8 +241,13 @@ public partial class VM : INamedResolver
 
   void UnloadModule(ModuleDeclared decl)
   {
-    modules[decl].ClearGlobalVars();
-    modules.Remove(decl);
+    DiscardModule(modules[decl]);
+  }
+
+  void DiscardModule(Module module)
+  {
+    module.ClearGlobalVars();
+    modules.Remove(module.decl);
   }
 
   public void UnloadModules()

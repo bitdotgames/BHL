@@ -36,9 +36,17 @@ public partial class VM : INamedResolver
     SetupDeclared(new_module);
     new_module.Setup(types, name => FindModule(name));
 
-    Init_Phase1(new_module);
-    ExecInitByteCode(new_module);
-    Init_Phase3(new_module);
+    try
+    {
+      Init_Phase1(new_module);
+      ExecInitByteCode(new_module);
+      Init_Phase3(new_module);
+    }
+    catch(Exception)
+    {
+      DiscardModule(new_module);
+      throw;
+    }
 
     var report = new ReloadReport() { module_name = new_module.name };
     MigrateGlobalVars(old_module, new_module, report);
