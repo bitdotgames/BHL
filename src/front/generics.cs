@@ -39,6 +39,11 @@ public static class Generics
     }
   }
 
+  public static bool HasUnknown(IType type, Dictionary<string, IType> type_args)
+  {
+    return AnyTypeParam(type, tp => !type_args.ContainsKey(tp.GetName()));
+  }
+
   //NOTE: in the order of the declaration
   public static List<TypeParamType> GetTypeParams(FuncSignature signature)
   {
@@ -135,29 +140,35 @@ public static class Generics
     return arg.name.StartsWith(FACTORY_PREFIX, StringComparison.Ordinal);
   }
 
-  //NOTE: the first argument having a type parameter decides, the rest are checked against that
-  public static void Infer(IType param, IType arg, Dictionary<string, IType> type_args)
+  //NOTE: a T argument may be widened by the ones after it, e.g. int by float or a class by its base. T inside of
+  //      a type (e.g. []T) must match exactly, so it's 'settled' by the first one
+  public static void Infer(IType param, IType arg, Dictionary<string, IType> type_args, HashSet<string> settled, bool exact = false)
   {
     switch(param)
     {
       case TypeParamType tp:
-        if(arg != null && arg != Types.Null && arg != Types.Void && arg is not TupleType)
-          type_args.TryAdd(tp.GetName(), arg);
+        var name = tp.GetName();
+        if(arg == null || arg == Types.Null || arg == Types.Void || arg is TupleType || settled.Contains(name))
+          break;
+        if(exact)
+          settled.Add(name);
+        if(exact || !type_args.TryGetValue(name, out var prev) || (!Types.CanAssignTo(prev, arg) && Types.CanAssignTo(arg, prev)))
+          type_args[name] = arg;
         break;
       case GenericArrayTypeSymbol arr when arg is ArrayTypeSymbol arg_arr:
-        Infer(arr.item_type.Get(), arg_arr.item_type.Get(), type_args);
+        Infer(arr.item_type.Get(), arg_arr.item_type.Get(), type_args, settled, exact: true);
         break;
       case GenericMapTypeSymbol map when arg is MapTypeSymbol arg_map:
-        Infer(map.key_type.Get(), arg_map.key_type.Get(), type_args);
-        Infer(map.val_type.Get(), arg_map.val_type.Get(), type_args);
+        Infer(map.key_type.Get(), arg_map.key_type.Get(), type_args, settled, exact: true);
+        Infer(map.val_type.Get(), arg_map.val_type.Get(), type_args, settled, exact: true);
         break;
       case FuncSignature sig when arg is FuncSignature arg_sig:
         for(int i = 0; i < Math.Min(sig.arg_types.Count, arg_sig.arg_types.Count); ++i)
-          Infer(sig.arg_types[i].Get(), arg_sig.arg_types[i].Get(), type_args);
-        Infer(sig.return_type.Get(), arg_sig.return_type.Get(), type_args);
+          Infer(sig.arg_types[i].Get(), arg_sig.arg_types[i].Get(), type_args, settled, exact: true);
+        Infer(sig.return_type.Get(), arg_sig.return_type.Get(), type_args, settled, exact: true);
         break;
       case RefType rt:
-        Infer(rt.subj.Get(), arg is RefType arg_rt ? arg_rt.subj.Get() : arg, type_args);
+        Infer(rt.subj.Get(), arg is RefType arg_rt ? arg_rt.subj.Get() : arg, type_args, settled, exact: true);
         break;
     }
   }

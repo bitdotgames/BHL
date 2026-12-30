@@ -763,6 +763,13 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
         return;
     }
 
+    //NOTE: of a generic function: its arguments are checked once all of them had a say in what T is
+    var settled = call.type_args != null ? new HashSet<string>(call.type_args.Keys) : null;
+    var generic_args = new List<(IType param, bhlParser.CallArgContext ca)>();
+    //{..} and [..] need to know their type
+    var literals = new List<(IType param, bhlParser.CallArgContext ca, AST_Interim ast)>();
+    AST_JsonArr generic_varg_ast = null;
+
     var variadic_args = new List<bhlParser.CallArgContext>();
     if(func_symb.attribs.HasFlag(FuncAttrib.VariadicArgs))
       norm_cargs[total_args_num - 1].variadic = true;
@@ -897,14 +904,22 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
           }
 
           var param_type = func_arg_type;
-          bool IsUnknown() => call.type_args != null &&
-            Generics.AnyTypeParam(param_type, tp => !call.type_args.ContainsKey(tp.GetName()));
-
           if(call.type_args != null)
-            func_arg_type = Generics.Substitute(param_type, call.type_args);
+          {
+            generic_args.Add((param_type, na.ca));
+            func_arg_type = Generics.HasUnknown(param_type, call.type_args) ? null : Generics.Substitute(param_type, call.type_args);
+
+            if(func_arg_type == null && na.ca.exp() is bhlParser.ExpJsonObjContext or bhlParser.ExpJsonArrContext)
+            {
+              var literal_ast = new AST_Interim();
+              call.AddChild(literal_ast);
+              literals.Add((param_type, na.ca, literal_ast));
+              continue;
+            }
+          }
 
           PushCallByRef(is_ref);
-          PushJsonType(IsUnknown() ? null : func_arg_type);
+          PushJsonType(func_arg_type);
           PushAST(new AST_Interim());
 
           if(!TryVisit(na.ca))
@@ -936,12 +951,8 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
           PopCallByRef();
 
           if(call.type_args != null)
-          {
-            Generics.Infer(param_type, Annotate(na.ca).eval_type, call.type_args);
-            func_arg_type = Generics.Substitute(param_type, call.type_args);
-          }
-
-          if(!_types.CheckAssign(func_arg_type, Annotate(na.ca), errors))
+            Generics.Infer(param_type, Annotate(na.ca).eval_type, call.type_args, settled, exact: is_ref);
+          else if(!_types.CheckAssign(func_arg_type, Annotate(na.ca), errors))
           {
             PopAST();
             return;
@@ -960,9 +971,6 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
 
         var func_arg_symb = func_symb.GetArg(i);
         var varg_arr_type = func_arg_symb.GuessType() as ArrayTypeSymbol;
-        if(call.type_args != null)
-          varg_arr_type = (ArrayTypeSymbol)Generics.Substitute(varg_arr_type, call.type_args);
-
         if(varg_arr_type == null)
         {
           AddError(na.ca, "type '" + func_arg_symb.type + "' not found");
@@ -972,11 +980,17 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
 
         if(variadic_args.Count == 1 && variadic_args[0].VARIADIC() != null)
         {
-          PushJsonType(varg_arr_type);
+          bool is_unknown = call.type_args != null && Generics.HasUnknown(varg_arr_type, call.type_args);
+          PushJsonType(is_unknown ? null : call.type_args != null ? Generics.Substitute(varg_arr_type, call.type_args) : varg_arr_type);
           bool ok = TryVisit(variadic_args[0]);
           PopJsonType();
 
-          if(!ok || !_types.CheckAssign(varg_arr_type, Annotate(variadic_args[0]), errors))
+          if(ok && call.type_args != null)
+          {
+            Generics.Infer(varg_arr_type, Annotate(variadic_args[0]).eval_type, call.type_args, settled);
+            generic_args.Add((varg_arr_type, variadic_args[0]));
+          }
+          else if(!ok || !_types.CheckAssign(varg_arr_type, Annotate(variadic_args[0]), errors))
           {
             PopAST();
             return;
@@ -994,22 +1008,32 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
 
           var varg_ast = new AST_JsonArr(varg_arr_type, cargs?.Start.Line ?? call.line_num);
 
+          if(call.type_args != null)
+            generic_varg_ast = varg_ast;
+
           PushAST(varg_ast);
-          PushJsonType(varg_type);
           for(int vidx = 0; vidx < variadic_args.Count; ++vidx)
           {
             var vca = variadic_args[vidx];
-            if(!TryVisit(vca))
+            PushJsonType(call.type_args == null ? varg_type :
+              Generics.HasUnknown(varg_type, call.type_args) ? null : Generics.Substitute(varg_type, call.type_args));
+            bool ok = TryVisit(vca);
+            PopJsonType();
+            if(!ok)
               break;
             //the last item is added implicitely
             if(vidx + 1 < variadic_args.Count)
               varg_ast.AddChild(new AST_JsonArrAddItem());
 
-            if(!_types.CheckAssign(varg_type, Annotate(vca), errors))
+            if(call.type_args != null)
+            {
+              Generics.Infer(varg_type, Annotate(vca).eval_type, call.type_args, settled);
+              generic_args.Add((varg_type, vca));
+            }
+            else if(!_types.CheckAssign(varg_type, Annotate(vca), errors))
               break;
           }
 
-          PopJsonType();
           PopAddAST();
         }
       }
@@ -1019,7 +1043,30 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
 
     call.cargs_bits = args_info.bits;
 
-    if(call.type_args != null && CheckTypeArgs(func_symb, cargs, call))
+    if(call.type_args == null)
+      return;
+
+    foreach(var (param, ca, literal_ast) in literals)
+    {
+      PushCallByRef(false);
+      PushJsonType(Generics.HasUnknown(param, call.type_args) ? null : Generics.Substitute(param, call.type_args));
+      PushAST(literal_ast);
+      bool ok = TryVisit(ca);
+      PopAST();
+      PopJsonType();
+      PopCallByRef();
+      if(!ok)
+        return;
+    }
+
+    foreach(var (param, ca) in generic_args)
+      if(!_types.CheckAssign(Generics.Substitute(param, call.type_args), Annotate(ca), errors))
+        return;
+
+    if(generic_varg_ast != null)
+      generic_varg_ast.type = Generics.Substitute(generic_varg_ast.type, call.type_args);
+
+    if(CheckTypeArgs(func_symb, cargs, call))
       for(int i = 0; i < factories_num; ++i)
       {
         var param = (TypeParamType)((FuncSignature)func_symb.signature.arg_types[i].Get()).return_type.Get();

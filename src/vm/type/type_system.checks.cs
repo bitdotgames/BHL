@@ -53,7 +53,7 @@ public partial class Types : INamedResolver, IProxyTypeCache
     return result;
   }
 
-  static bool CanAssignTo(IType lhs, IType rhs)
+  static internal bool CanAssignTo(IType lhs, IType rhs)
   {
     if(rhs == null || lhs == null)
       return false;

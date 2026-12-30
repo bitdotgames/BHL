@@ -503,6 +503,96 @@ public class TestGenerics : BHL_TestBase
     CommonChecks(vm);
   }
 
+  [Theory]
+  [InlineData("float f = pick(false, 1, 1.5)\n return (string)f", "1.5")]
+  [InlineData("float f = pick(false, 1.5, 1)\n return (string)f", "1")]
+  [InlineData("return pick(true, orc, unit).name + pick(true, unit, orc).name", "orcunit")]
+  [InlineData("return pick(false, null, orc).name + (string)pick(false, orc, {name: \"b\", rage: 7}).rage", "orc7")]
+  [InlineData("return pick(true, {name: \"b\"}, orc).name", "b")]
+  [InlineData("return pick(b: orc, a: unit, first: false).name", "orc")]
+  [InlineData("return (string)first([4, 5], 1)", "4")]
+  [InlineData("return (string)fold([4, 5], 1, func int(int s, int x) { return s + x })", "10")]
+  [InlineData("return first([{name: \"b\"}], unit).name", "b")]
+  [InlineData("return (string)fold(ints, 0, func float(float s, int x) { return s + x * 0.5 })", "1.5")]
+  [InlineData("return (string)count(1, 2, 3)", "3")]
+  [InlineData("float f = last(1, 2.5)\n return (string)f", "2.5")]
+  [InlineData("return last(orc, unit).name + last(null, orc).name", "unitorc")]
+  [InlineData("int i = last(...ints)\n return (string)i", "2")]
+  [InlineData("any a = rest(1, 2)\n return a is []int ? \"y\" : \"n\"", "y")]
+  [InlineData("return pick(true, pick(false, 1, 2.5), 3) == 2.5 ? \"y\" : \"n\"", "y")]
+  public void TestTypeIsInferredFromAllArguments(string code, string result)
+  {
+    var vm = MakeVM(Inference + code + "\n}");
+    Assert.Equal(result, Execute(vm, "test").Stack.Pop().str);
+    CommonChecks(vm);
+  }
+
+  [Theory]
+  [InlineData("pick(true, 1, \"a\")", "incompatible types: 'int' and 'string'")]
+  [InlineData("pick(true, null, 1)", "incompatible types: 'int' and 'null'")]
+  [InlineData("first(ints, 1.5)", "incompatible types: 'int' and 'float'")]
+  [InlineData("first(orcs, unit)", "incompatible types: 'Orc' and 'Unit'")]
+  [InlineData("last(1, \"a\")", "incompatible types: 'int' and 'string'")]
+  [InlineData("pick(true, {name: \"b\"}, {name: \"c\"})", "can't determine type of {..} expression")]
+  [InlineData("pick(true, {foo: 1}, orc)", "foo")]
+  [InlineData("last()", "type parameter 'T' can't be inferred")]
+  [InlineData("int n = pick(true, 1, 1.5)", "incompatible types: 'int' and 'float'")]
+  [InlineData("swap(ref i, ref f)", "incompatible types: 'int' and 'float'")]
+  public void TestInferenceErrors(string code, string error)
+  {
+    AssertError<Exception>(() => Compile(Inference + "int i = 1\n float f = 1\n" + code + "\n return \"\"\n}"), error);
+  }
+
+  const string Inference = @"
+    class Unit {
+      string name
+    }
+
+    class Orc : Unit {
+      int rage
+    }
+
+    func T pick<T>(bool first, T a, T b) {
+      return first ? a : b
+    }
+
+    func T first<T>([]T arr, T def) {
+      return arr.Count > 0 ? arr[0] : def
+    }
+
+    func K fold<T, K>([]T arr, K init, func K(K, T) fn) {
+      K acc = init
+      foreach(T it in arr) {
+        acc = fn(acc, it)
+      }
+      return acc
+    }
+
+    func int count<T>(...[]T items) {
+      return items.Count
+    }
+
+    func T last<T>(...[]T items) {
+      return items[items.Count - 1]
+    }
+
+    func any rest<T>(...[]T items) {
+      return items
+    }
+
+    func swap<T>(ref T a, ref T b) {
+      T tmp = a
+      a = b
+      b = tmp
+    }
+
+    func string test() {
+      Unit unit = {name: ""unit""}
+      Orc orc = {name: ""orc""}
+      []Orc orcs = [orc]
+      []int ints = [1, 2]
+    ";
+
   [Fact]
   public void TestTypeParamIsAnyInTheCode()
   {
@@ -521,7 +611,7 @@ public class TestGenerics : BHL_TestBase
   }
 
   [Theory]
-  [InlineData("sort([1, 2], func bool(int a, int b) { return true })", "can't determine type of [..] expression")]
+  [InlineData("sort([1, 2], func bool(string a, string b) { return true })", "incompatible types: 'string' and 'int'")]
   [InlineData("[]int arr = [1]\n sort(arr, func bool(string a, string b) { return true })", "incompatible types: 'func bool(int,int)' and 'func bool(string,string)'")]
   [InlineData("string s = id(1)", "incompatible types: 'string' and 'int'")]
   [InlineData("id(null)", "incompatible types: 'T' and 'null'")]
