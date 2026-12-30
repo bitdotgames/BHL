@@ -506,4 +506,38 @@ public class TestFuncOverloads : BHL_TestBase
       "incompatible types"
     );
   }
+
+  [Fact]
+  public async System.Threading.Tasks.Task TestOverloadsFromAnotherModule()
+  {
+    var files = MakeFiles(new System.Collections.Generic.Dictionary<string, string>()
+    {
+      { "algo.bhl", "func int f(int a, int b) { return a + b }\nfunc int f(int a) { return f(a, 10) }\n" },
+      { "main.bhl", "import \"algo\"\nfunc int test() { return f(1) + f(1, 2) }\n" }
+    });
+
+    for(int i = 0; i < 2; ++i)
+    {
+      var exec = new CompilationExecutor();
+      var vm = await MakeVM(files, use_cache: true, executor: exec);
+      vm.LoadModule("main");
+      Assert.Equal(14, Execute(vm, "test").Stack.Pop().num);
+      Assert.Equal(i, exec.cache_hits);
+      CommonChecks(vm);
+      //the module with overloads is from the cache the next time
+      System.IO.File.AppendAllText(files[1], "\nfunc foo() {}\n");
+      System.IO.File.SetLastWriteTimeUtc(files[1], System.DateTime.UtcNow.AddSeconds(1));
+    }
+  }
+
+  [Fact]
+  public async System.Threading.Tasks.Task TestSameNameInDifferentModulesIsStillAConflict()
+  {
+    var files = MakeFiles(new System.Collections.Generic.Dictionary<string, string>()
+    {
+      { "a.bhl", "func int f(int a) { return 1 }\n" },
+      { "b.bhl", "func int f(int a) { return 2 }\n" }
+    });
+    await Assert.ThrowsAnyAsync<System.Exception>(() => MakeVM(files));
+  }
 }
