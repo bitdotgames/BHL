@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   functions it uses, finds them once when it's set up and calls them by an index in that list: a function
   of an imported native module costs the same as a global one
 - A module using a native function at an index the bindings don't have fails to load, not at the call
+- `Call` finds an imported function by a list as well, linked once when the module is set up, so
+  `VM.RelinkImports` works for any importer. `CompileConf.indirect_calls` and `ModuleCompiler.indirect_calls`
+  are gone: remove them
+- `VM.RelinkImports` finds a function at another index too, and leaves the old one if the function is gone or
+  has another number of arguments, defaults or returned values. It used to call whatever was at the old index
+- `VM.Reload` of a module which needs a function its loaded import doesn't have yet throws and changes nothing:
+  reload the import first
 - Writing to a field of a value type (`ClassSymbolNative.is_value_type`) which is itself a field, an array item
   or a result of a call is a compile error: `unit.pos.x = 1` changed a copy, silently. Assign it back instead:
   `var pos = unit.pos`, `pos.x = 1`, `unit.pos = pos`

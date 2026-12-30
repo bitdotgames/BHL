@@ -38,6 +38,15 @@ public class Module : INamedResolver
   //what CallNative refers to, see CompiledModule.native_funcs
   internal FuncSymbolNative[] _natives;
 
+  internal struct ImportedFunc
+  {
+    public Module module;
+    public FuncSymbolScript symb;
+  }
+
+  //what Call refers to, see CompiledModule.imported_funcs
+  internal ImportedFunc[] _imported_funcs;
+
   public Module(ModuleDeclared decl)
   {
     this.decl = decl;
@@ -79,6 +88,34 @@ public class Module : INamedResolver
       if(nf.func_idx >= mod.nfunc_index.Count)
         throw new Exception("Module '" + name + "' was compiled against other native bindings: no function #" + nf.func_idx + " in module '" + mod.name + "'");
       _natives[i] = mod.nfunc_index[nf.func_idx];
+    }
+
+    //NOTE: imported modules must have their declared part set up by now
+    var imported_funcs = decl.compiled.imported_funcs;
+    _imported_funcs = new ImportedFunc[imported_funcs.Count];
+    for(int i = 0; i < _imported_funcs.Length; ++i)
+    {
+      var mod = _imported[imported_funcs[i].import_idx];
+      var symb = imported_funcs[i].Find(mod.decl);
+      if(symb == null)
+        throw new Exception("Module '" + name + "' was compiled against another version of module '" + mod.name + "': no function #" + imported_funcs[i].func_idx);
+      _imported_funcs[i] = new ImportedFunc { module = mod, symb = symb };
+    }
+  }
+
+  //NOTE: a function which is gone or takes other arguments stays the old one, until this module is reloaded as well
+  internal void RelinkImport(Module fresh)
+  {
+    int import_idx = decl.imports.IndexOf(fresh.name);
+    if(import_idx == -1)
+      return;
+    _imported[import_idx] = fresh;
+
+    var imported_funcs = decl.compiled.imported_funcs;
+    for(int i = 0; i < _imported_funcs.Length; ++i)
+    {
+      if(imported_funcs[i].import_idx == import_idx && imported_funcs[i].Find(fresh.decl) is FuncSymbolScript symb)
+        _imported_funcs[i] = new ImportedFunc { module = fresh, symb = symb };
     }
   }
 

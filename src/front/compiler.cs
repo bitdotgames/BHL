@@ -23,6 +23,8 @@ public class ModuleCompiler : AST_Visitor
   List<string> imports = new List<string>();
   List<NativeFuncIdx> native_funcs = new List<NativeFuncIdx>();
   Dictionary<FuncSymbolNative, int> native2idx = new Dictionary<FuncSymbolNative, int>();
+  List<ImportedFuncIdx> imported_funcs = new List<ImportedFuncIdx>();
+  Dictionary<FuncSymbolScript, int> imported2idx = new Dictionary<FuncSymbolScript, int>();
   List<Instruction> init = new List<Instruction>();
   List<Instruction> code = new List<Instruction>();
   List<Instruction> head = null;
@@ -46,11 +48,6 @@ public class ModuleCompiler : AST_Visitor
   LocalVarTable _local_var_table = new LocalVarTable();
 
   public bool add_debug_info;
-
-  //NOTE: cross-module calls resolve the callee via func_idx at call time instead of
-  //      baking its ip in, at the cost of an extra FuncPtr round trip per call - lets an
-  //      imported module hot-reload without recompiling its callers.
-  public bool indirect_calls;
 
   HashSet<AST_Block> ctrl_block_has_defers = new HashSet<AST_Block>();
 
@@ -318,6 +315,7 @@ public class ModuleCompiler : AST_Visitor
     if(add_debug_info)
       compiled.local_var_table = _local_var_table;
     compiled.native_funcs = native_funcs;
+    compiled.imported_funcs = imported_funcs;
     interim.InitWithCompiled(compiled);
     return interim;
   }
@@ -628,7 +626,7 @@ public class ModuleCompiler : AST_Visitor
     DeclareOpcode(
       new Definition(
         Opcodes.GetFuncPtr,
-        2 /*imported module idx*/, 3 /*func idx*/
+        2 /*imported func idx*/
       )
     );
     DeclareOpcode(
@@ -658,7 +656,7 @@ public class ModuleCompiler : AST_Visitor
     DeclareOpcode(
       new Definition(
         Opcodes.Call,
-        2 /*imported module idx*/, 3 /*module's func ip*/, 4 /*args bits*/
+        2 /*imported func idx*/, 4 /*args bits*/
       )
     );
     DeclareOpcode(
@@ -1575,26 +1573,10 @@ public class ModuleCompiler : AST_Visitor
       var call_op = Emit(Opcodes.CallLocal, new int[] {-1 /*patched later*/, (int)ast.cargs_bits}, ast.line_num);
       PatchLater(call_op, (inst) => inst.operands[0] = fsymb._ip_addr);
     }
-    else if(instr.op == Opcodes.GetFuncPtr && !indirect_calls)
+    else if(instr.op == Opcodes.GetFuncPtr)
     {
-      var fsymb = (FuncSymbolScript)ast.symbol;
-      var fmod = fsymb.GetModule();
       Pop();
-      var call_op = Emit(Opcodes.Call, new int[] {instr.operands[0], -1 /*patched later*/, (int)ast.cargs_bits},
-        ast.line_num);
-      //imports list is filled later so we need to take that into account
-      PatchLater(call_op, (inst) =>
-      {
-        inst.operands[1] = fsymb._ip_addr;
-        if(inst.operands[1] == -1)
-          throw new Exception("Could not link func '" + fsymb.name + "' from module '" + fmod.name + "'");
-      });
-    }
-    else if(instr.op == Opcodes.GetFuncPtr && indirect_calls)
-    {
-      //NOTE: leave the already-emitted GetFuncPtr (func_idx-based) as-is
-      //      and call through it, instead of baking the callee's ip here
-      Emit(Opcodes.CallFuncPtr, new int[] {(int)ast.cargs_bits}, ast.line_num);
+      Emit(Opcodes.Call, new int[] {instr.operands[0], (int)ast.cargs_bits}, ast.line_num);
     }
     else if(instr.op == Opcodes.GetFuncNativePtr)
     {
@@ -1697,10 +1679,7 @@ public class ModuleCompiler : AST_Visitor
         if(func_idx == -1)
           throw new Exception("Not found function '" + func_symb_script.name + "' index in module '" +  fmod.name +
                               "'");
-        int mod_idx = imports.IndexOf(fmod.name);
-        if(mod_idx == -1)
-          throw new Exception("Not found module '" + fmod.name + "' imported index");
-        return Emit(Opcodes.GetFuncPtr, new int[] { mod_idx, func_idx }, ast.line_num);
+        return Emit(Opcodes.GetFuncPtr, new int[] { AddImportedFunc(func_symb_script, fmod, func_idx) }, ast.line_num);
       }
     }
   }
@@ -1727,6 +1706,22 @@ public class ModuleCompiler : AST_Visitor
     idx = native_funcs.Count;
     native_funcs.Add(new NativeFuncIdx { module_idx = module_idx, func_idx = func_idx });
     native2idx.Add(func_symb, idx);
+    return idx;
+  }
+
+  //index in CompiledModule.imported_funcs, one per function however many times it's used
+  int AddImportedFunc(FuncSymbolScript func_symb, ModuleDeclared mod, int func_idx)
+  {
+    if(imported2idx.TryGetValue(func_symb, out int idx))
+      return idx;
+
+    int import_idx = imports.IndexOf(mod.name);
+    if(import_idx == -1)
+      throw new Exception("Not found module '" + mod.name + "' imported index");
+
+    idx = imported_funcs.Count;
+    imported_funcs.Add(new ImportedFuncIdx { import_idx = import_idx, func_idx = func_idx, hash = ImportedFuncIdx.GetHash(func_symb) });
+    imported2idx.Add(func_symb, idx);
     return idx;
   }
 

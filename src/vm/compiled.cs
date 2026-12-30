@@ -169,6 +169,42 @@ public struct NativeFuncIdx : marshall.IMarshallable
   }
 }
 
+//a script function of an imported module a module uses
+public struct ImportedFuncIdx : marshall.IMarshallable
+{
+  //in CompiledModule.imports
+  public int import_idx;
+  //in ModuleDeclared.func_index
+  public int func_idx;
+  //tells the function if the index is of another version of the module
+  public uint hash;
+
+  public void Sync(marshall.SyncContext ctx)
+  {
+    marshall.Marshall.Sync(ctx, ref import_idx);
+    marshall.Marshall.Sync(ctx, ref func_idx);
+    marshall.Marshall.Sync(ctx, ref hash);
+  }
+
+  //NOTE: numbers of values only: their types may be written differently in a source and in a loaded module
+  public static uint GetHash(FuncSymbolScript fs)
+  {
+    return Hash.CRC32(fs.GetFullTypePath() + " " + fs.signature.arg_types.Count + " " + fs.default_args_num + " " + fs.GetReturnedArgsNum());
+  }
+
+  public FuncSymbolScript Find(ModuleDeclared module)
+  {
+    var index = module.func_index;
+    if(func_idx < index.Count && index[func_idx] != null && GetHash(index[func_idx]) == hash)
+      return index[func_idx];
+
+    for(int i = 0; i < index.Count; ++i)
+      if(index[i] != null && GetHash(index[i]) == hash)
+        return index[i];
+    return null;
+  }
+}
+
 public class CompiledModule
 {
   public static CompiledModule Empty = new CompiledModule();
@@ -191,6 +227,7 @@ public class CompiledModule
   public Ip2SrcLine ip2src_line;
   public LocalVarTable local_var_table;
   public List<NativeFuncIdx> native_funcs = new List<NativeFuncIdx>();
+  public List<ImportedFuncIdx> imported_funcs = new List<ImportedFuncIdx>();
   //in ModuleDeclared.func_index
   public int init_func_idx = -1;
 

@@ -83,6 +83,8 @@ public partial class VM : INamedResolver
 
     //NOTE: initing modules in reverse order
     for(int i = loading_modules.Count; i-- > 0;)
+      SetupDeclared(loading_modules[i].loaded);
+    for(int i = loading_modules.Count; i-- > 0;)
       Init_Phase2(loading_modules[i].loaded);
     for(int i = loading_modules.Count; i-- > 0;)
       Init_Phase3(loading_modules[i].loaded);
@@ -96,6 +98,7 @@ public partial class VM : INamedResolver
   public void LoadModule(Module module)
   {
     Init_Phase1(module);
+    SetupDeclared(module);
     Init_Phase2(module);
     Init_Phase3(module);
   }
@@ -191,9 +194,13 @@ public partial class VM : INamedResolver
     RegisterModule(module);
   }
 
-  void Init_Phase2(Module module)
+  void SetupDeclared(Module module)
   {
     module.decl.Setup(name => FindModule(name)?.decl ?? throw new Exception("Module '" + name + "' not found"));
+  }
+
+  void Init_Phase2(Module module)
+  {
     module.Setup(types, name => FindModule(name));
     ExecInitByteCode(module);
   }

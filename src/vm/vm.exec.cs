@@ -1600,17 +1600,17 @@ public partial class VM
         unsafe static void OpcodeCall(VM vm, ExecState exec, ref Region region, ref Frame frame, byte* bytes)
 #endif
         {
-          int import_idx = (int)Bytecode.Decode16(bytes, ref exec.ip);
-          int func_ip = (int)Bytecode.Decode24(bytes, ref exec.ip);
+          int imported_idx = (int)Bytecode.Decode16(bytes, ref exec.ip);
           uint args_bits = Bytecode.Decode32(bytes, ref exec.ip);
 
-          var func_mod = frame.module._imported[import_idx];
+          ref var func = ref frame.module._imported_funcs[imported_idx];
+          int func_ip = func.symb._ip_addr;
 
           int new_frame_idx = exec.frames_count;
           ref var new_frame = ref exec.PushFrame();
           var args_info_call = new FuncArgsInfo(args_bits);
           new_frame.args_info = args_info_call;
-          new_frame.InitWithModule(func_mod, func_ip);
+          new_frame.InitWithModule(func.module, func_ip);
           CallFrameAndEnterFrame(exec, ref new_frame, new_frame_idx, new_frame.bytecode, func_ip, args_info_call);
         }
 #if BHL_USE_OPCODE_SWITCH
@@ -1964,15 +1964,13 @@ public partial class VM
         unsafe static void OpcodeGetFuncPtr(VM vm, ExecState exec, ref Region region, ref Frame frame, byte* bytes)
 #endif
         {
-          int import_idx = (int)Bytecode.Decode16(bytes, ref exec.ip);
-          int func_idx = (int)Bytecode.Decode24(bytes, ref exec.ip);
+          int imported_idx = (int)Bytecode.Decode16(bytes, ref exec.ip);
 
-          var func_mod = frame.module._imported[import_idx];
-          var func_symb = func_mod.decl.func_index.index[func_idx];
+          ref var func = ref frame.module._imported_funcs[imported_idx];
 
           var ptr = FuncPtr.New(vm);
-          ptr.Init(func_mod, func_symb._ip_addr);
-          exec.stack.Push(Val.NewObj(ptr, func_symb.signature));
+          ptr.Init(func.module, func.symb._ip_addr);
+          exec.stack.Push(Val.NewObj(ptr, func.symb.signature));
         }
 #if BHL_USE_OPCODE_SWITCH
           break;

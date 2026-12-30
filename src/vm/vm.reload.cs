@@ -32,8 +32,12 @@ public partial class VM : INamedResolver
 
     new_module.decl.AssignId();
 
+    //NOTE: before it's registered: it throws if an import must be reloaded first
+    SetupDeclared(new_module);
+    new_module.Setup(types, name => FindModule(name));
+
     Init_Phase1(new_module);
-    Init_Phase2(new_module);
+    ExecInitByteCode(new_module);
     Init_Phase3(new_module);
 
     var report = new ReloadReport() { module_name = new_module.name };
@@ -95,10 +99,7 @@ public partial class VM : INamedResolver
     }
   }
 
-  //NOTE: safe only for importers compiled with ModuleCompiler.indirect_calls=true;
-  //      a direct-mode caller has the callee's ip baked as a literal operand, which
-  //      would now point at garbage in the new module's bytecode. Not automatic/cascading.
-  //      Covers funcs only: an importer of a changed class must be reloaded as well.
+  //NOTE: funcs only, not automatic/cascading: an importer of a changed class must be reloaded as well.
   public void RelinkImports(string imported_module_name)
   {
     var fresh = FindModule(imported_module_name);
@@ -111,12 +112,7 @@ public partial class VM : INamedResolver
       if(importer == fresh)
         continue;
 
-      var import_names = importer.decl.imports;
-      for(int i = 0; i < import_names.Count; ++i)
-      {
-        if(import_names[i] == imported_module_name)
-          importer._imported[i] = fresh;
-      }
+      importer.RelinkImport(fresh);
     }
   }
 

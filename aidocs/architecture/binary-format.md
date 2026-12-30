@@ -1,7 +1,7 @@
 # Binary format of compiled files (version 7)
 
 Describes the `.bhc` bundle and the module stream inside it, as of format version 7
-(2026-12-30; 6 had no `native_funcs` and a separate opcode for global natives, 5 also the index of `init` among the symbols of the module and
+(2026-12-30; 6 had no `native_funcs`, no `imported_funcs` and a separate opcode for global natives, 5 also the index of `init` among the symbols of the module and
 `required_bindings` in the header, 4 also a table of type references in another order with offsets into it, 3 also
 no `module_idx` of a function and other opcodes). `v3.0.0-beta48` wrote an earlier form of format 3 under the same number and
 is not compatible with what is described here. Answers "how is X stored", "can I add a
@@ -104,6 +104,13 @@ record  module {
     record {
       i32  module_idx               // 0 is the global module, else imports[module_idx - 1]
       i32  func_idx                 // in nfunc_index of that module
+    }
+  ]
+  array  imported_funcs [           // each script function of another module used, Call and GetFuncPtr refer to it
+    record {
+      i32  import_idx               // in imports
+      i32  func_idx                 // by module_idx of a function
+      u32  hash                     // ImportedFuncIdx.GetHash: finds it if the index is of another version
     }
   ]
 }

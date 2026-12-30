@@ -199,8 +199,7 @@ opcode profile above. Nothing here was built or timed unless it says so.
   56 bytes less per method. Field reads did not move (`bench/bench_field.cs`).
   Host code which indexes the `ValList` of an instance must use `_slot_idx`.
 - **Named func ptrs** (`GetFuncLocalPtr`/`GetFuncPtr`/`GetFuncNativePtr`) take
-  a pooled `FuncPtr` per reference though they never get upvals; with
-  `indirect_calls` that is one per call.
+  a pooled `FuncPtr` per reference though they never get upvals.
 - **Map keys** hash and compare through two interface calls
   (`Comparer` -> `DefaultComparer`) with `Types.IsScalar` on each. Calling the
   default one directly (sealed, behind a reference check) was measured

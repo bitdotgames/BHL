@@ -189,6 +189,7 @@ public class ModuleDeclared : INamedResolver
     //null without debug info
     public LocalVarTable local_var_table;
     public List<NativeFuncIdx> native_funcs;
+    public List<ImportedFuncIdx> imported_funcs;
 
     public void Sync(SyncContext ctx)
     {
@@ -207,6 +208,7 @@ public class ModuleDeclared : INamedResolver
       Marshall.Sync(ctx, line_nums);
       LocalVarTable.Sync(ctx, ref local_var_table);
       Marshall.Sync(ctx, native_funcs);
+      Marshall.Sync(ctx, imported_funcs);
     }
   }
 
@@ -229,6 +231,7 @@ public class ModuleDeclared : INamedResolver
       line_nums = compiled.ip2src_line.lines,
       local_var_table = compiled.local_var_table,
       native_funcs = compiled.native_funcs,
+      imported_funcs = compiled.imported_funcs,
     };
     stored.type_refs = Marshall.WriteTypeRefs(compiled.type_refs);
     stored.symbols = Marshall.Obj2Bytes(ns, compiled.type_refs);
@@ -267,6 +270,7 @@ public class ModuleDeclared : INamedResolver
       line_ips = ip2src_line.ips,
       line_nums = ip2src_line.lines,
       native_funcs = new List<NativeFuncIdx>(),
+      imported_funcs = new List<ImportedFuncIdx>(),
     };
 
     var r = new MsgPackDataReader(src);
@@ -312,6 +316,7 @@ public class ModuleDeclared : INamedResolver
     );
     compiled.local_var_table = stored.local_var_table;
     compiled.native_funcs = stored.native_funcs;
+    compiled.imported_funcs = stored.imported_funcs;
 
     module.InitWithCompiled(compiled);
     module.AssignId();

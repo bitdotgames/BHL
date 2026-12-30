@@ -176,7 +176,7 @@ public class TestReload : BHL_TestBase
   }
 
   [Fact]
-  public async Task TestReloadIndirectImportPropagatesOnlyAfterRelink()
+  public async Task TestReloadedImportPropagatesOnlyAfterRelink()
   {
     string libV1 = @"
     func int lib_calc()
@@ -201,7 +201,6 @@ public class TestReload : BHL_TestBase
     NewTestFile("main.bhl", mainSrc, ref files);
 
     var conf = MakeCompileConf(files, max_threads: 1);
-    conf.indirect_calls = true;
 
     var loader = new ModuleLoader(conf.ts, await CompileFiles(conf));
     var vm = new VM(conf.ts, loader);
@@ -386,7 +385,6 @@ public class TestReload : BHL_TestBase
     NewTestFile("main.bhl", mainSrc, ref files);
 
     var conf = MakeCompileConf(files, max_threads: 1);
-    conf.indirect_calls = true;
 
     var vm = new VM(conf.ts, new ModuleLoader(conf.ts, await CompileFiles(conf)));
     vm.LoadModule("main");
@@ -403,7 +401,6 @@ public class TestReload : BHL_TestBase
 
     var conf2 = MakeCompileConf(files, max_threads: 1);
     conf2.ts = conf.ts;
-    conf2.indirect_calls = true;
     var loader2 = new ModuleLoader(conf2.ts, await CompileFiles(conf2));
 
     vm.Reload(new Module(loader2.Load("lib", null)));
@@ -442,7 +439,6 @@ public class TestReload : BHL_TestBase
     ", ref files);
 
     var conf = MakeCompileConf(files, max_threads: 1);
-    conf.indirect_calls = true;
 
     var loader = new ModuleLoader(conf.ts, await CompileFiles(conf));
     var vm = new VM(conf.ts, loader);
@@ -452,5 +448,88 @@ public class TestReload : BHL_TestBase
     Assert.Empty(vm.Reload(new Module(loader.Load("funcs", null))).stale_importers);
     Assert.Equal(new[] {"main"}, vm.Reload(new Module(loader.Load("types", null))).stale_importers);
     Assert.Empty(vm.Reload(new Module(loader.Load("main", null))).stale_importers);
+  }
+
+  //one of several versions of a module and its importer
+  async Task<ModuleLoader> CompileVersion(Types ts, string lib, string main)
+  {
+    CleanTestDir();
+    var files = new List<string>();
+    NewTestFile("lib.bhl", lib, ref files);
+    NewTestFile("main.bhl", main, ref files);
+    var conf = MakeCompileConf(files, max_threads: 1);
+    conf.ts = ts;
+    return new ModuleLoader(ts, await CompileFiles(conf));
+  }
+
+  const string RelinkMain = @"
+    import ""lib""
+    func int test() {
+      func int() ptr = a
+      return a() * 100 + b() * 10 + ptr()
+    }
+  ";
+
+  [Fact]
+  public async Task TestRelinkFindsAFunctionAtAnotherIndex()
+  {
+    var ts = new Types();
+    var v1 = await CompileVersion(ts, "func int a() { return 1 }\n func int b() { return 2 }", RelinkMain);
+    var vm = new VM(ts, v1);
+    vm.LoadModule("main");
+    Assert.Equal(121, Execute(vm, "test").Stack.Pop().num);
+
+    var v2 = await CompileVersion(ts, "func int b() { return 4 }\n func int c() { return 9 }\n func int a() { return 3 }", RelinkMain);
+    vm.Reload(new Module(v2.Load("lib", null)));
+    vm.RelinkImports("lib");
+    Assert.Equal(343, Execute(vm, "test").Stack.Pop().num);
+  }
+
+  [Fact]
+  public async Task TestImporterReloadedBeforeItsImport()
+  {
+    var ts = new Types();
+    var vm = new VM(ts, await CompileVersion(ts, "func int a() { return 1 }\n func int b() { return 2 }", RelinkMain));
+    vm.LoadModule("main");
+
+    var v2 = await CompileVersion(ts, "func int b() { return 4 }\n func int a() { return 3 }", RelinkMain);
+    vm.Reload(new Module(v2.Load("main", null)));
+    Assert.Equal(121, Execute(vm, "test").Stack.Pop().num);
+    vm.Reload(new Module(v2.Load("lib", null)));
+    vm.RelinkImports("lib");
+    Assert.Equal(343, Execute(vm, "test").Stack.Pop().num);
+  }
+
+  [Fact]
+  public async Task TestRelinkKeepsAFunctionWhichIsGoneOrTakesOtherArgs()
+  {
+    var ts = new Types();
+    var vm = new VM(ts, await CompileVersion(ts, "func int a() { return 1 }\n func int b() { return 2 }", RelinkMain));
+    vm.LoadModule("main");
+
+    var v2 = await CompileVersion(ts, "func int a(int k) { return k }", "import \"lib\"\n func int test() { return a(7) }");
+
+    //the new importer needs the new lib, a refused reload changes nothing
+    var e = Assert.Throws<Exception>(() => vm.Reload(new Module(v2.Load("main", null))));
+    Assert.Contains("another version of module 'lib'", e.Message);
+    Assert.Equal(121, Execute(vm, "test").Stack.Pop().num);
+
+    vm.Reload(new Module(v2.Load("lib", null)));
+    vm.RelinkImports("lib");
+    Assert.Equal(121, Execute(vm, "test").Stack.Pop().num);
+
+    vm.Reload(new Module(v2.Load("main", null)));
+    Assert.Equal(7, Execute(vm, "test").Stack.Pop().num);
+  }
+
+  [Fact]
+  public async Task TestMutualImportsLink()
+  {
+    var ts = new Types();
+    var vm = new VM(ts, await CompileVersion(ts,
+      "import \"main\"\n func int a(int n) { return n == 0 ? 5 : b(n - 1) }",
+      "import \"lib\"\n func int b(int n) { return a(n) + 1 }\n func int test() { return a(2) }"));
+    vm.LoadModule("main");
+    Assert.Equal(7, Execute(vm, "test").Stack.Pop().num);
   }
 }
