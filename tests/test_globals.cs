@@ -459,6 +459,47 @@ public class TestGlobals : BHL_TestBase
       Assert.Equal(103, stack.Pop().num);
       CommonChecks(vm);
     }
+
+    [Fact]
+    public async Task TestCallOnStaticField()
+    {
+      string bar_bhl = @"
+      func dummy() {}
+      class Bar {
+        static IntStruct s
+      }
+      ";
+
+      string test_bhl = @"
+      import ""bar""
+      class Foo {
+        int a
+        static int b
+        static IntStruct s
+      }
+
+      func int,int test() {
+        Foo.s = {n: 1}
+        Bar.s = {n: 10}
+        Foo.s.Add(1)
+        Bar.s.Add(2)
+        return Foo.s.n, Bar.s.n
+      }
+      ";
+
+      var vm = await MakeVM(new Dictionary<string, string>()
+        {
+          {"test.bhl", test_bhl},
+          {"bar.bhl", bar_bhl},
+        },
+        BindIntStructEncoded
+      );
+      vm.LoadModule("test");
+      var stack = Execute(vm, "test").Stack;
+      Assert.Equal(2, stack.Pop().num);
+      Assert.Equal(12, stack.Pop().num);
+      CommonChecks(vm);
+    }
   }
 
   public class TestSetGlobalFromOutside : BHL_TestBase

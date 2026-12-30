@@ -1647,9 +1647,10 @@ public class ModuleCompiler : AST_Visitor
       }
       else if(mfunc is FuncSymbolNative)
       {
-        if(ast.ctx_var != null && !(ast.ctx_var is FieldSymbol)/*supporting only non nested local calls*/)
+        //a static field of a script class is stored as a global var
+        bool is_gvar = ast.ctx_var?.scope is Namespace || (ast.ctx_var?.scope is ClassSymbolScript && ast.ctx_var.IsStatic());
+        if(is_gvar || (ast.ctx_var != null && !(ast.ctx_var is FieldSymbol))/*supporting only non nested local calls*/)
         {
-          bool is_gvar = ast.ctx_var.scope is Namespace;
           Emit(
             is_gvar ? Opcodes.CallGVarMethodNative : Opcodes.CallVarMethodNative,
             new int[] {is_gvar ? interim.gvar_index.IndexOf(ast.ctx_var) : ast.ctx_var.scope_idx, ast.symb_idx, (int)ast.cargs_bits},

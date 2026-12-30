@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - A native method called on a global variable got another variable as `self` (`exec.GetSelfRef()`), so a change
   it made to a struct-like value was lost. With more than 127 symbols before the variable it didn't compile
+- A change made to a struct-like value by its native method was lost if called on a static field of a script class
 
 ## [3.0.0-beta68]
 
