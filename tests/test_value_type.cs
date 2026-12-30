@@ -574,4 +574,80 @@ public class TestValueType : BHL_TestBase
     Assert.Equal(110, Execute(vm, "test").Stack.Pop().num);
     CommonChecks(vm);
   }
+
+  static void BindMarkedIntStruct(Types ts)
+  {
+    BindIntStructEncoded(ts);
+    ((ClassSymbolNative)ts.ns.Resolve("IntStruct")).is_value_type = true;
+  }
+
+  const string LostWriteDecls = @"
+    class Master
+    {
+      IntStruct s
+      static IntStruct st
+      func SetThis() { %THIS% }
+    }
+    class Outer
+    {
+      Master m
+    }
+    IntStruct g
+    func IntStruct make() { return new IntStruct }
+    func set(ref IntStruct r) { r.n = 10 }
+  ";
+
+  [Theory]
+  [InlineData("m.s.n = 10")]
+  [InlineData("m.s.n += 10")]
+  [InlineData("m.s.n++")]
+  [InlineData("o.m.s.n = 10")]
+  [InlineData("a[0].n = 10")]
+  [InlineData("(m.s).n = 10")]
+  [InlineData("make().n = 10")]
+  public void TestWriteToAFieldOfAValueTypeCopyIsAnError(string stmt)
+  {
+    AssertError<Exception>(
+      () => Compile(LostWriteDecls.Replace("%THIS%", "") + @"
+      func test() {
+        Master m = {}
+        Outer o = {m: {}}
+        []IntStruct a = [{n: 1}]
+        " + stmt + @"
+      }", BindMarkedIntStruct),
+      "'IntStruct' is a value type, the change of its copy would be lost"
+    );
+  }
+
+  [Fact]
+  public void TestWriteToAFieldOfAValueTypeCopyViaThisIsAnError()
+  {
+    AssertError<Exception>(
+      () => Compile(LostWriteDecls.Replace("%THIS%", "this.s.n = 10"), BindMarkedIntStruct),
+      "'IntStruct' is a value type, the change of its copy would be lost"
+    );
+  }
+
+  [Theory]
+  [InlineData("v.n = 10\n return v.n")]
+  [InlineData("v.n += 9\n return v.n")]
+  [InlineData("(v).n = 10\n return v.n")]
+  [InlineData("((v)).n = 10\n return v.n")]
+  [InlineData("g.n = 10\n return g.n")]
+  [InlineData("Master.st.n = 10\n return Master.st.n")]
+  [InlineData("set(ref v)\n return v.n")]
+  [InlineData("func() { v.n = 10 }()\n return v.n")]
+  [InlineData("m.s = {n: 10}\n return m.s.n")]
+  [InlineData("v.n = 10\n m.s = v\n return m.s.n")]
+  public void TestWriteToAFieldOfAValueTypeVariable(string body)
+  {
+    var vm = MakeVM(LostWriteDecls.Replace("%THIS%", "") + @"
+      func int test() {
+        Master m = {}
+        IntStruct v = {n: 1}
+        " + body + @"
+      }", BindMarkedIntStruct);
+    Assert.Equal(10, Execute(vm, "test").Stack.Pop().num);
+    CommonChecks(vm);
+  }
 }

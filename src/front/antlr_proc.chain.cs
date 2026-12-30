@@ -24,6 +24,7 @@ public partial class ANTLR_Processor
     IType         _curr_type;
     Symbol        _curr_symb;
     int           _offset;
+    bool          _paren_is_var;
 
     internal IType CurrType => _curr_type;
 
@@ -39,6 +40,7 @@ public partial class ANTLR_Processor
       _offset   = 0;
       _scope    = rootScope ?? (chain.IsGlobalNs ? proc.ns : proc.curr_scope);
       _narrowed = false;
+      _paren_is_var = false;
     }
 
     // Minimal constructor for processing only chain items (lambda-tail case).
@@ -54,6 +56,7 @@ public partial class ANTLR_Processor
       _offset   = 0;
       _scope    = proc.curr_scope;
       _narrowed = false;
+      _paren_is_var = false;
     }
 
     internal bool Walk(ref IType type)
@@ -61,7 +64,10 @@ public partial class ANTLR_Processor
       if(_chain.paren_exp_ctx != null)
       {
         if(_proc.TryVisit(_chain.paren_exp_ctx))
+        {
           _curr_type = _proc.Annotate(_chain.paren_exp_ctx).eval_type;
+          _paren_is_var = IsStoredVar(_proc.PeekAST());
+        }
       }
 
       _curr_name = _chain.name_ctx?.NAME();
@@ -380,6 +386,14 @@ public partial class ANTLR_Processor
       return true;
     }
 
+    //whether the last value is a variable itself and not a copy: of a field, an item, a result
+    static bool IsStoredVar(AST_Tree ast)
+    {
+      return ast.children.Count > 0 &&
+             ast.children[ast.children.Count - 1] is AST_VarRead { symbol: VariableSymbol vs } &&
+             (vs is not FieldSymbol || (vs.IsStatic() && vs.scope is ClassSymbolScript));
+    }
+
     void WalkItem(
       bhlParser.CallArgsContext cargs,
       bhlParser.ArrAccessContext arracc,
@@ -478,6 +492,11 @@ public partial class ANTLR_Processor
               _proc.AddError(_curr_name, "attributes not supported by interfaces");
               return;
             }
+
+            if(is_write && fld_symb != null && Types.IsValueType(_curr_type) &&
+               !(_proc.PeekAST().children.Count == 0 ? _paren_is_var : IsStoredVar(_proc.PeekAST())))
+              _proc.AddError(_curr_name, $"'{_curr_type.GetName()}' is a value type, the change of its copy would be lost: " +
+                "copy it to a variable, change that and assign it back");
 
             bool pass_as_ref = _proc.PeekCallByRef();
             if(!var_symb._is_ref && pass_as_ref)

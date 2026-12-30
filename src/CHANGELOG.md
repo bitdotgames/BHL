@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   functions it uses, finds them once when it's set up and calls them by an index in that list: a function
   of an imported native module costs the same as a global one
 - A module using a native function at an index the bindings don't have fails to load, not at the call
+- Writing to a field of a value type (`ClassSymbolNative.is_value_type`) which is itself a field, an array item
+  or a result of a call is a compile error: `unit.pos.x = 1` changed a copy, silently. Assign it back instead:
+  `var pos = unit.pos`, `pos.x = 1`, `unit.pos = pos`
 
 ### Fixed
 - A native method called on a global variable got another variable as `self` (`exec.GetSelfRef()`), so a change
