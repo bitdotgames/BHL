@@ -1060,7 +1060,7 @@ public partial class ANTLR_Processor
       }
 
       var func_symb = new FuncSymbolScript(
-        null,
+        Annotate(fd),
         sig,
         fd.NAME().GetText()
       );
