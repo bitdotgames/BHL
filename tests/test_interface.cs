@@ -1266,4 +1266,45 @@ public class TestInterface : BHL_TestBase
     Assert.Equal(4, Execute(vm, "test").Stack.Pop().num);
     CommonChecks(vm);
   }
+
+  [Fact]
+  public async System.Threading.Tasks.Task TestInheritedInterfaceFromAnotherModule()
+  {
+    var files = MakeFiles(new System.Collections.Generic.Dictionary<string, string>()
+    {
+      { "main.bhl", @"
+      import ""units""
+      class C : B {
+        func int F() { return 1 }
+        func int G() { return 2 }
+      }
+      func int test() {
+        var c = new C
+        return f(c) + g(c)
+      }
+      " },
+      { "units.bhl", @"
+      interface A {
+        func int F()
+      }
+      interface B : A {
+        func int G()
+      }
+      func int f(A a) { return a.F() }
+      func int g(B b) { return f(b) + b.G() }
+      " }
+    });
+
+    for(int i = 0; i < 2; ++i)
+    {
+      var exec = new CompilationExecutor();
+      var vm = await MakeVM(files, use_cache: true, executor: exec);
+      vm.LoadModule("main");
+      Assert.Equal(4, Execute(vm, "test").Stack.Pop().num);
+      CommonChecks(vm);
+      Assert.Equal(i, exec.cache_hits);
+      System.IO.File.AppendAllText(files[0], "\nfunc foo() {}\n");
+      System.IO.File.SetLastWriteTimeUtc(files[0], System.DateTime.UtcNow.AddSeconds(1));
+    }
+  }
 }
