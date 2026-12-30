@@ -285,4 +285,23 @@ public class TestStrings : BHL_TestBase
     AssertEqual(res, "36");
     CommonChecks(vm);
   }
+
+  [Theory]
+  [InlineData("(s == \"x\" ? 1 : 0)")]
+  [InlineData("(s + \"x\").Count - 1")]
+  [InlineData("(s == \"x\" ? 1 : 0) + (same(\"q\", \"q\") ? 1 : 0) - 1")]
+  [InlineData("7 * (3 + 2) - 35 + strs.IndexOf(\"b\")")]
+  public void TestEqualityIgnoresLeftoversOnTheStack(string exp)
+  {
+    var vm = MakeVM(@"
+    func bool same(any a, any b) { return a == b }
+    func int test() {
+      string s = ""x""
+      []string strs = [""a"", ""b""]
+      return " + exp + @" + (same(1, 1) ? 1 : 0)
+    }
+    ");
+    Assert.Equal(2, Execute(vm, "test").Stack.Pop().num);
+    CommonChecks(vm);
+  }
 }

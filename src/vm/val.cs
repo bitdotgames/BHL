@@ -266,6 +266,12 @@ public struct Val
   [MethodImpl(MethodImplOptions.AggressiveInlining)]
   public bool IsDataEqual(ref Val o)
   {
+    //NOTE: opcodes set only the part of a stack slot their type uses, the rest is of its previous value
+    if(type == Types.String && o.type == Types.String)
+      return (string)obj == (string)o.obj;
+    if(Types.IsScalar(type) && Types.IsScalar(o.type))
+      return num == o.num;
+
     bool res =
         num == o.num &&
         _num2 == o._num2 &&
