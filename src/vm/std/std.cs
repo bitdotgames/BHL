@@ -77,6 +77,22 @@ public static partial class std
       std.Define(fn);
     }
 
+    {
+      var T = new TypeParamType("T", 0, TypeParamType.COMPARABLE);
+      var fn = new FuncSymbolNative(new Origin(), "Sort", new[] { T }, Types.Void,
+        (VM.ExecState exec, FuncArgsInfo args_info) =>
+        {
+          var arr = exec.stack.Pop();
+          exec.stack.Pop();
+          ((ArrayTypeSymbol)arr.type).ArrSortNums(arr);
+          arr._refc?.Release();
+          return null;
+        },
+        new FuncArgSymbol("arr", ts.TArr(new ProxyType(T)))
+      );
+      std.Define(fn);
+    }
+
     return m;
   }
 

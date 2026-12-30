@@ -691,6 +691,35 @@ public class FuncSymbolNative : FuncSymbol
     }
   }
 
+  //NOTE: a generic one, its first argument on the stack is TupleType with the actual types
+  public FuncSymbolNative(
+    Origin origin,
+    string name,
+    TypeParamType[] type_params,
+    ProxyType ret_type,
+    Cb cb,
+    params FuncArgSymbol[] args
+  )
+    : this(origin, name, ret_type, cb, AddTypesArg(type_params, args))
+  {
+  }
+
+  static FuncArgSymbol[] AddTypesArg(TypeParamType[] type_params, FuncArgSymbol[] args)
+  {
+    var tuple = new TupleType();
+    foreach(var tp in type_params)
+    {
+      if(tp.Constraint == TypeParamType.NEW)
+        throw new Exception("'" + tp + " : new' is not supported for native functions");
+      tuple.Add(new ProxyType(tp));
+    }
+
+    var res = new FuncArgSymbol[args.Length + 1];
+    res[0] = new FuncArgSymbol(Generics.TYPES_ARG, new ProxyType(tuple));
+    args.CopyTo(res, 1);
+    return res;
+  }
+
   public override int GetDefaultArgsNum()
   {
     return default_args_num;

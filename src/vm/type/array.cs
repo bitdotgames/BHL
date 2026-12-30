@@ -207,6 +207,29 @@ public abstract class ArrayTypeSymbol : ClassSymbol
   public abstract int ArrIndexOf(Val arr, Val val);
   public abstract void ArrClear(Val arr);
   public abstract void ArrInsert(Val arr, int idx, Val val);
+
+  [ThreadStatic] static double[] sort_nums;
+
+  //NOTE: items are numbers, so sorting raw doubles is enough and it doesn't move Vals around
+  public void ArrSortNums(Val arr)
+  {
+    int count = ArrCount(arr);
+    if(sort_nums == null || sort_nums.Length < count)
+      sort_nums = new double[Math.Max(count, 64)];
+
+    for(int i = 0; i < count; ++i)
+      sort_nums[i] = ArrGetAt(arr, i).num;
+
+    Array.Sort(sort_nums, 0, count);
+
+    var item = item_type.Get();
+    for(int i = 0; i < count; ++i)
+    {
+      Val val = sort_nums[i];
+      val.type = item;
+      ArrSetAt(arr, i, val);
+    }
+  }
 }
 
 //NOTE: operates on IList<Val> (e.g ValList)

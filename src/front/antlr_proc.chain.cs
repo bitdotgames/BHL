@@ -535,7 +535,7 @@ public partial class ANTLR_Processor
           }
           else if(func_symb != null)
           {
-            if(func_symb is FuncSymbolScript && !(func_symb.scope is ClassSymbol) && Generics.HasTypeParams(func_symb.signature))
+            if(Generics.IsGeneric(func_symb))
             {
               _proc.AddError(_curr_name, $"generic function '{nameText}' can only be called");
               return;

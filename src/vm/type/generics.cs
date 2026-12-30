@@ -6,6 +6,19 @@ namespace bhl
 
 public static class Generics
 {
+  //NOTE: a function gets a hidden argument for every 'T : new', it's 'func T()' creating an instance.
+  //      The space makes it impossible to use the name in a script
+  const string FACTORY_PREFIX = "new ";
+
+  //NOTE: a generic function gets its type arguments as the first hidden argument, it's a TupleType
+  public const string TYPES_ARG = FACTORY_PREFIX + "<>";
+
+  //NOTE: having T in the signature isn't enough: Add(T) of []T has T of the code it's called in
+  public static bool IsGeneric(FuncSymbol func)
+  {
+    return func.TryGetArg(0)?.name == TYPES_ARG;
+  }
+
   public static bool HasTypeParams(IType type)
   {
     return AnyTypeParam(type, _ => true);
@@ -178,13 +191,6 @@ public static class Generics
         return true;
     }
   }
-
-  //NOTE: a function gets a hidden argument for every 'T : new', it's 'func T()' creating an instance.
-  //      The space makes it impossible to use the name in a script
-  const string FACTORY_PREFIX = "new ";
-
-  //NOTE: a generic function gets its type arguments as the first hidden argument, it's a TupleType
-  public const string TYPES_ARG = FACTORY_PREFIX + "<>";
 
   public static string FactoryName(TypeParamType tp)
   {

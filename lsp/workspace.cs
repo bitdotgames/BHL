@@ -992,7 +992,7 @@ public class Workspace
     string name = func_sym.name == ClassSymbol.CTOR_NAME && func_sym.scope is ClassSymbol
       ? func_sym.signature.return_type.ToString()
       : func_sym.signature.return_type + " " + func_sym.name;
-    if(func_sym is FuncSymbolScript && !(func_sym.scope is ClassSymbol))
+    if(Generics.IsGeneric(func_sym))
       name += DescribeTypeParams(Generics.GetTypeParams(func_sym.signature));
 
     return ($"{coro}func {name}({string.Join(",", param_labels)})", param_labels);
@@ -1515,7 +1515,7 @@ public class Workspace
   // completion details — that's noise in a hover tooltip for a symbol already in view.
   public static string DescribeSymbolKind(Symbol sym)
   {
-    if(sym is FuncSymbolScript fs && Generics.HasTypeParams(fs.signature))
+    if(sym is FuncSymbol fs && ((fs is FuncSymbolScript && Generics.HasTypeParams(fs.signature)) || Generics.IsGeneric(fs)))
       return DescribeFunc(fs).label;
 
     // Strip any existing "[native] " prefix from ToString() — completion details re-append it.

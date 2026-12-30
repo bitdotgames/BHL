@@ -744,9 +744,9 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
       }
     }
 
-    //NOTE: only a script function is generic: a method of []T has T of the function it's called in
+    //NOTE: a method of a generic class has T of the class
     int hidden_num = 0;
-    if(func_symb is FuncSymbolScript && Generics.HasTypeParams(func_symb.signature))
+    if((func_symb is FuncSymbolScript && Generics.HasTypeParams(func_symb.signature)) || Generics.IsGeneric(func_symb))
     {
       call.type_args ??= new Dictionary<string, IType>();
       while(hidden_num < total_args_num && Generics.IsHiddenArg(norm_cargs[hidden_num].orig))
