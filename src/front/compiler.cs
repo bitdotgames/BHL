@@ -850,6 +850,24 @@ public class ModuleCompiler : AST_Visitor
     );
     DeclareOpcode(
       new Definition(
+        Opcodes.TypeCastGeneric,
+        3 /*type idx*/
+      )
+    );
+    DeclareOpcode(
+      new Definition(
+        Opcodes.TypeAsGeneric,
+        3 /*type idx*/
+      )
+    );
+    DeclareOpcode(
+      new Definition(
+        Opcodes.TypeIsGeneric,
+        3 /*type idx*/
+      )
+    );
+    DeclareOpcode(
+      new Definition(
         Opcodes.SetType,
         3 /*type idx*/, 1 /*offset from the stack top*/
       )
@@ -1378,7 +1396,10 @@ public class ModuleCompiler : AST_Visitor
     if(CastCanBeOmitted(ast.type, ast.hint_exp_type))
       return;
 
-    Emit(Opcodes.TypeCast, new int[] { AddTypeRef(ast.type), ast.force_type ? 1 : 0 }, ast.line_num);
+    if(ast.self != null)
+      EmitGeneric(Opcodes.TypeCastGeneric, ast.type, ast.self, ast.line_num);
+    else
+      Emit(Opcodes.TypeCast, new int[] { AddTypeRef(ast.type), ast.force_type ? 1 : 0 }, ast.line_num);
   }
 
   static bool CastCanBeOmitted(IType cast_type, IType exp_type)
@@ -1396,13 +1417,19 @@ public class ModuleCompiler : AST_Visitor
   public override void DoVisit(AST_TypeAs ast)
   {
     VisitChildren(ast);
-    Emit(Opcodes.TypeAs, new int[] { AddTypeRef(ast.type), ast.force_type ? 1 : 0 }, ast.line_num);
+    if(ast.self != null)
+      EmitGeneric(Opcodes.TypeAsGeneric, ast.type, ast.self, ast.line_num);
+    else
+      Emit(Opcodes.TypeAs, new int[] { AddTypeRef(ast.type), ast.force_type ? 1 : 0 }, ast.line_num);
   }
 
   public override void DoVisit(AST_TypeIs ast)
   {
     VisitChildren(ast);
-    Emit(Opcodes.TypeIs, new int[] { AddTypeRef(ast.type) }, ast.line_num);
+    if(ast.self != null)
+      EmitGeneric(Opcodes.TypeIsGeneric, ast.type, ast.self, ast.line_num);
+    else
+      Emit(Opcodes.TypeIs, new int[] { AddTypeRef(ast.type) }, ast.line_num);
   }
 
   public override void DoVisit(AST_Typeof ast)

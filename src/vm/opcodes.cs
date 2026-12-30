@@ -123,9 +123,12 @@ public enum Opcodes
   SetType               = 91,
   NewGeneric            = 92,
   TypeofGeneric         = 93,
+  TypeCastGeneric       = 94,
+  TypeAsGeneric         = 95,
+  TypeIsGeneric         = 96,
 
 
-  MAX                   = 94
+  MAX                   = 97
 }
 
 }

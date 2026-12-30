@@ -385,7 +385,6 @@ public class TestGenericClasses : BHL_TestBase
   [InlineData("class A<T, T> {}", "already defined type parameter 'T'")]
   [InlineData("class A<T : Foo> {}", "unknown constraint 'Foo'")]
   [InlineData("class A<T> { func T foo() { return new T } }", "can't create an instance of type parameter 'T'")]
-  [InlineData("class A<T> { func bool foo(any a) { return a is A<T> } }", "a type parameter is unknown in the runtime")]
   [InlineData("class A<T> { func bool foo(T a, T b) { return a > b } }", "operator '>' cannot be applied")]
   [InlineData("class A<T : comparable> {}\n class B<T> { A<T> a }", "type 'T' doesn't satisfy 'T : comparable' of 'A'")]
   [InlineData("interface IFoo { func int foo() }\n class A<T> : IFoo {}", "doesn't implement interface 'IFoo'")]
@@ -525,6 +524,10 @@ public class TestGenericClasses : BHL_TestBase
         return res.Add(v)
       }
 
+      func bool is_bag<T : INamed>(any a, T like) {
+        return a is Bag<T> && like is T && typeof(Bag<T>) == typeof(Bag<Item>)
+      }
+
       class Box<T : new> {
         T val
         func T Fill() {
@@ -534,6 +537,122 @@ public class TestGenericClasses : BHL_TestBase
       }
     }
     ";
+
+  const string Checks = @"
+    interface IUnit { func string Name() }
+    class Unit { string name }
+    class Orc : Unit, IUnit { func string Name() { return this.name } }
+    enum Kind { A = 1 B = 2 }
+
+    class Box<K, T> {
+      T val
+      func bool Has(any a) { return a is T }
+      func bool Same(any a) { return a is Box<K, T> }
+      func bool Flipped(any a) { return a is Box<T, K> }
+      func T Cast(any a) { return (T)a }
+      func bool InLambda(any a) {
+        var fn = func bool() { return a is T && !(a is K) }
+        return fn()
+      }
+      func bool Type() { return typeof(T) == typeof(int) }
+    }
+
+    func []T only<T>([]any items) {
+      []T res = []
+      foreach(any it in items) {
+        if(it is T) {
+          res.Add((T)it)
+        }
+      }
+      return res
+    }
+
+    func []T only2<T>([]any items) {
+      []T res = []
+      foreach(any it in items) {
+        if(it is T t) {
+          res.Add(t)
+        }
+      }
+      return res
+    }
+
+    func T cast<T>(any a, T def) { return (T)a }
+    func T as_t<T>(any a, T def) { return a as T }
+    func bool is_t<T>(any a, T def) { return a is T }
+    func bool is_arr<T>(any a, T def) { return a is []T }
+    func bool is_map<T>(any a, T def) { return a is [string]T }
+    func bool is_box<T>(any a, T def) { return a is Box<string, T> }
+    //T is at different positions
+    func bool is_a<T, B>(any a, T t, B b) { return a is T && a is []T == false }
+    func bool is_b<B, T>(any a, B b, T t) { return a is T && a is []T == false }
+    func bool both<A, B>(any a, A x, B y) { return is_b(a, y, x) && is_t(a, x) && !is_a(a, y, x) }
+    func string kind<T>(T v) {
+      if(typeof(T) == typeof(int)) { return ""int"" }
+      if(typeof(T) == typeof([]int)) { return ""ints"" }
+      return ""other""
+    }
+    func bool is_unit<T : IUnit>(IUnit u, T like) { return u is T && ((T)u).Name() == ""o"" }
+
+    func string yes(bool b) { return b ? ""y"" : ""n"" }
+
+    func string test() {
+      Orc orc = {name: ""o""}
+      Unit unit = {name: ""u""}
+      []any mix = [1, orc, ""s"", unit, 2, null]
+    ";
+
+  [Theory]
+  [InlineData("return (string)only<int>(mix).Count + (string)only<Orc>(mix).Count + (string)only<Unit>(mix).Count + (string)only<string>(mix).Count", "2121")]
+  [InlineData("return (string)only2<int>(mix).Count + (string)only2<Orc>(mix).Count + (string)only2<Unit>(mix).Count + (string)only2<string>(mix).Count", "2121")]
+  [InlineData("return (string)only<int>(mix)[1] + only<Unit>(mix)[0].name", "2o")]
+  [InlineData("any a = only<Orc>(mix)\n return yes(a is []Orc)", "y")]
+  [InlineData("return cast(orc, unit).name + (string)cast(1.5, 1) + (string)(int)cast(2, Kind.A)", "o12")]
+  [InlineData("return yes(as_t(unit, orc) == null) + yes(as_t(orc, unit) == null)", "yn")]
+  [InlineData("return yes(is_t(1, 2)) + yes(is_t(\"a\", 2)) + yes(is_t(null, orc)) + yes(is_t(orc, unit)) + yes(is_t(unit, orc))", "ynnyn")]
+  [InlineData("[]int ints = [1]\n return yes(is_arr(ints, 1)) + yes(is_arr(ints, \"a\"))", "yn")]
+  [InlineData("[string]int m = []\n return yes(is_map(m, 1)) + yes(is_map(m, \"a\"))", "yn")]
+  [InlineData("any b = new Box<string, int>\n return yes(is_box(b, 1)) + yes(is_box(b, orc))", "yn")]
+  [InlineData("return yes(is_a(1, 2, \"a\")) + yes(is_b(1, \"a\", 2)) + yes(is_a(1, \"a\", 2)) + yes(is_b(1, 2, \"a\")) + yes(both(1, 2, \"a\"))", "yynny")]
+  [InlineData("[]int ints = [1]\n return kind(1) + kind(ints) + kind(\"a\")", "intintsother")]
+  [InlineData("return yes(is_unit(orc, orc))", "y")]
+  //in a class
+  [InlineData("var b = new Box<string, int>\n return yes(b.Has(1)) + yes(b.Has(\"a\")) + yes(b.InLambda(1)) + yes(b.InLambda(\"a\")) + yes(b.Type())", "ynyny")]
+  [InlineData("var b = new Box<string, int>\n return yes(b.Same(b)) + yes(b.Flipped(b)) + yes(b.Flipped(new Box<int, string>)) + (string)b.Cast(4)", "yny4")]
+  public void TestTypeChecks(string code, string result)
+  {
+    var vm = MakeVM(Checks + code + "\n}");
+    Assert.Equal(result, Execute(vm, "test").Stack.Pop().str);
+    CommonChecks(vm);
+  }
+
+  [Theory]
+  [InlineData("cast(unit, orc)", "can't be cast to 'Orc'")]
+  [InlineData("cast(unit, 1)", "can't be cast to 'int'")]
+  [InlineData("(new Box<int, Orc>).Cast(unit)", "can't be cast to 'Orc'")]
+  public void TestInvalidCast(string code, string error)
+  {
+    var vm = MakeVM(Checks + "var r = " + code + "\n return \"\"\n}");
+    AssertError<Exception>(() => Execute(vm, "test"), error);
+  }
+
+  [Fact]
+  public void TestTypeChecksOfNativeClass()
+  {
+    var ts_fn = new Action<Types>((ts) => { BindColorAlpha(ts); });
+    var vm = MakeVM(@"
+    func T cast<T>(Color c, T def) { return (T)(any)c }
+    func T as_t<T>(Color c, T def) { return c as T }
+    func float test() {
+      Color c = new ColorAlpha
+      ColorAlpha def = null
+      cast(c, def).a = 2
+      return as_t(c, def).a + (as_t(new Color, def) == null ? 10 : 0)
+    }
+    ", ts_fn);
+    Assert.Equal(12, Execute(vm, "test").Stack.Pop().num);
+    CommonChecks(vm);
+  }
 
   static readonly Dictionary<string, string> Files = new Dictionary<string, string>()
   {
@@ -562,6 +681,9 @@ public class TestGenericClasses : BHL_TestBase
         col.INamed named = bag
         any copy = bag.Copy()
         any made = col.bag_of(bag.last)
+        if(!col.is_bag<col.Item>(a, bag.last) || col.is_bag<col.Item>(box, bag.last)) {
+          return false
+        }
         return a is col.Bag<col.Item> &&
           copy is col.Bag<col.Item> &&
           made is col.Bag<col.Item> &&

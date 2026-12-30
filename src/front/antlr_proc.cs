@@ -1196,6 +1196,11 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     return new AST_VarRead(line, symb);
   }
 
+  AST_VarRead ReadTypesKeeperFor(ParserRuleContext ctx, IType type)
+  {
+    return Generics.HasTypeParams(type) ? ReadTypesKeeper(ctx.Start.Line) : null;
+  }
+
   //NOTE: it's an argument of a generic function and a field of a generic class
   AST_Tree ReadFactory(int line, TypeParamType tp)
   {
@@ -1566,12 +1571,6 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
   }
 
   //NOTE: T is 'any' in the runtime, the answer would be wrong
-  void CheckNotErased(bhlParser.TypeContext ctx, ProxyType tp, string what)
-  {
-    if(Generics.HasTypeParams(tp.Get()))
-      AddError(ctx, $"'{tp}' can't be used in {what}: a type parameter is unknown in the runtime");
-  }
-
   static ProxyType MakeArrType(ProxyType item)
   {
     var type = new GenericArrayTypeSymbol(new Origin(), item);
@@ -2025,11 +2024,10 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
 
     var tp = ParseType(ctx.type());
 
-    CheckNotErased(ctx.type(), tp, "'typeof'");
 
     Annotate(ctx).eval_type = Types.Type;
 
-    PeekAST().AddChild(new AST_Typeof(tp.Get()));
+    PeekAST().AddChild(new AST_Typeof(tp.Get()) { self = ReadTypesKeeperFor(ctx, tp.Get()) });
 
     return null;
   }
@@ -2165,12 +2163,11 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
   public override object VisitExpTypeCast(bhlParser.ExpTypeCastContext ctx)
   {
     var tp = ParseType(ctx.type());
-    CheckNotErased(ctx.type(), tp, "a cast");
 
     var cast_type = tp.Get();
     bool force_type = NeedToForceCastType(cast_type);
 
-    var ast = new AST_TypeCast(cast_type, force_type, ctx.Start.Line);
+    var ast = new AST_TypeCast(cast_type, force_type, ctx.Start.Line) { self = ReadTypesKeeperFor(ctx, cast_type) };
     var exp = ctx.exp();
     PushAST(ast);
     bool ok = TryVisit(exp);
@@ -2255,11 +2252,10 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     LSP_AddSemanticToken(ctx.AS(), SemanticToken.Keyword);
 
     var tp = ParseType(ctx.type());
-    CheckNotErased(ctx.type(), tp, "'as'");
     var cast_type = tp.Get();
     bool force_type = NeedToForceCastType(cast_type);
 
-    var ast = new AST_TypeAs(cast_type, force_type, ctx.Start.Line);
+    var ast = new AST_TypeAs(cast_type, force_type, ctx.Start.Line) { self = ReadTypesKeeperFor(ctx, cast_type) };
     var exp = ctx.exp();
     PushAST(ast);
     TryVisit(exp);
@@ -2280,7 +2276,6 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     LSP_AddSemanticToken(ctx.IS(), SemanticToken.Keyword);
 
     var tp = ParseType(ctx.type());
-    CheckNotErased(ctx.type(), tp, "'is'");
     var exp = ctx.exp();
 
     Annotate(ctx).eval_type = Types.Bool;
@@ -2294,7 +2289,7 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
       return null;
     }
 
-    var ast = new AST_TypeIs(tp.Get(), ctx.Start.Line);
+    var ast = new AST_TypeIs(tp.Get(), ctx.Start.Line) { self = ReadTypesKeeperFor(ctx, tp.Get()) };
     PushAST(ast);
     TryVisit(exp);
     PopAST();
@@ -2336,7 +2331,7 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
 
     //NOTE: a var write takes its value from the stack, not from a child, so the cast is a
     //      sibling ahead of it
-    var cast = new AST_TypeAs(type, NeedToForceCastType(type), ctx.Start.Line);
+    var cast = new AST_TypeAs(type, NeedToForceCastType(type), ctx.Start.Line) { self = ReadTypesKeeperFor(ctx, type) };
     PushAST(cast);
     TryVisit(exp);
     PopAST();
@@ -2345,7 +2340,7 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
 
     //NOTE: testing the assigned variable rather than comparing it to null - a failed 'as'
     //      leaves null there, and null is not a Foo
-    var test = new AST_TypeIs(type, ctx.Start.Line);
+    var test = new AST_TypeIs(type, ctx.Start.Line) { self = ReadTypesKeeperFor(ctx, type) };
     test.AddChild(new AST_VarRead(ctx.Start.Line, symb, name));
     res.AddChild(test);
 

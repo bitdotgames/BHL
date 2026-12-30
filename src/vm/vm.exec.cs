@@ -540,6 +540,77 @@ public partial class VM
         throw new Exception("Invalid type cast: type '" + type.GetName() + "' can't be cast to '" + cast_type.GetName() + "'");
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static void Cast(ref Val val, IType cast_type, bool force_type)
+    {
+      if(cast_type == Types.Int)
+      {
+        CheckScalarCast(val, cast_type);
+        val._refc?.Release();
+        val = Val.NewNum((long)val.num);
+      }
+      else if(cast_type == Types.Float)
+      {
+        CheckScalarCast(val, cast_type);
+        val._refc?.Release();
+        val = Val.NewFlt(val.num);
+      }
+      else if(cast_type == Types.Bool)
+      {
+        CheckScalarCast(val, cast_type);
+        val._refc?.Release();
+        val = Val.NewBool(val.num != 0);
+      }
+      else if(cast_type is EnumSymbol)
+      {
+        CheckScalarCast(val, cast_type);
+        if(force_type)
+          val.type = cast_type;
+      }
+      else if(cast_type == Types.String && val.type != Types.String)
+      {
+        CheckScalarCast(val, cast_type);
+        val._refc?.Release();
+        val = Val.NewStr(
+          val.num.ToString(System.Globalization.CultureInfo.InvariantCulture)
+        );
+      }
+      else
+      {
+        //NOTE: extra type check in case cast type is instantiable object (e.g class)
+        if(val.obj != null && cast_type is IInstantiable && !Types.Is(val, cast_type))
+          throw new Exception("Invalid type cast: type '" + val.type + "' can't be cast to '" + cast_type + "'");
+        if(force_type)
+          val.type = cast_type;
+      }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static void CastOrNull(ref Val val, IType as_type, bool force_type)
+    {
+      if(Types.Is(val, as_type))
+      {
+        if(force_type)
+          val.type = as_type;
+      }
+      else
+      {
+        val._refc?.Release();
+        val = Null;
+      }
+    }
+
+    //NOTE: replaces what knows T on top of the stack with the actual type
+    static IType PopOwnType(ExecState exec, ref Frame frame, int type_idx, out bool force_type)
+    {
+      exec.stack.Pop(out var self);
+      var type = Generics.ResolveOwnType(self, frame.type_refs[type_idx]);
+      self._refc?.Release();
+      //the same as in ANTLR_Processor.NeedToForceCastType(..)
+      force_type = type is ClassSymbolNative || type is InterfaceSymbolNative;
+      return type;
+    }
+
     public ExecState(
       int regions_capacity = 32,
       int frames_capacity = 16,
@@ -947,6 +1018,9 @@ public partial class VM
       op_handlers[(int)Opcodes.New] = OpcodeNew;
       op_handlers[(int)Opcodes.NewGeneric] = OpcodeNewGeneric;
       op_handlers[(int)Opcodes.TypeofGeneric] = OpcodeTypeofGeneric;
+      op_handlers[(int)Opcodes.TypeCastGeneric] = OpcodeTypeCastGeneric;
+      op_handlers[(int)Opcodes.TypeAsGeneric] = OpcodeTypeAsGeneric;
+      op_handlers[(int)Opcodes.TypeIsGeneric] = OpcodeTypeIsGeneric;
 
 #else
       //binary ops
@@ -1066,6 +1140,9 @@ public partial class VM
       op_handlers[(int)Opcodes.New] = &OpcodeNew;
       op_handlers[(int)Opcodes.NewGeneric] = &OpcodeNewGeneric;
       op_handlers[(int)Opcodes.TypeofGeneric] = &OpcodeTypeofGeneric;
+      op_handlers[(int)Opcodes.TypeCastGeneric] = &OpcodeTypeCastGeneric;
+      op_handlers[(int)Opcodes.TypeAsGeneric] = &OpcodeTypeAsGeneric;
+      op_handlers[(int)Opcodes.TypeIsGeneric] = &OpcodeTypeIsGeneric;
 
 #endif
 #endif
@@ -2625,46 +2702,7 @@ public partial class VM
 
           ref var val = ref exec.stack.Peek();
 
-          if(cast_type == Types.Int)
-          {
-            CheckScalarCast(val, cast_type);
-            val._refc?.Release();
-            val = Val.NewNum((long)val.num);
-          }
-          else if(cast_type == Types.Float)
-          {
-            CheckScalarCast(val, cast_type);
-            val._refc?.Release();
-            val = Val.NewFlt(val.num);
-          }
-          else if(cast_type == Types.Bool)
-          {
-            CheckScalarCast(val, cast_type);
-            val._refc?.Release();
-            val = Val.NewBool(val.num != 0);
-          }
-          else if(cast_type is EnumSymbol)
-          {
-            CheckScalarCast(val, cast_type);
-            if(force_type)
-              val.type = cast_type;
-          }
-          else if(cast_type == Types.String && val.type != Types.String)
-          {
-            CheckScalarCast(val, cast_type);
-            val._refc?.Release();
-            val = Val.NewStr(
-              val.num.ToString(System.Globalization.CultureInfo.InvariantCulture)
-            );
-          }
-          else
-          {
-            //NOTE: extra type check in case cast type is instantiable object (e.g class)
-            if(val.obj != null && cast_type is IInstantiable && !Types.Is(val, cast_type))
-              throw new Exception("Invalid type cast: type '" + val.type + "' can't be cast to '" + cast_type + "'");
-            if(force_type)
-              val.type = cast_type;
-          }
+          Cast(ref val, cast_type, force_type);
         }
 #if BHL_USE_OPCODE_SWITCH
           break;
@@ -2683,17 +2721,7 @@ public partial class VM
 
           ref var val = ref exec.stack.Peek();
 
-          if(Types.Is(val, as_type))
-          {
-            if(force_type)
-              val.type = as_type;
-          }
-          else
-          {
-            val._refc?.Release();
-            val = Null;
-          }
-
+          CastOrNull(ref val, as_type, force_type);
         }
 #if BHL_USE_OPCODE_SWITCH
           break;
@@ -2747,6 +2775,51 @@ public partial class VM
           var type = Generics.ResolveOwnType(val, frame.type_refs[type_idx]);
           val._refc?.Release();
           val = Val.NewObj(type, Types.Type);
+        }
+#if BHL_USE_OPCODE_SWITCH
+          break;
+#endif
+
+#if BHL_USE_OPCODE_SWITCH
+          case Opcodes.TypeCastGeneric:
+#else
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        unsafe static void OpcodeTypeCastGeneric(VM vm, ExecState exec, ref Region region, ref Frame frame, byte* bytes)
+#endif
+        {
+          var type = PopOwnType(exec, ref frame, (int)Bytecode.Decode24(bytes, ref exec.ip), out var force_type);
+          Cast(ref exec.stack.Peek(), type, force_type);
+        }
+#if BHL_USE_OPCODE_SWITCH
+          break;
+#endif
+
+#if BHL_USE_OPCODE_SWITCH
+          case Opcodes.TypeAsGeneric:
+#else
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        unsafe static void OpcodeTypeAsGeneric(VM vm, ExecState exec, ref Region region, ref Frame frame, byte* bytes)
+#endif
+        {
+          var type = PopOwnType(exec, ref frame, (int)Bytecode.Decode24(bytes, ref exec.ip), out var force_type);
+          CastOrNull(ref exec.stack.Peek(), type, force_type);
+        }
+#if BHL_USE_OPCODE_SWITCH
+          break;
+#endif
+
+#if BHL_USE_OPCODE_SWITCH
+          case Opcodes.TypeIsGeneric:
+#else
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        unsafe static void OpcodeTypeIsGeneric(VM vm, ExecState exec, ref Region region, ref Frame frame, byte* bytes)
+#endif
+        {
+          var type = PopOwnType(exec, ref frame, (int)Bytecode.Decode24(bytes, ref exec.ip), out _);
+          ref var val = ref exec.stack.Peek();
+          var refc = val._refc;
+          val = Types.Is(val, type);
+          refc?.Release();
         }
 #if BHL_USE_OPCODE_SWITCH
           break;

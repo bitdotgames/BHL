@@ -316,6 +316,9 @@ public class AST_TypeCast : AST_Tree
   public IType hint_exp_type;
   public int line_num;
 
+  //reads what knows T if there's one in the type
+  public AST_VarRead self;
+
   public AST_TypeCast(IType type, bool force_type, int line_num)
   {
     this.type = type;
@@ -332,6 +335,9 @@ public class AST_TypeAs : AST_Tree
   public bool force_type;
   public int line_num;
 
+  //reads what knows T if there's one in the type
+  public AST_VarRead self;
+
   public AST_TypeAs(IType type, bool force_type, int line_num)
   {
     this.type = type;
@@ -346,6 +352,9 @@ public class AST_TypeIs : AST_Tree
 
   public IType type;
   public int line_num;
+
+  //reads what knows T if there's one in the type
+  public AST_VarRead self;
 
   public AST_TypeIs(IType type, int line_num)
   {
