@@ -19,8 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are gone: remove them
 - `VM.RelinkImports` finds a function at another index too, and leaves the old one if the function is gone or
   has another number of arguments, defaults or returned values. It used to call whatever was at the old index
-- Modules may be reloaded in any order: a function the loaded import doesn't have yet is linked by
-  `VM.RelinkImports` once the import is reloaded, calling it before that is an error
+- A module may be reloaded before the import which has a function new to it: the function is linked by
+  `VM.RelinkImports` once the import is reloaded, calling it before that is an error. An import with a changed
+  class, interface or enum still goes first, see `ReloadReport.stale_importers`
 - Writing to a field of a value type (`ClassSymbolNative.is_value_type`) which is itself a field, an array item
   or a result of a call is a compile error: `unit.pos.x = 1` changed a copy, silently. Assign it back instead:
   `var pos = unit.pos`, `pos.x = 1`, `unit.pos = pos`
