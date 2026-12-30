@@ -162,6 +162,120 @@ public class TestGenerics : BHL_TestBase
     CommonChecks(vm);
   }
 
+  const string Constrained = @"
+    func sort<T : comparable>([]T arr) {
+      sort(arr, func bool(T a, T b) { return a < b })
+    }
+
+    func T max<T : comparable>(T a, T b) {
+      return a > b ? a : b
+    }
+
+    func []T make<T : new>([]T like, int num = 2) {
+      []T res = []
+      for(int i = 0; i < num; i++) {
+        res.Add(new T)
+      }
+      return res
+    }
+
+    func []K make_nested<T, K : new>([]K like, T unused) {
+      var fn = func []K() {
+        K one = new K
+        []K res = make(num: 3, like: like)
+        res.Add(one)
+        return res
+      }
+      return fn()
+    }
+    ";
+
+  const string UseConstrained = @"
+    class Named {
+      string name
+      func Named(string name = ""none"") {
+        this.name = name
+      }
+    }
+
+    class Plain {
+      int n
+    }
+
+    func string sorted() {
+      []int ints = [5, 3, 9, 1]
+      sort(ints)
+      []float floats = [2.5, 0.5]
+      sort(floats)
+      []string strs = [""b"", ""a""]
+      sort(strs, func bool(string a, string b) { return a == ""a"" })
+      return (string)ints[0] + (string)ints[3] + "":"" + (string)floats[0] + strs[0] + (string)max(3, 7)
+    }
+
+    func string made() {
+      []Named named = []
+      []Plain plain = []
+      []Color colors = []
+      []Named res = make(named, 1)
+      []Named nested = make_nested(named, 1)
+      Plain p = make(plain)[1]
+      p.n = 5
+      return res[0].name + nested[3].name + (string)nested.Count + (string)p.n + (string)make(plain)[1].n + (string)make(colors).Count
+    }
+    ";
+
+  void CheckConstrained(VM vm)
+  {
+    Assert.Equal("19:0.5a7", Execute(vm, "sorted").Stack.Pop().str);
+    Assert.Equal("nonenone4502", Execute(vm, "made").Stack.Pop().str);
+    CommonChecks(vm);
+  }
+
+  [Fact]
+  public void TestConstraints()
+  {
+    CheckConstrained(MakeVM(Sort + Constrained + UseConstrained, (ts) => BindColor(ts)));
+  }
+
+  [Fact]
+  public async Task TestConstraintsFromAnotherModule()
+  {
+    var files = MakeFiles(new Dictionary<string, string>()
+    {
+      { "algo.bhl", Sort + Constrained },
+      { "main.bhl", "import \"algo\"\n" + UseConstrained }
+    });
+
+    for(int i = 0; i < 2; ++i)
+    {
+      var exec = new CompilationExecutor();
+      var vm = await MakeVM(files, (ts) => BindColor(ts), use_cache: true, executor: exec);
+      vm.LoadModule("main");
+      CheckConstrained(vm);
+      System.IO.File.AppendAllText(files[1], "\nfunc foo() {}\n");
+      System.IO.File.SetLastWriteTimeUtc(files[1], DateTime.UtcNow.AddSeconds(1));
+      Assert.Equal(i, exec.cache_hits);
+    }
+  }
+
+  [Theory]
+  [InlineData("[]string a = []\n sort(a)", "type 'string' doesn't satisfy 'T : comparable' of 'sort'")]
+  [InlineData("[]int a = []\n make(a)", "type 'int' doesn't satisfy 'T : new' of 'make'")]
+  [InlineData("[]Arg a = []\n make(a)", "type 'Arg' has no constructor without arguments")]
+  [InlineData("[]Arg a = []\n make(a, 1, 2)", "there is no argument 3, total arguments 2")]
+  [InlineData("make()", "missing argument 'like'")]
+  public void TestConstraintErrors(string code, string error)
+  {
+    AssertError<Exception>(() => Compile(@"
+    class Arg {
+      func Arg(int a) { }
+    }
+    func []T make<T : new>([]T like, int num = 2) { return like }
+    func sort<T : comparable>([]T arr) { }
+    func test() {
+" + code + "\n}"), error);
+  }
+
   [Fact]
   public void TestTypeParamIsAnyInTheCode()
   {
@@ -195,7 +309,13 @@ public class TestGenerics : BHL_TestBase
   [InlineData("func T f<T>(T a) { return a + a }", "operator '+' cannot be applied")]
   [InlineData("func T f<T>(T a) { return null }", "incompatible types: 'T' and 'null'")]
   [InlineData("func T f<T>(T a) { return 1 }", "incompatible types: 'T' and 'int'")]
-  [InlineData("func T f<T>(T a) { return new T }", "can't create an instance of type parameter 'T'")]
+  [InlineData("func T f<T>(T a) { return new T }", "declare it as 'T : new'")]
+  [InlineData("func bool f<T>(T a, T b) { return f2(a, b) }\n func bool f2<T : comparable>(T a, T b) { return a < b }", "type 'T' doesn't satisfy 'T : comparable' of 'f2'")]
+  [InlineData("func T f<T>(T a) { return f2(a) }\n func T f2<T : new>(T a) { return new T }", "type 'T' doesn't satisfy 'T : new' of 'f2'")]
+  [InlineData("func bool f<T : comparable>(T a) { return a > 1 }", "operator '>' cannot be applied")]
+  [InlineData("func T f<T : comparable>(T a) { return a + a }", "operator '+' cannot be applied")]
+  [InlineData("func f<T : foo>(T a) { }", "unknown constraint 'foo'")]
+  [InlineData("func T f<T : new>(T a) { return new T(1) }", "'new T' takes no arguments")]
   [InlineData("func T f<T>(T a) {\n T b\n return b\n }", "must be initialized")]
   [InlineData("func bool f<T>(T a) { return a is T }", "can't be used in 'is'")]
   [InlineData("func T f<T>(T a, any b) { return (T)b }", "can't be used in a cast")]

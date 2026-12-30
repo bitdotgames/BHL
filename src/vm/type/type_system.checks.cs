@@ -165,6 +165,9 @@ public partial class Types : INamedResolver, IProxyTypeCache
 
   public IType CheckRelationalBinOp(AnnotatedParseTree lhs, AnnotatedParseTree rhs, string op, CompileErrors errors)
   {
+    if(lhs.eval_type is TypeParamType tp && tp.Constraint == TypeParamType.COMPARABLE && tp.Equals(rhs.eval_type))
+      return Bool;
+
     if(!IsNumeric(lhs.eval_type))
     {
       errors.Add(new ParseError(lhs,

@@ -235,7 +235,11 @@ funcDecl
   ;
 
 typeParams
-  : LT NAME (COMMA NAME)* GT
+  : LT typeParam (COMMA typeParam)* GT
+  ;
+
+typeParam
+  : NAME (COLON (NAME | NEW))?
   ;
 
 funcType

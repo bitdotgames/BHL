@@ -655,6 +655,31 @@ public partial class ANTLR_Processor
     type_params = null;
 
     CheckTypeParamsAreInferable(pass);
+
+    if(pass.type_params != null)
+      pass.func_symb.signature.arg_types.InsertRange(0, MakeFactoryTypes(pass).ConvertAll(f => f.type));
+  }
+
+  static List<(TypeParamType param, ProxyType type)> MakeFactoryTypes(ParserPass pass)
+  {
+    var res = new List<(TypeParamType, ProxyType)>();
+    foreach(var tp in pass.type_params.Values)
+      if(tp.Get() is TypeParamType param && param.Constraint == TypeParamType.NEW)
+        res.Add((param, new ProxyType(new FuncSignature(0, tp))));
+    return res;
+  }
+
+  void DeclareFactoryArgs(ParserPass pass)
+  {
+    if(pass.type_params == null)
+      return;
+
+    foreach(var (param, type) in MakeFactoryTypes(pass))
+    {
+      var arg = new FuncArgSymbol(new Origin(), Generics.FactoryName(param), type);
+      pass.func_symb.Define(arg);
+      pass.func_ast.fparams().AddChild(new AST_VarDecl(arg, pass.func_ctx.Start.Line));
+    }
   }
 
   void ParseTypeParams(ParserPass pass)
@@ -664,10 +689,23 @@ public partial class ANTLR_Processor
       return;
 
     pass.type_params = new Dictionary<string, ProxyType>();
-    foreach(var name in ctx.NAME())
+    foreach(var tp in ctx.typeParam())
     {
+      var name = tp.NAME(0);
+      if(name == null)
+        continue;
       LSP_AddSemanticToken(name, SemanticToken.Type);
-      if(!pass.type_params.TryAdd(name.GetText(), new ProxyType(new TypeParamType(name.GetText()))))
+      LSP_AddSemanticToken(tp.NEW(), SemanticToken.Keyword);
+
+      var constraint = (tp.NEW() ?? tp.NAME(1))?.GetText() ?? "";
+      if(tp.NAME(1) != null)
+      {
+        LSP_AddSemanticToken(tp.NAME(1), SemanticToken.Keyword);
+        if(constraint != TypeParamType.COMPARABLE)
+          AddError(tp.NAME(1), $"unknown constraint '{constraint}', expected '{TypeParamType.COMPARABLE}' or '{TypeParamType.NEW}'");
+      }
+
+      if(!pass.type_params.TryAdd(name.GetText(), new ProxyType(new TypeParamType(name.GetText(), constraint))))
         AddError(name, $"already defined type parameter '{name.GetText()}'");
     }
   }
@@ -678,8 +716,11 @@ public partial class ANTLR_Processor
       return;
 
     var fparams = pass.func_ctx.funcParams()?.funcParamDeclare();
-    foreach(var name in pass.func_ctx.typeParams().NAME())
+    foreach(var type_param in pass.func_ctx.typeParams().typeParam())
     {
+      var name = type_param.NAME(0);
+      if(name == null)
+        continue;
       bool found = false;
       for(int i = 0; i < fparams?.Length; ++i)
         found |= fparams[i].assignExp() == null && fparams[i].VARIADIC() == null &&
@@ -951,6 +992,8 @@ public partial class ANTLR_Processor
     //NOTE: in this phase every signature of the previous one is parsed, so a name carrying
     //      several of them can finally be told from a redefinition
     CheckSignatureIsFree(pass.func_symb, pass.func_ctx.NAME());
+
+    DeclareFactoryArgs(pass);
 
     type_params = pass.type_params;
     ParseFuncParams(pass.func_ctx, pass.func_ast);

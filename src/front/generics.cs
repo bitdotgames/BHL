@@ -89,6 +89,37 @@ public static class Generics
     }
   }
 
+  public static bool Satisfies(IType type, string constraint)
+  {
+    if(type is TypeParamType tp)
+      return constraint == "" || tp.Constraint == constraint;
+
+    switch(constraint)
+    {
+      //NOTE: these are the ones the relational opcodes work for
+      case TypeParamType.COMPARABLE:
+        return Types.IsNumeric(type);
+      case TypeParamType.NEW:
+        return type is ClassSymbol && type != Types.Any && !(type is ClassSymbolNative cn && cn.creator == null);
+      default:
+        return true;
+    }
+  }
+
+  //NOTE: a function gets a hidden argument for every 'T : new', it's 'func T()' creating an instance.
+  //      The space makes it impossible to use the name in a script
+  const string FACTORY_PREFIX = "new ";
+
+  public static string FactoryName(TypeParamType tp)
+  {
+    return FACTORY_PREFIX + tp.GetName();
+  }
+
+  public static bool IsFactory(Symbol arg)
+  {
+    return arg.name.StartsWith(FACTORY_PREFIX, StringComparison.Ordinal);
+  }
+
   //NOTE: the first argument having a type parameter decides, the rest are checked against that
   public static void Infer(IType param, IType arg, Dictionary<string, IType> type_args)
   {

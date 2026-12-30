@@ -9,11 +9,19 @@ public class TypeParamType : IEphemeralType, IEquatable<TypeParamType>
 {
   public const uint CLASS_ID = 25;
 
+  public const string COMPARABLE = "comparable";
+  public const string NEW = "new";
+
   string name;
 
-  public TypeParamType(string name)
+  //empty if there's none
+  string constraint = "";
+  public string Constraint => constraint;
+
+  public TypeParamType(string name, string constraint = "")
   {
     this.name = name;
+    this.constraint = constraint;
   }
 
   //marshall factory version
@@ -38,6 +46,7 @@ public class TypeParamType : IEphemeralType, IEquatable<TypeParamType>
   public void Sync(marshall.SyncContext ctx)
   {
     marshall.Marshall.Sync(ctx, ref name);
+    marshall.Marshall.Sync(ctx, ref constraint);
   }
 
   public override bool Equals(object o)
@@ -47,7 +56,7 @@ public class TypeParamType : IEphemeralType, IEquatable<TypeParamType>
 
   public bool Equals(TypeParamType o)
   {
-    return !ReferenceEquals(o, null) && o.name == name;
+    return !ReferenceEquals(o, null) && o.name == name && o.constraint == constraint;
   }
 
   public override int GetHashCode()

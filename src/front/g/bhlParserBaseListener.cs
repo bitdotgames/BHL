@@ -1144,6 +1144,18 @@ public partial class bhlParserBaseListener : IbhlParserListener {
 	/// <param name="context">The parse tree.</param>
 	public virtual void ExitTypeParams([NotNull] bhlParser.TypeParamsContext context) { }
 	/// <summary>
+	/// Enter a parse tree produced by <see cref="bhlParser.typeParam"/>.
+	/// <para>The default implementation does nothing.</para>
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	public virtual void EnterTypeParam([NotNull] bhlParser.TypeParamContext context) { }
+	/// <summary>
+	/// Exit a parse tree produced by <see cref="bhlParser.typeParam"/>.
+	/// <para>The default implementation does nothing.</para>
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	public virtual void ExitTypeParam([NotNull] bhlParser.TypeParamContext context) { }
+	/// <summary>
 	/// Enter a parse tree produced by <see cref="bhlParser.funcType"/>.
 	/// <para>The default implementation does nothing.</para>
 	/// </summary>

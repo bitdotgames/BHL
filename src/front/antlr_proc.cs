@@ -744,8 +744,13 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     }
 
     //NOTE: only a script function is generic: a method of []T has T of the function it's called in
+    int factories_num = 0;
     if(func_symb is FuncSymbolScript && Generics.HasTypeParams(func_symb.signature))
+    {
       call.type_args = new Dictionary<string, IType>();
+      while(factories_num < total_args_num && Generics.IsFactory(norm_cargs[factories_num].orig))
+        ++factories_num;
+    }
 
     var variadic_args = new List<bhlParser.CallArgContext>();
     if(func_symb.attribs.HasFlag(FuncAttrib.VariadicArgs))
@@ -758,7 +763,7 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
       var ca = call_args[ci];
       var ca_name = ca.NAME();
 
-      var idx = ci;
+      var idx = ci + factories_num;
       //NOTE: checking if it's a named arg and finding its index
       if(ca_name != null)
       {
@@ -780,7 +785,7 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
         variadic_args.Add(ca);
       else if(idx >= total_args_num)
       {
-        AddError(ca, "there is no argument " + (idx + 1) + ", total arguments " + total_args_num);
+        AddError(ca, "there is no argument " + (ci + 1) + ", total arguments " + (total_args_num - factories_num));
         return;
       }
       else
@@ -793,6 +798,14 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     for(int i = 0; i < norm_cargs.Length; ++i)
     {
       var na = norm_cargs[i];
+
+      //NOTE: filled below, once the type arguments are known
+      if(i < factories_num)
+      {
+        args_info.IncArgsNum();
+        call.AddChild(new AST_Interim());
+        continue;
+      }
 
       if(!na.variadic)
       {
@@ -994,6 +1007,64 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     PopAST();
 
     call.cargs_bits = args_info.bits;
+
+    if(call.type_args != null && CheckConstraints(func_symb, cargs, call))
+      for(int i = 0; i < factories_num; ++i)
+      {
+        var param = (TypeParamType)((FuncSignature)func_symb.signature.arg_types[i].Get()).return_type.Get();
+        ((AST_Tree)call.children[i]).AddChild(MakeFactory(cargs, call.type_args[param.GetName()]));
+      }
+  }
+
+  bool CheckConstraints(FuncSymbol func_symb, bhlParser.CallArgsContext cargs, AST_Invoke call)
+  {
+    TypeParamType failed = null;
+    foreach(var arg_type in func_symb.signature.arg_types)
+      if(Generics.AnyTypeParam(arg_type.Get(), tp =>
+         {
+           failed = tp;
+           return !call.type_args.TryGetValue(tp.GetName(), out var type) || !Generics.Satisfies(type, tp.Constraint);
+         }))
+      {
+        //NOTE: an unknown one is reported already
+        if(call.type_args.TryGetValue(failed.GetName(), out var type))
+          AddError(cargs, $"type '{type.GetFullTypePath()}' doesn't satisfy '{failed} : {failed.Constraint}' of '{func_symb.name}'");
+        return false;
+      }
+    return true;
+  }
+
+  //NOTE: func T() { return new T }
+  IAST MakeFactory(ParserRuleContext ctx, IType type)
+  {
+    int line = ctx.Start.Line;
+
+    if(type is TypeParamType tp)
+      return new AST_VarRead(line, curr_scope.ResolveWithFallback(Generics.FactoryName(tp)));
+
+    var upvals = new List<AST_UpVal>();
+    var symb = new LambdaSymbol(
+      Annotate(ctx),
+      "$_" + Hash.CRC32(module.name) + "_new_" + line + "_" + ctx.Start.Column,
+      new FuncSignature(0, new ProxyType(type)),
+      upvals,
+      new Dictionary<VariableSymbol, UpvalMode>(),
+      func_decl_stack
+    );
+    symb.scope = curr_scope;
+
+    var instance = new AST_New(type, line);
+    PushAST(instance);
+    AddCtorCall(ctx, type, null);
+    PopAST();
+
+    var ret = new AST_Return(line) { num = 1 };
+    ret.AddChild(instance);
+    var body = new AST_FuncBody();
+    body.AddChild(ret);
+    var ast = new AST_LambdaDecl(symb, false, upvals, line);
+    ast.block().AddChild(body);
+    return ast;
   }
 
   void AddCallArgs(FuncSignature func_type, bhlParser.CallArgsContext cargs, AST_Invoke call)
@@ -1755,9 +1826,14 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     var cl = ParseType(ctx.newExp().type()).Get();
     Annotate(ctx).eval_type = cl;
 
-    if(cl is TypeParamType)
+    if(cl is TypeParamType tp)
     {
-      AddError(ctx, $"can't create an instance of type parameter '{cl}'");
+      if(tp.Constraint != TypeParamType.NEW)
+        AddError(ctx, $"can't create an instance of type parameter '{tp}', declare it as '{tp} : new'");
+      else if(ctx.newExp().jsonObject() != null || ctx.newExp().jsonArray() != null || ctx.newExp().callArgs()?.callArgsList() != null)
+        AddError(ctx, $"'new {tp}' takes no arguments and no initializer");
+      else
+        PeekAST().AddChild(new AST_CallFuncPtrVar(ctx.Start.Line, curr_scope.ResolveWithFallback(Generics.FactoryName(tp))));
       return null;
     }
 

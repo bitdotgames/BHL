@@ -587,6 +587,12 @@ public interface IbhlParserVisitor<Result> : IParseTreeVisitor<Result> {
 	/// <return>The visitor result.</return>
 	Result VisitTypeParams([NotNull] bhlParser.TypeParamsContext context);
 	/// <summary>
+	/// Visit a parse tree produced by <see cref="bhlParser.typeParam"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	/// <return>The visitor result.</return>
+	Result VisitTypeParam([NotNull] bhlParser.TypeParamContext context);
+	/// <summary>
 	/// Visit a parse tree produced by <see cref="bhlParser.funcType"/>.
 	/// </summary>
 	/// <param name="context">The parse tree.</param>

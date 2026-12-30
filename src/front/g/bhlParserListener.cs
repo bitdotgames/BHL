@@ -969,6 +969,16 @@ public interface IbhlParserListener : IParseTreeListener {
 	/// <param name="context">The parse tree.</param>
 	void ExitTypeParams([NotNull] bhlParser.TypeParamsContext context);
 	/// <summary>
+	/// Enter a parse tree produced by <see cref="bhlParser.typeParam"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void EnterTypeParam([NotNull] bhlParser.TypeParamContext context);
+	/// <summary>
+	/// Exit a parse tree produced by <see cref="bhlParser.typeParam"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	void ExitTypeParam([NotNull] bhlParser.TypeParamContext context);
+	/// <summary>
 	/// Enter a parse tree produced by <see cref="bhlParser.funcType"/>.
 	/// </summary>
 	/// <param name="context">The parse tree.</param>
