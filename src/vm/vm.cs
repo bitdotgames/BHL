@@ -116,7 +116,7 @@ public partial class VM : INamedResolver
     foreach(var kv in types.modules)
     {
       var m = new Module(kv.Value);
-      m.Setup(null);
+      m.Setup(types, null);
       RegisterModule(m);
     }
   }

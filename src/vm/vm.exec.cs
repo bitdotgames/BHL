@@ -880,7 +880,6 @@ public partial class VM
       op_handlers[(int)Opcodes.GetFuncIpPtr] = OpcodeGetFuncIpPtr;
 
       op_handlers[(int)Opcodes.CallLocal] = OpcodeCallLocal;
-      op_handlers[(int)Opcodes.CallGlobNative] = OpcodeCallGlobNative;
       op_handlers[(int)Opcodes.CallNative] = OpcodeCallNative;
       op_handlers[(int)Opcodes.Call] = OpcodeCall;
       op_handlers[(int)Opcodes.CallMethod] = OpcodeCallMethod;
@@ -996,7 +995,6 @@ public partial class VM
       op_handlers[(int)Opcodes.GetFuncIpPtr] = &OpcodeGetFuncIpPtr;
 
       op_handlers[(int)Opcodes.CallLocal] = &OpcodeCallLocal;
-      op_handlers[(int)Opcodes.CallGlobNative] = &OpcodeCallGlobNative;
       op_handlers[(int)Opcodes.CallNative] = &OpcodeCallNative;
       op_handlers[(int)Opcodes.Call] = &OpcodeCall;
       op_handlers[(int)Opcodes.CallMethod] = &OpcodeCallMethod;
@@ -1596,28 +1594,6 @@ public partial class VM
 #endif
 
 #if BHL_USE_OPCODE_SWITCH
-          case Opcodes.CallGlobNative:
-#else
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        unsafe static void OpcodeCallGlobNative(VM vm, ExecState exec, ref Region region, ref Frame frame, byte* bytes)
-#endif
-        {
-          int func_idx = (int)Bytecode.Decode24(bytes, ref exec.ip);
-          uint args_bits = Bytecode.Decode32(bytes, ref exec.ip);
-
-          var nfunc_symb = vm.types.module.nfunc_index[func_idx];
-
-          if(CallNative(exec, nfunc_symb, args_bits))
-          {
-            //let's cancel ip incrementing
-            --exec.ip;
-          }
-        }
-#if BHL_USE_OPCODE_SWITCH
-          break;
-#endif
-
-#if BHL_USE_OPCODE_SWITCH
           case Opcodes.Call:
 #else
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1648,14 +1624,10 @@ public partial class VM
         unsafe static void OpcodeCallNative(VM vm, ExecState exec, ref Region region, ref Frame frame, byte* bytes)
 #endif
         {
-          int import_idx = (int)Bytecode.Decode16(bytes, ref exec.ip);
-          int func_idx = (int)Bytecode.Decode24(bytes, ref exec.ip);
+          int native_idx = (int)Bytecode.Decode16(bytes, ref exec.ip);
           uint args_bits = Bytecode.Decode32(bytes, ref exec.ip);
 
-          //NOTE: using convention where built-in global module is always at index 0
-          //      and imported modules are at (import_idx + 1)
-          var func_mod = import_idx == 0 ? vm.types.module : frame.module._imported[import_idx - 1].decl;
-          var nfunc_symb = func_mod.nfunc_index[func_idx];
+          var nfunc_symb = frame.module._natives[native_idx];
 
           if(CallNative(exec, nfunc_symb, args_bits))
           {
@@ -2014,13 +1986,9 @@ public partial class VM
           byte* bytes)
 #endif
         {
-          int import_idx = (int)Bytecode.Decode16(bytes, ref exec.ip);
-          int func_idx = (int)Bytecode.Decode24(bytes, ref exec.ip);
+          int native_idx = (int)Bytecode.Decode16(bytes, ref exec.ip);
 
-          //NOTE: using convention where built-in global module is always at index 0
-          //      and imported modules are at (import_idx + 1)
-          var func_mod = import_idx == 0 ? vm.types.module : frame.module._imported[import_idx - 1].decl;
-          var nfunc_symb = func_mod.nfunc_index.index[func_idx];
+          var nfunc_symb = frame.module._natives[native_idx];
 
           var ptr = FuncPtr.New(vm);
           ptr.Init(nfunc_symb);

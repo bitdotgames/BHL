@@ -127,7 +127,7 @@ public partial class VM : INamedResolver
   public void RegisterModule(ModuleDeclared decl)
   {
     var m = new Module(decl);
-    m.Setup(null);
+    m.Setup(types, null);
     RegisterModule(m);
   }
 
@@ -194,7 +194,7 @@ public partial class VM : INamedResolver
   void Init_Phase2(Module module)
   {
     module.decl.Setup(name => FindModule(name)?.decl ?? throw new Exception("Module '" + name + "' not found"));
-    module.Setup(name => FindModule(name));
+    module.Setup(types, name => FindModule(name));
     ExecInitByteCode(module);
   }
 

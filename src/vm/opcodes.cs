@@ -35,7 +35,6 @@ public enum Opcodes
   Pop                   = 21,
 
   CallLocal             = 22,
-  CallGlobNative        = 23,
   Call                  = 24,
   CallNative            = 25,
   CallMethod            = 26,

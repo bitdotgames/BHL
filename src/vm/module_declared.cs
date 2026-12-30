@@ -166,7 +166,7 @@ public class ModuleDeclared : INamedResolver
 
   //NOTE: the only version there is: of a module and of a file with modules. Bump it for any
   //      change a reader can't just skip, bytecode included
-  public const byte FORMAT_VERSION = 6;
+  public const byte FORMAT_VERSION = 7;
 
   //NOTE: a module as it is stored. New fields go to the end only: a reader skips the ones it
   //      doesn't know about and keeps defaults for the ones the data doesn't have
@@ -188,6 +188,7 @@ public class ModuleDeclared : INamedResolver
     public List<int> line_nums;
     //null without debug info
     public LocalVarTable local_var_table;
+    public List<NativeFuncIdx> native_funcs;
 
     public void Sync(SyncContext ctx)
     {
@@ -205,6 +206,7 @@ public class ModuleDeclared : INamedResolver
       Marshall.Sync(ctx, line_ips);
       Marshall.Sync(ctx, line_nums);
       LocalVarTable.Sync(ctx, ref local_var_table);
+      Marshall.Sync(ctx, native_funcs);
     }
   }
 
@@ -226,6 +228,7 @@ public class ModuleDeclared : INamedResolver
       line_ips = compiled.ip2src_line.ips,
       line_nums = compiled.ip2src_line.lines,
       local_var_table = compiled.local_var_table,
+      native_funcs = compiled.native_funcs,
     };
     stored.type_refs = Marshall.WriteTypeRefs(compiled.type_refs);
     stored.symbols = Marshall.Obj2Bytes(ns, compiled.type_refs);
@@ -263,6 +266,7 @@ public class ModuleDeclared : INamedResolver
       imports = new List<string>(),
       line_ips = ip2src_line.ips,
       line_nums = ip2src_line.lines,
+      native_funcs = new List<NativeFuncIdx>(),
     };
 
     var r = new MsgPackDataReader(src);
@@ -307,6 +311,7 @@ public class ModuleDeclared : INamedResolver
       ip2src_line
     );
     compiled.local_var_table = stored.local_var_table;
+    compiled.native_funcs = stored.native_funcs;
 
     module.InitWithCompiled(compiled);
     module.AssignId();

@@ -21,6 +21,8 @@ public class ModuleCompiler : AST_Visitor
   List<Const> constants = new List<Const>();
   TypeRefIndex type_refs = new TypeRefIndex();
   List<string> imports = new List<string>();
+  List<NativeFuncIdx> native_funcs = new List<NativeFuncIdx>();
+  Dictionary<FuncSymbolNative, int> native2idx = new Dictionary<FuncSymbolNative, int>();
   List<Instruction> init = new List<Instruction>();
   List<Instruction> code = new List<Instruction>();
   List<Instruction> head = null;
@@ -315,6 +317,7 @@ public class ModuleCompiler : AST_Visitor
     );
     if(add_debug_info)
       compiled.local_var_table = _local_var_table;
+    compiled.native_funcs = native_funcs;
     interim.InitWithCompiled(compiled);
     return interim;
   }
@@ -631,7 +634,7 @@ public class ModuleCompiler : AST_Visitor
     DeclareOpcode(
       new Definition(
         Opcodes.GetFuncNativePtr,
-        2 /*imported module idx*/, 3 /*func idx*/
+        2 /*native func idx*/
       )
     );
     DeclareOpcode(
@@ -648,14 +651,8 @@ public class ModuleCompiler : AST_Visitor
     );
     DeclareOpcode(
       new Definition(
-        Opcodes.CallGlobNative,
-        3 /*func idx*/, 4 /*args bits*/
-      )
-    );
-    DeclareOpcode(
-      new Definition(
         Opcodes.CallNative,
-        2 /*imported module idx*/, 3 /*module's func idx*/, 4 /*args bits*/
+        2 /*native func idx*/, 4 /*args bits*/
       )
     );
     DeclareOpcode(
@@ -1467,9 +1464,8 @@ public class ModuleCompiler : AST_Visitor
       if(ci.is_static && ci.field_symb.scope is ClassSymbolNative cs)
       {
         var cs_mod = cs.GetModule();
-        var get_var_op = Emit(Opcodes.CallNative,
-          new int[] { 0, cs_mod.nfunc_index.IndexOf(cs.GetNativeStaticFieldGetFuncName(ci.field_symb)), 0 }, ast.line_num);
-        TrySetFuncInstructionImportModule(get_var_op, cs_mod);
+        int get_idx = cs_mod.nfunc_index.IndexOf(cs.GetNativeStaticFieldGetFuncName(ci.field_symb));
+        Emit(Opcodes.CallNative, new int[] { AddNativeFunc(cs_mod, get_idx), 0 }, ast.line_num);
       }
       else
         //NOTE: we use local module gvars index instead of symbol's scope index, since it can be an imported symbol
@@ -1526,9 +1522,8 @@ public class ModuleCompiler : AST_Visitor
       if(ci.is_static && ci.field_symb.scope is ClassSymbolNative cs)
       {
         var cs_mod = cs.GetModule();
-        var set_var_op = Emit(Opcodes.CallNative,
-          new int[] { 0, cs_mod.nfunc_index.IndexOf(cs.GetNativeStaticFieldSetFuncName(ci.field_symb)), 0 }, ast.line_num);
-        TrySetFuncInstructionImportModule(set_var_op, cs_mod);
+        int set_idx = cs_mod.nfunc_index.IndexOf(cs.GetNativeStaticFieldSetFuncName(ci.field_symb));
+        Emit(Opcodes.CallNative, new int[] { AddNativeFunc(cs_mod, set_idx), 0 }, ast.line_num);
       }
       else
         //NOTE: we use local module gvars index instead of symbol's scope index, since it can be an imported symbol
@@ -1615,12 +1610,8 @@ public class ModuleCompiler : AST_Visitor
         Console.WriteLine("=== Opcodes dump end");
         dump_opcodes = false;
       }
-      //let's check if it's a builtin native function
-      else if(instr.operands[0] == 0/*checking if it's a global module*/)
-        Emit(Opcodes.CallGlobNative, new int[] {instr.operands[1], (int)ast.cargs_bits}, ast.line_num);
       else
-        Emit(Opcodes.CallNative, new int[] {instr.operands[0], instr.operands[1], (int)ast.cargs_bits},
-          ast.line_num);
+        Emit(Opcodes.CallNative, new int[] {instr.operands[0], (int)ast.cargs_bits}, ast.line_num);
     }
     else
       Emit(Opcodes.CallFuncPtr, new int[] {(int)ast.cargs_bits}, ast.line_num);
@@ -1682,9 +1673,7 @@ public class ModuleCompiler : AST_Visitor
       int func_idx = fmod.nfunc_index.IndexOf(func_symb_native);
       if(func_idx == -1)
         throw new Exception("Not found function '" + func_symb.name + "' index in module '" +  fmod.name + "'");
-      var get_ptr_op = Emit(Opcodes.GetFuncNativePtr, new int[] { 0, func_idx }, ast.line_num);
-      TrySetFuncInstructionImportModule(get_ptr_op, fmod);
-      return get_ptr_op;
+      return Emit(Opcodes.GetFuncNativePtr, new int[] { AddNativeFunc(fmod, func_idx) }, ast.line_num);
     }
     else
     {
@@ -1714,25 +1703,29 @@ public class ModuleCompiler : AST_Visitor
     }
   }
 
-  //NOTE: we need to patch only in case the native function is imported from some module,
-  //      for built-in native functions we don't do that
-  void TrySetFuncInstructionImportModule(Instruction inst_op, ModuleDeclared mod)
+  //index in CompiledModule.native_funcs, one per function however many times it's used
+  int AddNativeFunc(ModuleDeclared mod, int func_idx)
   {
-    if(inst_op.operands[1] == -1)
+    if(func_idx == -1)
       throw new Exception("Invalid func index for module '" +  mod.name + "'");
 
+    var func_symb = mod.nfunc_index[func_idx];
+    if(native2idx.TryGetValue(func_symb, out int idx))
+      return idx;
+
+    int module_idx = 0;
     //if module is not global it must be imported
     if(ts.IsImported(mod))
     {
-      int mod_idx = imports.IndexOf(mod.name);
-      if(mod_idx == -1)
+      module_idx = imports.IndexOf(mod.name) + 1;
+      if(module_idx == 0)
         throw new Exception("Not found module '" + mod.name + "' imported index");
-      //NOTE: using convention where built-in module is always at index 0
-      //      and imported modules are at (mod_idx + 1)
-      inst_op.operands[0] = mod_idx + 1;
     }
-    else
-      inst_op.operands[0] = 0;
+
+    idx = native_funcs.Count;
+    native_funcs.Add(new NativeFuncIdx { module_idx = module_idx, func_idx = func_idx });
+    native2idx.Add(func_symb, idx);
+    return idx;
   }
 
   public override void DoVisit(AST_Return ast)
@@ -1778,7 +1771,7 @@ public class ModuleCompiler : AST_Visitor
   public override void DoVisit(AST_Yield ast)
   {
     //TODO: do we need a separate opcode for that?
-    Emit(Opcodes.CallGlobNative, new int[] {ts.module.nfunc_index.IndexOf(Prelude.YieldFunc), 0}, ast.line_num);
+    Emit(Opcodes.CallNative, new int[] {AddNativeFunc(ts.module, ts.module.nfunc_index.IndexOf(Prelude.YieldFunc)), 0}, ast.line_num);
   }
 
   public override void DoVisit(AST_PopValue ast)

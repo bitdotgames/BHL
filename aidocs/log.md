@@ -276,3 +276,7 @@ Only native types are referenced by name; functions and class members go by posi
 ## [2026-12-30] update | Binary format page is of version 6
 `init_func_idx` is an index among the functions of a module: the one among its symbols counted
 linked namespaces, which are not stored. The header has no `required_bindings`. `CompileCacheBlob.VERSION` is 7.
+
+## [2026-12-30] update | Binary format page is of version 7
+A module lists the native functions it uses (`native_funcs`), `CallGlobNative` is merged into
+`CallNative`. `CompileCacheBlob.VERSION` is 8.

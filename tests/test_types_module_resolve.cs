@@ -6,7 +6,7 @@ using bhl;
 using Xunit;
 
 // Regression coverage for Types.ResolveNamedByPath not searching registered modules
-public class TestTypesModuleResolve
+public class TestTypesModuleResolve : BHL_TestBase
 {
   static string MakeTempDir()
   {
@@ -262,5 +262,41 @@ func float test() {
     int count = ts1.module.nfunc_index.Count;
     ts1.module.nfunc_index.Index(fn);
     Assert.Equal(count, ts1.module.nfunc_index.Count);
+  }
+
+  [Fact]
+  public void TestModuleListsEachNativeFuncItUsesOnce()
+  {
+    static void Bind(Types ts, bool with_bar)
+    {
+      FuncSymbolNative Make(string name, int res) => new FuncSymbolNative(new Origin(), name, Types.Int,
+        (VM.ExecState exec, FuncArgsInfo args_info) => { exec.stack.Push(res); return null; });
+
+      ts.ns.Define(Make("foo", 1));
+      var m = new ModuleDeclared(":test:mod");
+      m.ns.Nest("mod").Define(Make("unused", 100));
+      if(with_bar)
+        m.ns.Nest("mod").Define(Make("bar", 20));
+      ts.RegisterModule(m);
+    }
+
+    string bhl = @"
+    import "":test:mod""
+    func int test()
+    {
+      func int() ptr = mod.bar
+      return foo() + mod.bar() + foo() + ptr()
+    }
+    ";
+
+    var c = Compile(bhl, ts => Bind(ts, with_bar: true));
+    Assert.Equal(2, c.compiled.native_funcs.Count);
+
+    var vm = MakeVM(c, ts => Bind(ts, with_bar: true));
+    Assert.Equal(42, Execute(vm, "test").Stack.Pop().num);
+    CommonChecks(vm);
+
+    var e = Assert.Throws<Exception>(() => MakeVM(c, ts => Bind(ts, with_bar: false)));
+    Assert.Contains("other native bindings: no function #1 in module ':test:mod'", e.Message);
   }
 }

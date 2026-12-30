@@ -360,7 +360,7 @@ public class TestYield : BHL_TestBase
         new ModuleCompiler()
           .UseCode()
           .EmitChain(Opcodes.Frame, new int[] { 0, 0 })
-          .EmitChain(Opcodes.CallGlobNative, new int[] { ts.module.nfunc_index.IndexOf("suspend"), 0 })
+          .EmitChain(Opcodes.CallNative, new int[] { 0, 0 })
           .EmitChain(Opcodes.Return)
       ;
     AssertEqual(c, expected);

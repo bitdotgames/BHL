@@ -31,11 +31,11 @@ public class TestDefer : BHL_TestBase
         new ModuleCompiler()
           .UseCode()
           .EmitChain(Opcodes.Frame, new int[] { 0, 0})
-          .EmitChain(Opcodes.Defer, new int[] { 12 })
+          .EmitChain(Opcodes.Defer, new int[] { 11 })
           .EmitChain(Opcodes.Constant, new int[] { ConstIdx(c, "bar") })
-          .EmitChain(Opcodes.CallGlobNative, new int[] { ts.module.nfunc_index.IndexOf(fn), 1 })
+          .EmitChain(Opcodes.CallNative, new int[] { 0, 1 })
           .EmitChain(Opcodes.Constant, new int[] { ConstIdx(c, "foo") })
-          .EmitChain(Opcodes.CallGlobNative, new int[] { ts.module.nfunc_index.IndexOf(fn), 1 })
+          .EmitChain(Opcodes.CallNative, new int[] { 0, 1 })
           .EmitChain(Opcodes.Return)
       ;
 

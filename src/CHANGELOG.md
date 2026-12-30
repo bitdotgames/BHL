@@ -5,6 +5,16 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- The module format version is 7: a compiled module and a compile cache of an earlier one are refused
+  and must be rebuilt
+- One opcode calls a native function, `CallNative`, `CallGlobNative` is gone. A module lists the native
+  functions it uses, finds them once when it's set up and calls them by an index in that list: a function
+  of an imported native module costs the same as a global one
+- A module using a native function at an index the bindings don't have fails to load, not at the call
+
 ## [3.0.0-beta68]
 
 ### Changed

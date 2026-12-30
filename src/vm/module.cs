@@ -35,6 +35,9 @@ public class Module : INamedResolver
   //until this moment we don't know about other modules
   internal Module[] _imported;
 
+  //what CallNative refers to, see CompiledModule.native_funcs
+  internal FuncSymbolNative[] _natives;
+
   public Module(ModuleDeclared decl)
   {
     this.decl = decl;
@@ -54,7 +57,7 @@ public class Module : INamedResolver
     gvars.ClearAndRelease();
   }
 
-  public void Setup(Func<string, Module> import2module)
+  public void Setup(Types types, Func<string, Module> import2module)
   {
     _imported = new Module[decl.imports.Count];
 
@@ -67,6 +70,16 @@ public class Module : INamedResolver
       _imported[i] = imported;
     }
 
+    var native_funcs = decl.compiled.native_funcs;
+    _natives = new FuncSymbolNative[native_funcs.Count];
+    for(int i = 0; i < _natives.Length; ++i)
+    {
+      var nf = native_funcs[i];
+      var mod = nf.module_idx == 0 ? types.module : _imported[nf.module_idx - 1].decl;
+      if(nf.func_idx >= mod.nfunc_index.Count)
+        throw new Exception("Module '" + name + "' was compiled against other native bindings: no function #" + nf.func_idx + " in module '" + mod.name + "'");
+      _natives[i] = mod.nfunc_index[nf.func_idx];
+    }
   }
 
   public void ImportGlobalVars()

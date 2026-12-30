@@ -154,6 +154,21 @@ public class Ip2SrcLine
   }
 }
 
+//a native function a module uses
+public struct NativeFuncIdx : marshall.IMarshallable
+{
+  //0 is the global module, an imported one is at (module_idx - 1)
+  public int module_idx;
+  //in ModuleDeclared.nfunc_index
+  public int func_idx;
+
+  public void Sync(marshall.SyncContext ctx)
+  {
+    marshall.Marshall.Sync(ctx, ref module_idx);
+    marshall.Marshall.Sync(ctx, ref func_idx);
+  }
+}
+
 public class CompiledModule
 {
   public static CompiledModule Empty = new CompiledModule();
@@ -175,6 +190,7 @@ public class CompiledModule
 
   public Ip2SrcLine ip2src_line;
   public LocalVarTable local_var_table;
+  public List<NativeFuncIdx> native_funcs = new List<NativeFuncIdx>();
   //in ModuleDeclared.func_index
   public int init_func_idx = -1;
 

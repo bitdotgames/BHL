@@ -168,8 +168,11 @@ opcode profile above. Nothing here was built or timed unless it says so.
   on the stack slot. `bench/bench_store.cs`: 1-2.5 ns a store for `SetVar`,
   `SetGVar`, a field set and a map read; `SetRef` stayed inside the noise.
   `ArrIdxW` was tried and left as it was, no measurable gain.
-- **`CallGlobNative`** (9.2%) walks `vm.types.module.nfunc_index[idx]`: four
+- **`CallGlobNative`** (9.2%) walked `vm.types.module.nfunc_index[idx]`: four
   dependent loads and a `List<T>` indexer for a table fixed at load time.
+  Replaced 2026-12-30 by `CallNative`, for imported natives as well: it reads
+  `frame.module._natives[idx]`, filled in `Module.Setup`. A prototype of such a
+  table took ~0.8 ns off a ~9 ns call (`bench/bench_natives.cs`).
 - **`is`/`as` did a superset check** (fixed 2026-12-24): `Types.Is` ended in
   `tset.IsSupersetOf(dset)`; a related-types set holds the whole set of every
   type in it, so it is now `tset.Contains(dest)`. `bench/bench_type_check.cs`:

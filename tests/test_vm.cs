@@ -3180,7 +3180,7 @@ public class TestVM : BHL_TestBase
           .UseCode()
           .EmitChain(Opcodes.Frame, new int[] { 0, 0 })
           .EmitChain(Opcodes.Constant, new int[] { ConstIdx(c, "foo") })
-          .EmitChain(Opcodes.CallGlobNative, new int[] { ts.module.nfunc_index.IndexOf(fn), 1 })
+          .EmitChain(Opcodes.CallNative, new int[] { 0, 1 })
           .EmitChain(Opcodes.Return)
       ;
     AssertEqual(c, expected);
@@ -3294,7 +3294,7 @@ public class TestVM : BHL_TestBase
           .EmitChain(Opcodes.Frame, new int[] { 1, 0})
           .EmitChain(Opcodes.DeclVar, new int[] { 0, TypeIdx(c, Types.Int) })
           .EmitChain(Opcodes.GetVarScalar, new int[] { 0 })
-          .EmitChain(Opcodes.CallNative, new int[] { 1, 0, 1 })
+          .EmitChain(Opcodes.CallNative, new int[] { 0, 1 })
           .EmitChain(Opcodes.Pop)
           .EmitChain(Opcodes.Return)
       ;
@@ -6755,7 +6755,7 @@ public class TestVM : BHL_TestBase
           .UseCode()
           .EmitChain(Opcodes.Frame, new int[] { 0, 0 })
           .EmitChain(Opcodes.Constant, new int[] { ConstIdx(c, 2) })
-          .EmitChain(Opcodes.CallGlobNative, new int[] { ts.module.nfunc_index.IndexOf(fn), 1 })
+          .EmitChain(Opcodes.CallNative, new int[] { 0, 1 })
           .EmitChain(Opcodes.Return)
       ;
     AssertEqual(c, expected);

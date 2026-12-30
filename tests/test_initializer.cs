@@ -52,7 +52,7 @@ public class TestInitializer : BHL_TestBase
           .EmitChain(Opcodes.Concat)
           .EmitChain(Opcodes.GetVarAttr, new int[] { 0, 2 })
           .EmitChain(Opcodes.Concat)
-          .EmitChain(Opcodes.CallGlobNative, new int[] { ts.module.nfunc_index.IndexOf(fn), 1 })
+          .EmitChain(Opcodes.CallNative, new int[] { 0, 1 })
           .EmitChain(Opcodes.Return)
       ;
     AssertEqual(c, expected);
@@ -371,7 +371,7 @@ public class TestInitializer : BHL_TestBase
           .EmitChain(Opcodes.Concat)
           .EmitChain(Opcodes.GetVarAttr, new int[] { 1, 2 })
           .EmitChain(Opcodes.Concat)
-          .EmitChain(Opcodes.CallGlobNative, new int[] { ts.module.nfunc_index.IndexOf(fn), 1 })
+          .EmitChain(Opcodes.CallNative, new int[] { 0, 1 })
           .EmitChain(Opcodes.Return)
       ;
     AssertEqual(c, expected);
@@ -1000,7 +1000,7 @@ public class TestInitializer : BHL_TestBase
           .EmitChain(Opcodes.Concat)
           .EmitChain(Opcodes.GetVarAttr, new int[] { 1, 2 })
           .EmitChain(Opcodes.Concat)
-          .EmitChain(Opcodes.CallGlobNative, new int[] { ts.module.nfunc_index.IndexOf(fn), 1 })
+          .EmitChain(Opcodes.CallNative, new int[] { 0, 1 })
           .EmitChain(Opcodes.Return)
       ;
     AssertEqual(c, expected);
