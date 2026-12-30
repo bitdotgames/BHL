@@ -132,6 +132,53 @@ public class TestNativeGenerics : BHL_TestBase
     CommonChecks(vm);
   }
 
+  [Theory]
+  [InlineData("return names(std.Filter(units(), func bool(Unit u) { return u.hp > 1 }))", "ace")]
+  [InlineData("return names(std.Filter(units(), func bool(Unit u) { return false }))", "")]
+  [InlineData("[]Unit u = []\n return names(std.Filter(u, func bool(Unit u) { return true }))", "")]
+  [InlineData("return names(std.AllMinBy(units(), hp))", "bd")]
+  [InlineData("return names(std.AllMinBy(units(), func float(Unit u) { return -u.hp * 0.5 }))", "ac")]
+  [InlineData("return names(std.AllMinBy(units(), zero))", "abcde")]
+  [InlineData("[]Unit u = []\n return names(std.AllMinBy(u, hp))", "")]
+  [InlineData("return names(std.AllMinBy(std.Filter(units(), func bool(Unit u) { return u.hp > 1 }), hp))", "e")]
+  //the source stays as it was, the result is a new array
+  [InlineData("var u = units()\n var r = std.Filter(u, func bool(Unit u) { return true })\n r.Clear()\n return names(u)", "abcde")]
+  [InlineData("return show(std.Filter([3, 1, 2], func bool(int i) { return i != 1 }))", "3 2 ")]
+  [InlineData("[]string s = std.AllMinBy([\"cc\", \"a\", \"b\"], func int(string s) { return s.Count })\n return s[0] + s[1]", "ab")]
+  [InlineData("any a = keep([1])\n return a is []int ? \"y\" : \"n\"", "y")]
+  //an item is the one 'pred' was called with
+  [InlineData("var u = units()\n int i = 0\n return names(std.Filter(u, func bool(Unit it) { u[i] = {name: \"x\"}\n i++\n return true }))", "abcde")]
+  public void TestFilterAndAllMinBy(string code, string result)
+  {
+    var vm = MakeVM(Script + Units + @"func []T keep<T>([]T arr) { return std.Filter(arr, func bool(T it) { return true }) }
+      func string test() {" + "\n" + code + "\n}");
+    Assert.Equal(result, Execute(vm, "test").Stack.Pop().str);
+    CommonChecks(vm);
+  }
+
+  [Theory]
+  [InlineData("std.Filter(us, fail)", "Index was out of range")]
+  [InlineData("std.Filter(us, func bool(Unit u) { us.Clear()\n return true })", "Array was changed while being iterated")]
+  [InlineData("std.AllMinBy(us, func int(Unit u) { us.Add(u)\n return 0 })", "Array was changed while being iterated")]
+  public void TestFilterAndAllMinByFail(string call, string error)
+  {
+    var vm = MakeVM(Script + Units + "[]Unit us = []\nfunc test() {\n us = units()\n var r = " + call + "\n}\nfunc reset() { us = [] }");
+    var fb = vm.Start("test");
+    AssertError<Exception>(() => vm.Tick(), error);
+    fb.Stop();
+    Execute(vm, "reset");
+    CommonChecks(vm);
+  }
+
+  [Theory]
+  [InlineData("var r = std.Filter(units(), hp)", "incompatible types")]
+  [InlineData("var r = std.Filter(units(), coro func bool(Unit u) { yield()\n return true })", "incompatible types")]
+  [InlineData("var r = std.AllMinBy(units(), func string(Unit u) { return u.name })", "type 'string' doesn't satisfy 'K : comparable' of 'AllMinBy'")]
+  public void TestFilterAndAllMinByErrors(string code, string error)
+  {
+    AssertError<Exception>(() => Compile(Script + Units + "func test() {\n" + code + "\n}"), error);
+  }
+
   //std.Sort has []T too, but its T is comparable
   [Fact]
   public void TestSameTypeParamNameInAnotherFunction()
