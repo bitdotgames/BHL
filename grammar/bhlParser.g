@@ -243,7 +243,7 @@ typeParams
   ;
 
 typeParam
-  : NAME (COLON (NAME | NEW))?
+  : NAME (COLON (nsName | NEW))?
   ;
 
 funcType

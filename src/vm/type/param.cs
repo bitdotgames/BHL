@@ -11,6 +11,8 @@ public class TypeParamType : IEphemeralType, IEquatable<TypeParamType>
 
   public const string COMPARABLE = "comparable";
   public const string NEW = "new";
+  //NOTE: it's a keyword, so it can't be the name of an interface
+  public const string INTERFACE = "interface";
 
   string name;
 
@@ -22,11 +24,23 @@ public class TypeParamType : IEphemeralType, IEquatable<TypeParamType>
   string constraint = "";
   public string Constraint => constraint;
 
+  //only if the constraint is INTERFACE
+  ProxyType iface;
+  public InterfaceSymbol Interface => iface?.Get() as InterfaceSymbol;
+
+  public string ConstraintName => iface?.ToString() ?? constraint;
+
   public TypeParamType(string name, int idx, string constraint = "")
   {
     this.name = name;
     this.idx = idx;
     this.constraint = constraint;
+  }
+
+  public TypeParamType(string name, int idx, ProxyType iface)
+    : this(name, idx, INTERFACE)
+  {
+    this.iface = iface;
   }
 
   //marshall factory version
@@ -46,6 +60,8 @@ public class TypeParamType : IEphemeralType, IEquatable<TypeParamType>
 
   public void IndexTypeRefs(TypeRefIndex refs)
   {
+    if(iface != null)
+      refs.Index(iface);
   }
 
   public void Sync(marshall.SyncContext ctx)
@@ -53,6 +69,8 @@ public class TypeParamType : IEphemeralType, IEquatable<TypeParamType>
     marshall.Marshall.Sync(ctx, ref name);
     marshall.Marshall.Sync(ctx, ref idx);
     marshall.Marshall.Sync(ctx, ref constraint);
+    if(constraint == INTERFACE)
+      marshall.Marshall.SyncTypeRef(ctx, ref iface);
   }
 
   public override bool Equals(object o)
@@ -62,7 +80,7 @@ public class TypeParamType : IEphemeralType, IEquatable<TypeParamType>
 
   public bool Equals(TypeParamType o)
   {
-    return !ReferenceEquals(o, null) && o.name == name && o.idx == idx && o.constraint == constraint;
+    return !ReferenceEquals(o, null) && o.name == name && o.idx == idx && o.constraint == constraint && Equals(o.iface, iface);
   }
 
   public override int GetHashCode()

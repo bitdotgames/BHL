@@ -101,12 +101,15 @@ public static class Generics
     }
   }
 
-  public static bool Satisfies(IType type, string constraint)
+  public static bool Satisfies(IType type, TypeParamType param)
   {
-    if(type is TypeParamType tp)
-      return constraint == "" || tp.Constraint == constraint;
+    if(param.Constraint == TypeParamType.INTERFACE)
+      return Types.Is(type, param.Interface);
 
-    switch(constraint)
+    if(type is TypeParamType tp)
+      return param.Constraint == "" || tp.Constraint == param.Constraint;
+
+    switch(param.Constraint)
     {
       //NOTE: these are the ones the relational opcodes work for
       case TypeParamType.COMPARABLE:

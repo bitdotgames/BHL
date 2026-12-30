@@ -297,7 +297,7 @@ public partial class ANTLR_Processor
             _proc.PeekAST().AddChild(new AST_NullCondJump(macc.Start.Line));
           }
 
-          _scope = _curr_type as IScope;
+          _scope = (_curr_type is TypeParamType tp ? tp.Interface : _curr_type) as IScope;
           if(!(_scope is IInstantiable) && !(_scope is EnumSymbol))
           {
             _proc.AddError(macc, $"type '{_curr_type?.GetName() ?? "?"}' does not support member access");

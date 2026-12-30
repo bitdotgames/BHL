@@ -56,6 +56,9 @@ public partial class Types : INamedResolver, IProxyTypeCache
     if(type.Equals(dest_type))
       return true;
 
+    if(type is TypeParamType tp)
+      return Is(tp.Interface, dest_type);
+
     //NOTE: special case for array type checked against '[]any'
     //NOTE: using Equals() since Array is an ephemeral type
     if(type is ArrayTypeSymbol && dest_type.Equals(Array))

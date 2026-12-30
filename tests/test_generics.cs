@@ -327,6 +327,128 @@ public class TestGenerics : BHL_TestBase
     CommonChecks(vm);
   }
 
+  const string Units = @"
+    namespace game {
+      interface INamed {
+        func string Name()
+      }
+
+      interface IUnit : INamed {
+        func int Hp()
+        func Hit(int damage)
+      }
+    }
+
+    func string describe(game.INamed n) {
+      return n.Name()
+    }
+
+    func string name_of<T : game.INamed>(T n) {
+      return n.Name() + describe(n)
+    }
+
+    func T weakest<T : game.IUnit>([]T units) {
+      T best = units[0]
+      foreach(T u in units) {
+        if(u.Hp() < best.Hp()) {
+          best = u
+        }
+      }
+      best.Hit(damage: 1)
+      name_of(best)
+      return best
+    }
+
+    func []string names<T : game.IUnit>([]T units) {
+      []string res = []
+      foreach(T u in units) {
+        var fn = func string() { return name_of(u) }
+        res.Add(fn())
+      }
+      return res
+    }
+    ";
+
+  const string UseUnits = @"
+    class Unit : game.IUnit {
+      int hp
+      func string Name() {
+        return ""unit""
+      }
+      func int Hp() {
+        return this.hp
+      }
+      func Hit(int damage) {
+        this.hp -= damage
+      }
+    }
+
+    class Orc : game.IUnit {
+      int rage
+      int hp
+      func int Hp() {
+        return this.hp
+      }
+      func string Name() {
+        return ""orc""
+      }
+      func Hit(int damage) {
+        this.hp -= damage
+        this.rage += damage
+      }
+    }
+
+    class Boss : Orc {
+      int phase
+    }
+
+    func string test() {
+      []Orc orcs = [{hp: 5}, {hp: 3}]
+      []Unit units = [{hp: 7}]
+      []Boss bosses = [{hp: 9, phase: 2}]
+      []game.IUnit mixed = [orcs[0], units[0]]
+      Orc weak = weakest(orcs)
+      return (string)weak.rage + (string)weak.hp + (string)weakest(units).hp + (string)weakest(bosses).phase +
+        weakest(mixed).Name() + (string)orcs[0].hp + names(mixed)[1] + name_of<game.INamed>(orcs[0])
+    }
+    ";
+
+  [Fact]
+  public void TestInterfaceConstraint()
+  {
+    var vm = MakeVM(Units + UseUnits);
+    Assert.Equal("1262orc4unitunitorcorc", Execute(vm, "test").Stack.Pop().str);
+    CommonChecks(vm);
+  }
+
+  [Fact]
+  public async Task TestInterfaceConstraintFromAnotherModule()
+  {
+    var files = MakeFiles(new Dictionary<string, string>()
+    {
+      { "units.bhl", Units },
+      { "main.bhl", "import \"units\"\n" + UseUnits }
+    });
+
+    for(int i = 0; i < 2; ++i)
+    {
+      var exec = new CompilationExecutor();
+      var vm = await MakeVM(files, use_cache: true, executor: exec);
+      vm.LoadModule("main");
+      Assert.Equal("1262orc4unitunitorcorc", Execute(vm, "test").Stack.Pop().str);
+      CommonChecks(vm);
+      Assert.Equal(i, exec.cache_hits);
+      System.IO.File.AppendAllText(files[1], "\nfunc foo() {}\n");
+      System.IO.File.SetLastWriteTimeUtc(files[1], DateTime.UtcNow.AddSeconds(1));
+    }
+
+    //the constraint is checked against the signature from the cache too
+    System.IO.File.AppendAllText(files[1], "\nfunc bar() {\nname_of(1)\n}\n");
+    System.IO.File.SetLastWriteTimeUtc(files[1], DateTime.UtcNow.AddSeconds(2));
+    var err = await Assert.ThrowsAnyAsync<Exception>(() => MakeVM(files, use_cache: true));
+    Assert.Contains("type 'int' doesn't satisfy 'T : game.INamed' of 'name_of'", err.ToString());
+  }
+
   [Fact]
   public void TestResultHasActualType()
   {
@@ -420,6 +542,12 @@ public class TestGenerics : BHL_TestBase
   [InlineData("func bool f<T : comparable>(T a) { return a > 1 }", "operator '>' cannot be applied")]
   [InlineData("func T f<T : comparable>(T a) { return a + a }", "operator '+' cannot be applied")]
   [InlineData("func f<T : foo>(T a) { }", "unknown constraint 'foo'")]
+  [InlineData("class Foo { }\n func f<T : Foo>(T a) { }", "unknown constraint 'Foo', expected an interface")]
+  [InlineData("interface IFoo { func Foo() }\n func f<T : IFoo>(T a) { a.Bar() }", "Bar")]
+  [InlineData("interface IFoo { func Foo() }\n func f<T : IFoo>(T a) { }\n func g() { f(1) }", "type 'int' doesn't satisfy 'T : IFoo' of 'f'")]
+  [InlineData("interface IFoo { func Foo() }\n class A { }\n func f<T : IFoo>(T a) { }\n func g(A a) { f(a) }", "type 'A' doesn't satisfy 'T : IFoo' of 'f'")]
+  [InlineData("interface IFoo { func Foo() }\n func f<T : IFoo>(T a) { }\n func g<T>(T a) { f(a) }", "type 'T' doesn't satisfy 'T : IFoo' of 'f'")]
+  [InlineData("interface IFoo { func Foo() }\n func T f<T : IFoo>(IFoo a, T b) { return a }", "incompatible types: 'T' and 'IFoo'")]
   [InlineData("func T f<T : new>(T a) { return new T(1) }", "'new T' takes no arguments")]
   [InlineData("func T f<T>(T a) {\n T b\n return b\n }", "must be initialized")]
   [InlineData("func bool f<T>(T a) { return a is T }", "can't be used in 'is'")]

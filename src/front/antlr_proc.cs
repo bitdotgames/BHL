@@ -1052,8 +1052,8 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     {
       if(!call.type_args.TryGetValue(tp.GetName(), out var type))
         AddError(cargs, $"type parameter '{tp}' can't be inferred, specify it: '{func_symb.name}<..>(..)'");
-      else if(!Generics.Satisfies(type, tp.Constraint))
-        AddError(cargs, $"type '{type.GetFullTypePath()}' doesn't satisfy '{tp} : {tp.Constraint}' of '{func_symb.name}'");
+      else if(!Generics.Satisfies(type, tp))
+        AddError(cargs, $"type '{type.GetFullTypePath()}' doesn't satisfy '{tp} : {tp.ConstraintName}' of '{func_symb.name}'");
       else
         continue;
       return false;

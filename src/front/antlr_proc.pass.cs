@@ -699,23 +699,41 @@ public partial class ANTLR_Processor
     pass.type_params = new Dictionary<string, ProxyType>();
     foreach(var tp in ctx.typeParam())
     {
-      var name = tp.NAME(0);
+      var name = tp.NAME();
       if(name == null)
         continue;
       LSP_AddSemanticToken(name, SemanticToken.Type);
       LSP_AddSemanticToken(tp.NEW(), SemanticToken.Keyword);
 
-      var constraint = (tp.NEW() ?? tp.NAME(1))?.GetText() ?? "";
-      if(tp.NAME(1) != null)
-      {
-        LSP_AddSemanticToken(tp.NAME(1), SemanticToken.Keyword);
-        if(constraint != TypeParamType.COMPARABLE)
-          AddError(tp.NAME(1), $"unknown constraint '{constraint}', expected '{TypeParamType.COMPARABLE}' or '{TypeParamType.NEW}'");
-      }
-
-      if(!pass.type_params.TryAdd(name.GetText(), new ProxyType(new TypeParamType(name.GetText(), pass.type_params.Count, constraint))))
+      if(!pass.type_params.TryAdd(name.GetText(), new ProxyType(ParseTypeParam(tp, name.GetText(), pass.type_params.Count))))
         AddError(name, $"already defined type parameter '{name.GetText()}'");
     }
+  }
+
+  TypeParamType ParseTypeParam(bhlParser.TypeParamContext ctx, string name, int idx)
+  {
+    if(ctx.NEW() != null)
+      return new TypeParamType(name, idx, TypeParamType.NEW);
+
+    var constraint = ctx.nsName();
+    if(constraint == null)
+      return new TypeParamType(name, idx);
+
+    if(constraint.GetText() == TypeParamType.COMPARABLE)
+    {
+      LSP_AddSemanticToken(constraint.dotName().NAME(), SemanticToken.Keyword);
+      return new TypeParamType(name, idx, TypeParamType.COMPARABLE);
+    }
+
+    LSP_AddSemanticToken(constraint.dotName().NAME(), SemanticToken.Type);
+    var iface = curr_scope.R().T(constraint.GetText());
+    if(!(iface.Get() is InterfaceSymbol))
+    {
+      AddError(constraint, $"unknown constraint '{constraint.GetText()}', expected an interface, '{TypeParamType.COMPARABLE}' or '{TypeParamType.NEW}'");
+      return new TypeParamType(name, idx);
+    }
+    LSP_SetSymbol(constraint.dotName().NAME(), (Symbol)iface.Get());
+    return new TypeParamType(name, idx, iface);
   }
 
   void CheckTypeParamsAreUsed(ParserPass pass)
@@ -726,7 +744,7 @@ public partial class ANTLR_Processor
     var used = Generics.GetTypeParams(pass.func_symb.signature);
     foreach(var ctx in pass.func_ctx.typeParams().typeParam())
     {
-      if(ctx.NAME(0) is {} name && !used.Exists(tp => tp.GetName() == name.GetText()))
+      if(ctx.NAME() is {} name && !used.Exists(tp => tp.GetName() == name.GetText()))
         AddError(name, $"type parameter '{name.GetText()}' isn't used in the signature");
     }
   }
