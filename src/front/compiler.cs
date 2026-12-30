@@ -541,6 +541,12 @@ public class ModuleCompiler : AST_Visitor
     );
     DeclareOpcode(
       new Definition(
+        Opcodes.DeclGVar,
+        3 /*gvar idx*/, 3 /*type idx*/
+      )
+    );
+    DeclareOpcode(
+      new Definition(
         Opcodes.SetGVar,
         3 /*gvar idx*/
       )
@@ -1511,7 +1517,9 @@ public class ModuleCompiler : AST_Visitor
     if(add_debug_info && ast.is_decl &&
        func_decls.Count > 0 && func_decls.Peek() is FuncSymbolScript fss_varwdcl && fss_varwdcl._ip_addr >= 0)
       _local_var_table.Add(fss_varwdcl._ip_addr, ast.symb_idx, ast.symbol.name);
-    if(ast.is_decl && ci.is_ref_origin)
+    if(ast.is_decl && ci.is_global)
+      Emit(Opcodes.DeclGVar, new int[] {ast.symb_idx, AddTypeRef(ci.vs.GetIType())}, ast.line_num);
+    else if(ast.is_decl && ci.is_ref_origin)
       Emit(Opcodes.MakeRef, new int[] {ast.symb_idx}, ast.line_num);
 
     if(ci.is_global)
@@ -1964,6 +1972,10 @@ public class ModuleCompiler : AST_Visitor
 
       if(ast.symb._is_ref_decl)
         Emit(Opcodes.MakeRef, new int[] { ast.symb_idx }, ast.line_num);
+    }
+    else if(ast.symb is FieldSymbol /*static one*/ || ast.symb.scope is Namespace)
+    {
+      Emit(Opcodes.DeclGVar, new int[] { ast.symb_idx, AddTypeRef(ast.type) }, ast.line_num);
     }
     else
     {

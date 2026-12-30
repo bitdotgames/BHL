@@ -25,8 +25,7 @@ public class TestGlobals : BHL_TestBase
     var expected =
         new ModuleCompiler()
           .UseInit()
-          .EmitChain(Opcodes.DeclVar, new int[] { 0, TypeIdx(c, ts.T("float")) })
-          .EmitChain(Opcodes.MakeRef, new int[] { 0 })
+          .EmitChain(Opcodes.DeclGVar, new int[] { 0, TypeIdx(c, ts.T("float")) })
           .UseCode()
           .EmitChain(Opcodes.Frame, new int[] { 0, 1 })
           .EmitChain(Opcodes.GetGVarScalar, new int[] { 0 })
@@ -58,7 +57,7 @@ public class TestGlobals : BHL_TestBase
         new ModuleCompiler()
           .UseInit()
           .EmitChain(Opcodes.Constant, new int[] { ConstIdx(c, 10) })
-          .EmitChain(Opcodes.MakeRef, new int[] { 0 })
+          .EmitChain(Opcodes.DeclGVar, new int[] { 0, TypeIdx(c, c.ns.T("float")) })
           .EmitChain(Opcodes.SetGVarScalar, new int[] { 0 })
           .UseCode()
           .EmitChain(Opcodes.Frame, new int[] { 0, 1 })
@@ -92,7 +91,7 @@ public class TestGlobals : BHL_TestBase
         new ModuleCompiler()
           .UseInit()
           .EmitChain(Opcodes.Constant, new int[] { ConstIdx(c, 10) })
-          .EmitChain(Opcodes.MakeRef, new int[] { 0 })
+          .EmitChain(Opcodes.DeclGVar, new int[] { 0, TypeIdx(c, c.ns.T("float")) })
           .EmitChain(Opcodes.SetGVarScalar, new int[] { 0 })
           .UseCode()
           .EmitChain(Opcodes.Frame, new int[] { 0, 1 })
@@ -644,4 +643,25 @@ public class TestGlobals : BHL_TestBase
     }
   }
 
+  [Fact]
+  public async Task TestMoreGlobalsThanOneByteHolds()
+  {
+    const int N = 400;
+    var lib = new System.Text.StringBuilder();
+    for(int i = 0; i < N; i += 4)
+      lib.Append($"int i{i} = {i}\n string s{i}\n []int a{i} = [{i}]\n class C{i} {{\n static int f\n }}\n");
+    lib.Append($"func int sum() {{\n i{N-4} += 1\n a{N-4}.Add(1)\n C{N-4}.f = 2\n s{N-4} += \"x\"\n return i{N-4} + a{N-4}[1] + C{N-4}.f + C0.f + i0\n }}\n");
+
+    var vm = await MakeVM(new Dictionary<string, string>()
+    {
+      { "lib.bhl", lib.ToString() },
+      { "main.bhl", $"import \"lib\"\n int own = 1\n func int test() {{ return sum() + own\n }}\n func string str() {{ return s0 + s{N-4} + (string)i200 + (string)a200[0]\n }}" }
+    });
+    vm.LoadModule("main");
+
+    //397 + 1 + 2 + 0 + 0, own
+    Assert.Equal(401, Execute(vm, "test").Stack.Pop().num);
+    Assert.Equal("x200200", Execute(vm, "str").Stack.Pop().str);
+    CommonChecks(vm);
+  }
 }

@@ -19,7 +19,7 @@ public class TestMaps : BHL_TestBase
         new ModuleCompiler()
           .UseInit()
           .EmitChain(Opcodes.New, new int[] { TypeIdx(c, c.ns.TMap("string", "int")) })
-          .EmitChain(Opcodes.MakeRef, new int[] { 0 })
+          .EmitChain(Opcodes.DeclGVar, new int[] { 0, TypeIdx(c, c.ns.TMap("string", "int")) })
           .EmitChain(Opcodes.SetGVar, new int[] { 0 })
       ;
 

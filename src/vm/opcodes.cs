@@ -14,6 +14,7 @@ public enum Opcodes
   GetVarScalar          = 8,
   SetVarScalar          = 9,
   DeclVar               = 10,
+  DeclGVar              = 23,
   SetGVar               = 11,
   GetGVar               = 12,
   GetGVarScalar         = 87,

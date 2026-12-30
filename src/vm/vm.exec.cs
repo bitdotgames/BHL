@@ -898,6 +898,7 @@ public partial class VM
       op_handlers[(int)Opcodes.SetGVarAttr] = OpcodeSetGVarAttr;
 
       op_handlers[(int)Opcodes.GetGVar] = OpcodeGetGVar;
+      op_handlers[(int)Opcodes.DeclGVar] = OpcodeDeclGVar;
       op_handlers[(int)Opcodes.SetGVar] = OpcodeSetGVar;
       op_handlers[(int)Opcodes.GetGVarScalar] = OpcodeGetGVarScalar;
       op_handlers[(int)Opcodes.SetGVarScalar] = OpcodeSetGVarScalar;
@@ -1013,6 +1014,7 @@ public partial class VM
       op_handlers[(int)Opcodes.SetGVarAttr] = &OpcodeSetGVarAttr;
 
       op_handlers[(int)Opcodes.GetGVar] = &OpcodeGetGVar;
+      op_handlers[(int)Opcodes.DeclGVar] = &OpcodeDeclGVar;
       op_handlers[(int)Opcodes.SetGVar] = &OpcodeSetGVar;
       op_handlers[(int)Opcodes.GetGVarScalar] = &OpcodeGetGVarScalar;
       op_handlers[(int)Opcodes.SetGVarScalar] = &OpcodeSetGVarScalar;
@@ -1342,6 +1344,27 @@ public partial class VM
           curr._refc?.Release();
 
           InitDefaultVal(type, ref curr);
+        }
+#if BHL_USE_OPCODE_SWITCH
+          break;
+#endif
+
+#if BHL_USE_OPCODE_SWITCH
+          case Opcodes.DeclGVar:
+#else
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        unsafe static void OpcodeDeclGVar(VM vm, ExecState exec, ref Region region, ref Frame frame, byte* bytes)
+#endif
+        {
+          int var_idx = (int)Bytecode.Decode24(bytes, ref exec.ip);
+          int type_idx = (int)Bytecode.Decode24(bytes, ref exec.ip);
+
+          var val_ref = ValRef.New(vm);
+          InitDefaultVal(frame.type_refs[type_idx], ref val_ref.val);
+
+          ref var val_ref_holder = ref frame.module.gvars.vals[var_idx];
+          val_ref_holder._refc?.Release();
+          val_ref_holder = new Val { type = Types.ValRef, _refc = val_ref };
         }
 #if BHL_USE_OPCODE_SWITCH
           break;

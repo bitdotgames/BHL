@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Writing to a field of a value type (`ClassSymbolNative.is_value_type`) which is itself a field, an array item
   or a result of a call is a compile error: `unit.pos.x = 1` changed a copy, silently. Assign it back instead:
   `var pos = unit.pos`, `pos.x = 1`, `unit.pos = pos`
+- A module may have more than 128 globals of its own, static fields included: they are declared with an opcode
+  of their own, `DeclGVar`
 
 ### Fixed
 - A native method called on a global variable got another variable as `self` (`exec.GetSelfRef()`), so a change
