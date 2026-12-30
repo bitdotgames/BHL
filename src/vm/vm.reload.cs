@@ -32,7 +32,7 @@ public partial class VM : INamedResolver
 
     new_module.decl.AssignId();
 
-    //NOTE: before it's registered: it throws if an import must be reloaded first
+    //NOTE: before it's registered: it throws if an import isn't loaded
     SetupDeclared(new_module);
     new_module.Setup(types, name => FindModule(name));
 

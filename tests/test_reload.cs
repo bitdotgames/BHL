@@ -509,17 +509,56 @@ public class TestReload : BHL_TestBase
 
     var v2 = await CompileVersion(ts, "func int a(int k) { return k }", "import \"lib\"\n func int test() { return a(7) }");
 
-    //the new importer needs the new lib, a refused reload changes nothing
-    var e = Assert.Throws<Exception>(() => vm.Reload(new Module(v2.Load("main", null))));
-    Assert.Contains("another version of module 'lib'", e.Message);
-    Assert.Equal(121, Execute(vm, "test").Stack.Pop().num);
-
     vm.Reload(new Module(v2.Load("lib", null)));
     vm.RelinkImports("lib");
     Assert.Equal(121, Execute(vm, "test").Stack.Pop().num);
 
     vm.Reload(new Module(v2.Load("main", null)));
     Assert.Equal(7, Execute(vm, "test").Stack.Pop().num);
+  }
+
+  [Fact]
+  public async Task TestImporterReloadedBeforeItsImportHasANewFunction()
+  {
+    var ts = new Types();
+    var vm = new VM(ts, await CompileVersion(ts, "func int a() { return 1 }\n func int b() { return 2 }", RelinkMain));
+    vm.LoadModule("main");
+
+    var v2 = await CompileVersion(ts, "func int c(int k) { return k }",
+      "import \"lib\"\n func int test() { return c(7) }\n func int test_ptr() { func int(int) p = c\n return p(8) }");
+    vm.Reload(new Module(v2.Load("main", null)));
+    foreach(var func in new[] {"test", "test_ptr"})
+    {
+      Assert.Contains("which module 'lib' doesn't have", Assert.Throws<VM.Error>(() => Execute(vm, func)).InnerException.Message);
+      //the failed fiber must not be ticked again
+      vm.Stop();
+    }
+
+    vm.Reload(new Module(v2.Load("lib", null)));
+    vm.RelinkImports("lib");
+    Assert.Equal(7, Execute(vm, "test").Stack.Pop().num);
+    Assert.Equal(8, Execute(vm, "test_ptr").Stack.Pop().num);
+  }
+
+  [Fact]
+  public async Task TestReloadOfMutualImportsWithNewFunctions()
+  {
+    var ts = new Types();
+    var vm = new VM(ts, await CompileVersion(ts,
+      "import \"main\"\n func int a() { return 1 }",
+      "import \"lib\"\n func int b() { return 2 }\n func int test() { return a() }"));
+    vm.LoadModule("main");
+    Assert.Equal(1, Execute(vm, "test").Stack.Pop().num);
+
+    var v2 = await CompileVersion(ts,
+      "import \"main\"\n func int a2() { return b2() + 1 }",
+      "import \"lib\"\n func int b2() { return 5 }\n func int test() { return a2() }");
+    foreach(var name in new[] {"main", "lib"})
+    {
+      vm.Reload(new Module(v2.Load(name, null)));
+      vm.RelinkImports(name);
+    }
+    Assert.Equal(6, Execute(vm, "test").Stack.Pop().num);
   }
 
   [Fact]

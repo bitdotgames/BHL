@@ -1604,6 +1604,8 @@ public partial class VM
           uint args_bits = Bytecode.Decode32(bytes, ref exec.ip);
 
           ref var func = ref frame.module._imported_funcs[imported_idx];
+          if(func.symb == null)
+            throw frame.module.MakeNotLinkedError(imported_idx);
           int func_ip = func.symb._ip_addr;
 
           int new_frame_idx = exec.frames_count;
@@ -1967,6 +1969,8 @@ public partial class VM
           int imported_idx = (int)Bytecode.Decode16(bytes, ref exec.ip);
 
           ref var func = ref frame.module._imported_funcs[imported_idx];
+          if(func.symb == null)
+            throw frame.module.MakeNotLinkedError(imported_idx);
 
           var ptr = FuncPtr.New(vm);
           ptr.Init(func.module, func.symb._ip_addr);

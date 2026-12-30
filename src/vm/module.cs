@@ -96,11 +96,15 @@ public class Module : INamedResolver
     for(int i = 0; i < _imported_funcs.Length; ++i)
     {
       var mod = _imported[imported_funcs[i].import_idx];
-      var symb = imported_funcs[i].Find(mod.decl);
-      if(symb == null)
-        throw new Exception("Module '" + name + "' was compiled against another version of module '" + mod.name + "': no function #" + imported_funcs[i].func_idx);
-      _imported_funcs[i] = new ImportedFunc { module = mod, symb = symb };
+      //NOTE: none if the import is still of an older version: RelinkImport finds it once that is reloaded
+      _imported_funcs[i] = new ImportedFunc { module = mod, symb = imported_funcs[i].Find(mod.decl) };
     }
+  }
+
+  internal Exception MakeNotLinkedError(int imported_idx)
+  {
+    return new Exception("Module '" + name + "' calls a function which module '" + _imported_funcs[imported_idx].module.name +
+      "' doesn't have: it was compiled against another version of it, which must be reloaded and relinked");
   }
 
   //NOTE: a function which is gone or takes other arguments stays the old one, until this module is reloaded as well

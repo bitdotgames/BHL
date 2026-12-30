@@ -110,7 +110,7 @@ public class HotReloadExample
           //NOTE: uniform for every changed module - RelinkImports on one that nobody
           //      currently imports is simply a no-op, so there's nothing module-specific
           //      to branch on here
-          foreach(var module_name in ImportsFirst(changed_modules.Keys, new_loader))
+          foreach(var module_name in changed_modules.Keys)
           {
             var new_decl = new_loader.Load(module_name, null);
             //NOTE: the changed-file signal can be noisy (an editor's temp/swap file that
@@ -167,26 +167,6 @@ public class HotReloadExample
     var fb = vm.Start(func);
     while(vm.Tick()) {}
     return fb.Stack.Pop();
-  }
-
-  //NOTE: a changed module may need what is new in a module it imports
-  static List<string> ImportsFirst(ICollection<string> names, ModuleLoader loader)
-  {
-    var sorted = new List<string>();
-    var visited = new HashSet<string>();
-
-    void Visit(string name)
-    {
-      if(!names.Contains(name) || !visited.Add(name))
-        return;
-      foreach(var imported in loader.Load(name, null)?.imports ?? new List<string>())
-        Visit(imported);
-      sorted.Add(name);
-    }
-
-    foreach(var name in names)
-      Visit(name);
-    return sorted;
   }
 
   static async Task<Stream> RecompileModule(string dir)
