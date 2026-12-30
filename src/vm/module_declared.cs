@@ -221,7 +221,7 @@ public class ModuleDeclared : INamedResolver
       initcode = compiled.initcode,
       bytecode = compiled.bytecode,
       constants = compiled.constants,
-      total_gvars_num = gvar_index.Count,
+      total_gvars_num = total_gvars_num,
       local_gvars_num = local_gvars_num,
       line_ips = compiled.ip2src_line.ips,
       line_nums = compiled.ip2src_line.lines,

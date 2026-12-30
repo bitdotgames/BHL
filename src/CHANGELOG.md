@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - `static func init()` of a module wasn't called, another function was, if native bindings had a namespace.
   Files compiled earlier are fixed as well
+- `CachingModuleLoader` threw `IndexOutOfRangeException` for a module with initialized global variables: one
+  written before it was set up had their number as 0
 
 ### Performance
 - Registering a native function no longer scans the ones registered before it in the module

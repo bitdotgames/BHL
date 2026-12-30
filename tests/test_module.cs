@@ -1863,6 +1863,34 @@ public class TestModule : BHL_TestBase
   }
 
   [Fact]
+  public async Task TestCachingModuleLoaderWithGlobalVars()
+  {
+    var files = MakeFiles(new Dictionary<string, string>() {
+      {"bhl1.bhl", @"
+      class Pos { int x int y }
+      Pos pos = {x: 1, y: 2}
+      int num = 3
+      "},
+      {"bhl2.bhl", @"
+      import ""bhl1""
+      []int nums = [4, 5]
+      func int test() { return pos.x + pos.y + num + nums[0] + nums[1] }
+      "},
+    });
+
+    var ts = new Types();
+    var loader = new CachingModuleLoader(ts, new ModuleLoader(ts, await CompileFiles(files)));
+    for(int i = 0; i < 2; ++i)
+    {
+      var vm = new VM(ts, loader);
+      vm.LoadModule("bhl2");
+      Assert.Equal(15, Execute(vm, "test").Stack.Pop().num);
+      CommonChecks(vm);
+    }
+    Assert.Equal(2, loader.Hits);
+  }
+
+  [Fact]
   public async Task TestCachingModuleLoader()
   {
     string bhl1 = @"
