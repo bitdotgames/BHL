@@ -30,6 +30,33 @@ public class TestInit : BHL_TestBase
   }
 
   [Fact]
+  public void TestAutoCallInitFuncIfBindingsHaveNamespace()
+  {
+    string bhl = @"
+    static int foo = 0
+
+    static func init()
+    {
+      foo = foo + 10
+    }
+
+    static func not_init()
+    {
+      foo = -1
+    }
+
+    func int test()
+    {
+      return foo
+    }
+    ";
+
+    var vm = MakeVM(bhl, ts => ts.ns.Nest("sub").Define(new FuncSymbolNative(new Origin(), "Foo", Types.Void, null)));
+    Assert.Equal(10, Execute(vm, "test").Stack.Pop().num);
+    CommonChecks(vm);
+  }
+
+  [Fact]
   public void TestDontCallNonLocalInitFunc()
   {
     string bhl = @"

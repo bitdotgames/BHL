@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `static func init()` of a module wasn't called, another function was, if native bindings had a namespace.
+  Files compiled earlier are fixed as well
+
 ### Performance
 - Registering a native function no longer scans the ones registered before it in the module
 
