@@ -5,6 +5,13 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- An interface inheriting from another one of the same namespace by its short name was "not a valid interface"
+- With an interface of another file which inherits from a third one, a class or an interface wasn't accepted as
+  that third one: "incompatible types"
+
 ## [3.0.0-beta71]
 
 ### Fixed

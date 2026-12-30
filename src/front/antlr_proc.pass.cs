@@ -154,6 +154,11 @@ public partial class ANTLR_Processor
       WrapError(kv.Value, () => kv.Value.Phase_ParseTypes2());
     Done("parse types 2");
 
+    //NOTE: a class caches what its interfaces inherit from, so these must be known in all files
+    foreach(var kv in proc_bundle.file2proc)
+      WrapError(kv.Value, () => kv.Value.Phase_SetupTypes());
+    Done("setup types");
+
     //NOTE: we may setup cached module classes only when processed classes
     //      are also setup
     SetupCachedModules(
@@ -405,7 +410,10 @@ public partial class ANTLR_Processor
 
       PopScope();
     }
+  }
 
+  internal void Phase_SetupTypes()
+  {
     for(int p = 0; p < passes.Count; ++p)
     {
       var pass = passes[p];
