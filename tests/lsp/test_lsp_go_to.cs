@@ -288,3 +288,32 @@ public class TestLSPGoToDefinition : TestLSPShared, IDisposable
     Assert.Equal(0, result.First().Location!.Range.Start.Character);
   }
 }
+
+public class TestLSPGoToInterfaceMethod : TestLSPShared, IDisposable
+{
+  TestLSPHost srv = NewTestServer();
+
+  public void Dispose()
+  {
+    srv.Dispose();
+  }
+
+  [Fact]
+  public async Task _1()
+  {
+    CleanTestFiles();
+    var uri = MakeTestDocument("bhl1.bhl", @"
+  interface IFoo {
+    func int Bar()
+  }
+
+  func test(IFoo foo) {
+    foo.Bar() //call
+  }
+  ");
+    await SendInit(srv);
+
+    var start = (await GoToDefinition(srv, uri, "ar() //call")).First().Location.Range.Start;
+    Assert.Equal((2, 4), (start.Line, start.Character));
+  }
+}
