@@ -858,6 +858,10 @@ public class Workspace
       var txt = tokens[i].GetText();
       if(txt == "(")
       {
+        //NOTE: commas of 'foo<A, B>(' don't separate arguments
+        for(int k = SkipTypeArgs(tokens, i - 1) + 1; k < i; k++)
+          if(tokens[k].GetText() == ",")
+            --cur_commas;
         stack.Push((i, cur_commas));
         cur_commas = 0;
       }
@@ -879,7 +883,7 @@ public class Workspace
     int active_param = cur_commas;
 
     // Token immediately before '(' should be the function name.
-    int name_idx = open_paren_idx - 1;
+    int name_idx = SkipTypeArgs(tokens, open_paren_idx - 1);
     if(name_idx < 0)
       return null;
     var name_tok = tokens[name_idx].GetText();
@@ -916,22 +920,70 @@ public class Workspace
     return BuildSignatureHelp(func_sym, active_param);
   }
 
+  // For 'foo<A, []B>' ending at 'idx' returns the index of 'foo', otherwise 'idx' itself
+  static int SkipTypeArgs(List<TerminalNodeImpl> tokens, int idx)
+  {
+    if(idx < 0 || tokens[idx].Symbol.Type != bhlLexer.GT)
+      return idx;
+
+    for(int i = idx - 1; i > 0; i--)
+    {
+      switch(tokens[i].Symbol.Type)
+      {
+        case bhlLexer.LT:
+          return tokens[i - 1].Symbol.Type == bhlLexer.NAME ? i - 1 : idx;
+        case bhlLexer.NAME:
+        case bhlLexer.DOT:
+        case bhlLexer.COMMA:
+        case bhlLexer.OPEN_BRACKET:
+        case bhlLexer.CLOSE_BRACKET:
+        case bhlLexer.OPEN_PAREN:
+        case bhlLexer.CLOSE_PAREN:
+        case bhlLexer.FUNC:
+        case bhlLexer.CORO:
+          break;
+        default:
+          return idx;
+      }
+    }
+    return idx;
+  }
+
   static SignatureHelp BuildSignatureHelp(FuncSymbol func_sym, int active_param)
+  {
+    var (label, param_labels) = DescribeFunc(func_sym);
+
+    var sig = new SignatureInformation
+    {
+      Label = label,
+      Parameters = new Container<ParameterInformation>(
+        param_labels.ConvertAll(l => new ParameterInformation { Label = new ParameterInformationLabel(l) })),
+    };
+
+    return new SignatureHelp
+    {
+      Signatures = new Container<SignatureInformation>(sig),
+      ActiveSignature = 0,
+      ActiveParameter = param_labels.Count > 0 ? System.Math.Min(active_param, param_labels.Count - 1) : 0,
+    };
+  }
+
+  static (string label, List<string> param_labels) DescribeFunc(FuncSymbol func_sym)
   {
     int arg_count = func_sym.signature.arg_types.Count;
 
     // Build parameters using GetArg(i) which correctly skips the implicit 'this'
     // argument that non-static class methods store at members[0].
-    var param_infos = new List<ParameterInformation>(arg_count);
     var param_labels = new List<string>(arg_count);
     for(int i = 0; i < arg_count; i++)
     {
       var arg = func_sym.GetArg(i);
+      if(Generics.IsFactory(arg))
+        continue;
       bool variadic = func_sym.signature.attribs.HasFlag(FuncSignatureAttrib.VariadicArgs)
                       && i == arg_count - 1;
       string param_label = (variadic ? "..." : "") + func_sym.signature.arg_types[i] + " " + arg.name;
       param_labels.Add(param_label);
-      param_infos.Add(new ParameterInformation { Label = new ParameterInformationLabel(param_label) });
     }
 
     // Build the label string the same way FuncSymbol.ToString() does, but using
@@ -940,20 +992,12 @@ public class Workspace
     string name = func_sym.name == ClassSymbol.CTOR_NAME && func_sym.scope is ClassSymbol
       ? func_sym.signature.return_type.ToString()
       : func_sym.signature.return_type + " " + func_sym.name;
-    string label = $"{coro}func {name}({string.Join(",", param_labels)})";
+    var type_params = Generics.GetTypeParams(func_sym.signature)
+      .ConvertAll(tp => tp.Constraint == "" ? tp.GetName() : tp.GetName() + " : " + tp.ConstraintName);
+    if(func_sym is FuncSymbolScript && type_params.Count > 0)
+      name += "<" + string.Join(", ", type_params) + ">";
 
-    var sig = new SignatureInformation
-    {
-      Label = label,
-      Parameters = new Container<ParameterInformation>(param_infos),
-    };
-
-    return new SignatureHelp
-    {
-      Signatures = new Container<SignatureInformation>(sig),
-      ActiveSignature = 0,
-      ActiveParameter = arg_count > 0 ? System.Math.Min(active_param, arg_count - 1) : 0,
-    };
+    return ($"{coro}func {name}({string.Join(",", param_labels)})", param_labels);
   }
 
   static bool IsInsideString(BHLDocument document, Position position)
@@ -1072,6 +1116,7 @@ public class Workspace
         if(depth != 0) break; // unbalanced
         is_call = true;
         if(i < 0) break;
+        i = SkipTypeArgs(line_tokens, i);
         tok = line_tokens[i];
         txt = tok.GetText();
       }
@@ -1136,7 +1181,7 @@ public class Workspace
     if(sym == null)
       return (null, false);
     if(is_call && sym is FuncSymbol fs)
-      return (fs.GetReturnType() as IScope, false);
+      return (ScopeFromType(fs.GetReturnType()), false);
     // Class name used directly → show only static members
     if(sym is ClassSymbol cs)
       return (cs, true);
@@ -1145,8 +1190,14 @@ public class Workspace
       return (direct, false);
     // Instance variable → show all members of its type
     if(sym is VariableSymbol vs)
-      return (vs.type.Get() as IScope, false);
+      return (ScopeFromType(vs.type.Get()), false);
     return (null, false);
+  }
+
+  //NOTE: of T only its interface is known
+  static IScope ScopeFromType(IType type)
+  {
+    return (type is TypeParamType tp ? tp.Interface : type) as IScope;
   }
 
   // Returns the 'this' FuncArgSymbol for the innermost non-static class method whose
@@ -1456,6 +1507,9 @@ public class Workspace
   // completion details — that's noise in a hover tooltip for a symbol already in view.
   public static string DescribeSymbolKind(Symbol sym)
   {
+    if(sym is FuncSymbolScript fs && Generics.HasTypeParams(fs.signature))
+      return DescribeFunc(fs).label;
+
     // Strip any existing "[native] " prefix from ToString() — completion details re-append it.
     var desc = sym.ToString();
     if(desc.StartsWith("[native] "))
