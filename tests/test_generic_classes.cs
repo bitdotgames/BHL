@@ -1,0 +1,538 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading.Tasks;
+using bhl;
+using Xunit;
+
+public class TestGenericClasses : BHL_TestBase
+{
+  const string Stack = @"
+    interface IUnit {
+      func string Name()
+    }
+
+    class Orc : IUnit {
+      string name
+      func string Name() { return this.name }
+    }
+
+    class Stack<T> {
+      []T items
+      T last
+
+      func Stack() {
+        this.items = []
+      }
+
+      func Push(T v) {
+        this.items.Add(v)
+        this.last = v
+      }
+
+      func T Pop() {
+        T v = this.items[this.items.Count - 1]
+        this.items.RemoveAt(this.items.Count - 1)
+        return v
+      }
+
+      func int Count() {
+        return this.items.Count
+      }
+
+      func []T Items() {
+        return this.items
+      }
+
+      func Stack<T> Self() {
+        return this
+      }
+
+      func PushAll(Stack<T> other) {
+        foreach(T it in other.items) {
+          this.Push(it)
+        }
+      }
+
+      func bool Any(func bool(T) pred) {
+        foreach(T it in this.items) {
+          if(pred(it)) {
+            return true
+          }
+        }
+        return false
+      }
+    }
+
+    class Pair<K, V> {
+      K key
+      V val
+
+      func Pair(K key, V val) {
+        this.key = key
+        this.val = val
+      }
+
+      func Pair<K, V> Me() {
+        return this
+      }
+    }
+
+    class Max<T : comparable> {
+      T val
+      func Add(T v) {
+        if(v > this.val) {
+          this.val = v
+        }
+      }
+    }
+
+    class Names<T : IUnit> : IUnit {
+      []T units
+      func string Name() {
+        string res = """"
+        foreach(T u in this.units) {
+          res = res + u.Name()
+        }
+        return res
+      }
+    }
+
+    class Pool<T : new> {
+      func T Get() {
+        return new T
+      }
+      func T Lazy() {
+        return func T() { return new T }()
+      }
+    }
+
+    class Counted {
+      int n
+      func Counted(int n = 7) { this.n = n }
+    }
+
+    func T make<T : new>() { return new T }
+
+    class Maker<T : new> {
+      func T Make() { return make<T>() }
+    }
+
+    class Two<A : new, B : new> {
+      func A, B Both() { return new A, new B }
+    }
+
+    class Event<T> {
+      []func bool(T) subs
+      func bool(T) last
+      func Add(func bool(T) fn) {
+        if(this.subs == null) {
+          this.subs = []
+        }
+        this.subs.Add(fn)
+        this.last = fn
+      }
+      func int Fire(T v, int from = 0) {
+        int n = from
+        foreach(func bool(T) fn in this.subs) {
+          if(fn(v)) {
+            n += 1
+          }
+        }
+        return n
+      }
+      func T, int Echo(T v) { return v, 1 }
+    }
+
+    enum Kind { A = 1 B = 2 }
+
+    func T pop<T>(Stack<T> s) { return s.Pop() }
+
+    func K pop2<K>(Stack<K> s) {
+      K v = s.Pop()
+      s.Push(v)
+      return v
+    }
+
+    func string yes(bool b) { return b ? ""y"" : ""n"" }
+
+    func string test() {
+      Stack<int> ints = new Stack<int>
+      ints.Push(1)
+      ints.Push(2)
+      any a = ints
+    ";
+
+  [Theory]
+  //plain usage
+  [InlineData("return (string)(ints.Pop() + ints.Pop())", "3")]
+  [InlineData("var s = new Stack<string>()\n s.Push(\"a\")\n return s.Pop() + \"b\"", "ab")]
+  [InlineData("return (string)ints.items[1]", "2")]
+  [InlineData("return (string)ints.Self().Self().Pop()", "2")]
+  [InlineData("Stack<int> b = new Stack<int>\n b.PushAll(ints)\n return (string)b.Count()", "2")]
+  [InlineData("return yes(ints.Any(func bool(int i) { return i == 2 }))", "y")]
+  [InlineData("var fn = ints.Push\n fn(5)\n return (string)ints.Pop()", "5")]
+  [InlineData("[]Stack<int> all = [ints]\n return (string)all[0].Pop()", "2")]
+  [InlineData("[string]Stack<int> all = []\n all[\"a\"] = ints\n return (string)all[\"a\"].Pop()", "2")]
+  [InlineData("Max<int> m = {}\n m.Add(3)\n m.Add(2)\n return (string)m.val", "3")]
+  [InlineData("Max<float> m = {val: 5}\n m.Add(3)\n return (string)m.val", "5")]
+  [InlineData("var n = new Names<Orc> {units: [{name: \"a\"}, {name: \"b\"}]}\n return n.Name()", "ab")]
+  [InlineData("IUnit n = new Names<Orc> {units: [{name: \"a\"}]}\n return n.Name()", "a")]
+  [InlineData("IUnit n = new Names<Orc>\n return yes(n is Names<Orc>)", "y")]
+  //nested
+  [InlineData("var s = new Stack<Stack<int>>\n s.Push(ints)\n return (string)s.Pop().Pop()", "2")]
+  [InlineData("var p = new Pair<int, Pair<string, Stack<Stack<int>>>>(1, null)\n return yes(p.val == null)", "y")]
+  [InlineData("var p = new Pair<string, int>(\"a\", 3)\n return p.Me().key + (string)p.Me().val", "a3")]
+  [InlineData("return (string)(16 >> 2)", "4")]
+  //types in the runtime
+  [InlineData("return yes(a is Stack<int>)", "y")]
+  [InlineData("return yes(a is Stack<string>)", "n")]
+  [InlineData("return yes(a is Stack<float>)", "n")]
+  [InlineData("return yes(a as Stack<string> == null)", "y")]
+  [InlineData("return (string)(a as Stack<int>).Pop()", "2")]
+  [InlineData("return (string)((Stack<int>)a).Pop()", "2")]
+  [InlineData("return yes(typeof(Stack<int>) == typeof(Stack<int>))", "y")]
+  [InlineData("return yes(typeof(Stack<int>) == typeof(Stack<string>))", "n")]
+  [InlineData("any s = new Stack<Stack<int>>\n return yes(s is Stack<Stack<int>>) + yes(s is Stack<Stack<string>>)", "yn")]
+  [InlineData("any s = ints.Self()\n return yes(s is Stack<int>)", "y")]
+  [InlineData("any s = ints.Items()\n return yes(s is []int)", "y")]
+  [InlineData("any s = ints.items\n return yes(s is []int)", "y")]
+  //default values
+  [InlineData("var s = new Stack<int>\n any v = s.last\n return yes(v is int) + (string)s.last", "y0")]
+  [InlineData("var s = new Stack<string>\n return \"[\" + s.last + \"]\"", "[]")]
+  [InlineData("var s = new Stack<Orc>\n return yes(s.last == null)", "y")]
+  //T : new
+  [InlineData("return (string)(new Pool<Counted>).Get().n", "7")]
+  [InlineData("var p = new Pool<Counted>\n return (string)p.Lazy().n", "7")]
+  [InlineData("Pool<Counted> p = {}\n any c = p.Get()\n return yes(c is Counted)", "y")]
+  [InlineData("var p = new Pool<Stack<int>>\n any c = p.Get()\n return yes(c is Stack<int>)", "y")]
+  [InlineData("var p = new Maker<Counted>\n return (string)p.Make().n", "7")]
+  [InlineData("return (string)make<Pool<Counted>>().Get().n", "7")]
+  [InlineData("var t = new Two<Counted, Stack<int>>\n Counted c, Stack<int> s = t.Both()\n any x = s\n return (string)c.n + yes(x is Stack<int>)", "7y")]
+  //members
+  [InlineData("var e = new Event<int>\n e.Add(func bool(int i) { return i > 1 })\n return (string)e.Fire(2) + (string)e.Fire(1, 5) + yes(e.last(3))", "15y")]
+  [InlineData("var e = new Event<string>\n string s, int n = e.Echo(\"a\")\n return s + (string)n", "a1")]
+  [InlineData("var e = new Event<Kind>\n Kind k, int n = e.Echo(Kind.B)\n return (string)(int)k", "2")]
+  [InlineData("ints.items[0] = 7\n ints.items.Add(8)\n return (string)ints.items[0] + (string)ints.Pop()", "78")]
+  [InlineData("int sum = 0\n foreach(int i in ints.items) { sum += i }\n return (string)sum", "3")]
+  [InlineData("ints.last += 5\n return (string)ints.last", "7")]
+  [InlineData("Stack<int> none = null\n none?.Push(1)\n return yes(none == null)", "y")]
+  [InlineData("var fn = func() { ints.Push(9) }\n fn()\n return (string)ints.Pop()", "9")]
+  [InlineData("Stack<[]int> s = new Stack<[]int>\n s.Push([1, 2])\n return (string)s.Pop()[1]", "2")]
+  [InlineData("var s = new Stack<func int()>\n s.Push(func int() { return 4 })\n return (string)s.Pop()()", "4")]
+  //generic functions
+  [InlineData("return (string)pop(ints)", "2")]
+  [InlineData("return (string)pop2(ints)", "2")]
+  [InlineData("return (string)pop2(new Stack<int> {items: [9]})", "9")]
+  public void TestGenericClass(string code, string result)
+  {
+    var vm = MakeVM(Stack + code + "\n}");
+    Assert.Equal(result, Execute(vm, "test").Stack.Pop().str);
+    CommonChecks(vm);
+  }
+
+  [Theory]
+  [InlineData("ints.Push(\"a\")", "incompatible types: 'int' and 'string'")]
+  [InlineData("string s = ints.Pop()", "incompatible types: 'string' and 'int'")]
+  [InlineData("ints.items = [\"a\"]", "incompatible types: 'int' and 'string'")]
+  [InlineData("ints.last = \"a\"", "incompatible types: 'int' and 'string'")]
+  [InlineData("Stack<string> s = ints", "incompatible types: 'Stack<string>' and 'Stack<int>'")]
+  [InlineData("Stack<IUnit> s = new Stack<Orc>", "incompatible types: 'Stack<IUnit>' and 'Stack<Orc>'")]
+  [InlineData("ints.PushAll(new Stack<string>)", "incompatible types: 'Stack<int>' and 'Stack<string>'")]
+  [InlineData("var s = new Stack<int> {items: [\"a\"]}", "incompatible types: 'int' and 'string'")]
+  [InlineData("var p = new Pair<int, string>(\"a\", 1)", "incompatible types: 'int' and 'string'")]
+  [InlineData("Stack s = null", "class 'Stack' needs 1 type argument(s): 'Stack<..>'")]
+  [InlineData("var s = new Stack", "class 'Stack' needs 1 type argument(s): 'Stack<..>'")]
+  [InlineData("Stack<int, int> s = null", "class 'Stack' has 1 type parameter(s), got 2")]
+  [InlineData("Orc<int> s = null", "'Orc' is not a generic class")]
+  [InlineData("Stack<Foo> s = null", "type 'Foo' not found")]
+  [InlineData("Max<string> m = null", "type 'string' doesn't satisfy 'T : comparable' of 'Max'")]
+  [InlineData("Names<Counted> m = null", "type 'Counted' doesn't satisfy 'T : IUnit' of 'Names'")]
+  [InlineData("var p = new Pool<int>", "type 'int' doesn't satisfy 'T : new' of 'Pool'")]
+  [InlineData("ints.items.Add(\"a\")", "incompatible types: 'int' and 'string'")]
+  [InlineData("var e = new Event<int>\n e.Add(func bool(string s) { return true })", "incompatible types")]
+  [InlineData("int i = ints?.Pop()", "'?.' is only allowed in a call statement")]
+  [InlineData("[Stack]int m = null", "class 'Stack' needs 1 type argument(s)")]
+  [InlineData("ints.Push<int>(1)", "'Push' is not a generic function")]
+  [InlineData("int i = 16 > > 2", "unexpected space in '>>'")]
+  public void TestErrorsInUsage(string code, string error)
+  {
+    AssertError<Exception>(() => Compile(Stack + code + "\n return \"\"\n}"), error);
+  }
+
+  [Theory]
+  [InlineData("class A<T> { static int n }", "static members of generic classes are not supported")]
+  [InlineData("class A<T> { static func foo() {} }", "static members of generic classes are not supported")]
+  [InlineData("class A<T> { func foo<K>(K k) {} }", "generic methods are not supported")]
+  [InlineData("class B {}\n class A<T> : B {}", "inheritance of generic classes is not supported")]
+  [InlineData("class B<T> {}\n class A : B {}", "inheritance of generic classes is not supported")]
+  [InlineData("class A<T, T> {}", "already defined type parameter 'T'")]
+  [InlineData("class A<T : Foo> {}", "unknown constraint 'Foo'")]
+  [InlineData("class A<T> { func foo() { A<T> a = new A<T> } }", "can't create an instance of 'A<..>' here")]
+  [InlineData("class A<T> { func foo() { A<T> a = {} } }", "can't create an instance of 'A<..>' here")]
+  [InlineData("class A<T> {}\n func foo<K>(K k) { var a = new A<K> }", "can't create an instance of 'A<..>' here")]
+  [InlineData("class A<T> { func T foo() { return new T } }", "can't create an instance of type parameter 'T'")]
+  [InlineData("class A<T> { func bool foo(any a) { return a is A<T> } }", "a type parameter is unknown in the runtime")]
+  [InlineData("class A<T> { func bool foo(T a, T b) { return a > b } }", "operator '>' cannot be applied")]
+  [InlineData("class A<T : comparable> {}\n class B<T> { A<T> a }", "type 'T' doesn't satisfy 'T : comparable' of 'A'")]
+  [InlineData("interface IFoo { func int foo() }\n class A<T> : IFoo {}", "doesn't implement interface 'IFoo'")]
+  [InlineData("class A<T> {}\n func T foo(A<T> a) {}", "type 'T' not found")]
+  public void TestErrorsInDeclaration(string code, string error)
+  {
+    AssertError<Exception>(() => Compile(code), error);
+  }
+
+  [Fact]
+  public void TestClassRefersToItself()
+  {
+    var vm = MakeVM(@"
+    class Node<T> {
+      T val
+      Node<T> next
+      Node<Node<T>> deep
+      func Node<T> Last() {
+        Node<T> n = this
+        while(n.next != null) {
+          n = n.next
+        }
+        return n
+      }
+    }
+
+    func int test() {
+      Node<int> n = {val: 1, next: {val: 2, next: {val: 3}}}
+      return n.Last().val
+    }
+    ");
+    Assert.Equal(3, Execute(vm, "test").Stack.Pop().num);
+    CommonChecks(vm);
+  }
+
+  [Fact]
+  public void TestTypeParamsOfTheSameNameAreNotMixed()
+  {
+    var vm = MakeVM(@"
+    func int count<T>([]T arr) { return arr.Count }
+
+    func T max<T : comparable>([]T arr) {
+      T res = arr[0]
+      foreach(T it in arr) {
+        if(it > res) {
+          res = it
+        }
+      }
+      return res
+    }
+
+    class Arr<T : comparable> {
+      []T arr
+      func T Max() { return max(this.arr) }
+    }
+
+    func int test() {
+      Arr<int> a = {arr: [1, 5, 2]}
+      return a.Max() + count(a.arr)
+    }
+    ");
+    Assert.Equal(8, Execute(vm, "test").Stack.Pop().num);
+    CommonChecks(vm);
+    AssertError<Exception>(() => Compile(@"
+    func int count<T>([]T arr) { return arr.Count }
+    func T max<T : comparable>([]T arr) { return arr[0] }
+    func test() { max([""a""]) }"), "can't determine type");
+    AssertError<Exception>(() => Compile(@"
+    func int count<T>([]T arr) { return arr.Count }
+    func T max<T : comparable>([]T arr) { return arr[0] }
+    func test() { []string s = []
+      max(s) }"), "doesn't satisfy 'T : comparable'");
+  }
+
+  [Fact]
+  public void TestCoroAndVirtualMethods()
+  {
+    var vm = MakeVM(@"
+    class Task<T> {
+      T res
+      coro func T Wait() {
+        yield()
+        return this.res
+      }
+      coro func []T WaitAll() {
+        yield()
+        return [this.res]
+      }
+      virtual func T Get() { return this.res }
+    }
+
+    coro func bool test() {
+      Task<int> t = {res: 5}
+      any all = yield t.WaitAll()
+      return yield t.Wait() + t.Get() == 10 && all is []int
+    }
+    ");
+    Assert.True(Execute(vm, "test").Stack.Pop().bval);
+    CommonChecks(vm);
+  }
+
+  const string Lib = @"
+    namespace col {
+      interface INamed {
+        func string Name()
+      }
+
+      class Item : INamed {
+        int id
+        func string Name() { return ""i"" + (string)this.id }
+      }
+
+      class Bag<T : INamed> : INamed {
+        []T items
+        T last
+        func Bag() { this.items = [] }
+        func Bag<T> Add(T v) {
+          this.items.Add(v)
+          this.last = v
+          return this
+        }
+        func string Name() { return this.last.Name() }
+      }
+
+      class Box<T : new> {
+        T val
+        func T Fill() {
+          this.val = new T
+          return this.val
+        }
+      }
+    }
+    ";
+
+  static readonly Dictionary<string, string> Files = new Dictionary<string, string>()
+  {
+    { "lib.bhl", Lib },
+    { "make.bhl", @"
+      import ""lib""
+      func col.Bag<col.Item> make_bag() {
+        var b = new col.Bag<col.Item>
+        return b.Add({id: 1})
+      }
+      func any make_box() {
+        var b = new col.Box<col.Item>
+        b.Fill().id = 5
+        return b
+      }"
+    },
+    { "main.bhl", @"
+      import ""lib""
+      import ""make""
+      class Item {}
+      func bool test() {
+        col.Bag<col.Item> bag = make_bag()
+        bag.Add({id: 3})
+        any a = bag
+        any box = make_box()
+        col.INamed named = bag
+        return a is col.Bag<col.Item> &&
+          !(a is col.Box<col.Item>) &&
+          box is col.Box<col.Item> &&
+          !(box is col.Box<Item>) &&
+          ((col.Box<col.Item>)box).val.id == 5 &&
+          named.Name() == ""i3"" && bag.items.Count == 2 &&
+          typeof(col.Bag<col.Item>) == typeof(col.Bag<col.Item>)
+      }"
+    },
+  };
+
+  [Fact]
+  public async Task TestSameTypeInSeveralFiles()
+  {
+    var vm = await MakeVM(Files);
+    vm.LoadModule("main");
+    Assert.True(Execute(vm, "test").Stack.Pop().bval);
+    CommonChecks(vm);
+  }
+
+  [Theory]
+  [InlineData("main.bhl")]
+  [InlineData("make.bhl")]
+  [InlineData("lib.bhl")]
+  public async Task TestSameTypeWithCachedFiles(string changed)
+  {
+    var src = Files;
+    var files = MakeFiles(src);
+    await CompileFiles(new CompilationExecutor(), MakeCompileConf(files, use_cache: true));
+
+    var path = files.Find(f => f.EndsWith(changed));
+    File.WriteAllText(path, src[changed] + "\nfunc extra() {}\n");
+    File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(1));
+
+    var ts = new Types();
+    var vm = new VM(ts, new ModuleLoader(ts, await CompileFiles(new CompilationExecutor(), MakeCompileConf(files, use_cache: true))));
+    vm.LoadModule("main");
+    Assert.True(Execute(vm, "test").Stack.Pop().bval);
+    CommonChecks(vm);
+  }
+
+  [Fact]
+  public async Task TestConstraintIsCheckedInOtherFiles()
+  {
+    var files = new Dictionary<string, string>(Files);
+    files["main.bhl"] = "import \"lib\"\n class Foo {}\n class Bar { col.Bag<Foo> bag }";
+    await AssertErrorAsync<Exception>(() => CompileFiles(files), "type 'Foo' doesn't satisfy 'T : col.INamed' of 'Bag'");
+  }
+
+  [Fact]
+  public void TestReload()
+  {
+    var ts = new Types();
+    string Src(string extra, int mul) => @"
+    class Item { int id }
+    class Box<T> {
+      " + extra + @"
+      T val
+      []T all
+      func int Mul(int v) { return v * " + mul + @" }
+    }
+    func Box<int> make() { return new Box<int> {val: 5, all: [1, 2]} }
+    func Box<Item> make2() { return new Box<Item> {val: {id: 3}} }
+    func int val(Box<int> b) { return b.Mul(b.val) + b.all.Count }
+    func bool is_int(any b) { return b is Box<int> }
+    func bool is_item(any b) { return b is Box<Item> }
+    ";
+    var vm = new VM(ts);
+    vm.LoadModule(new Module(CompileModule(Src("", 1), ts)));
+    var box = Execute(vm, "make").Stack.Pop();
+    var box2 = Execute(vm, "make2").Stack.Pop();
+    Assert.Equal(7, ExecuteWith(vm, "val", box).num);
+
+    vm.Reload(new Module(CompileModule(Src("string added", 10), ts)));
+    vm.MigrateInstance(ref box);
+    vm.MigrateInstance(ref box2);
+
+    Assert.Equal(52, ExecuteWith(vm, "val", box).num);
+    Assert.True(ExecuteWith(vm, "is_int", box).bval);
+    Assert.False(ExecuteWith(vm, "is_item", box).bval);
+    Assert.True(ExecuteWith(vm, "is_item", box2).bval);
+
+    box.ReleaseData();
+    box2.ReleaseData();
+    CommonChecks(vm);
+  }
+
+  ModuleDeclared CompileModule(string bhl, Types ts, string name = "test")
+  {
+    var proc = Parse(bhl, ts, throw_errors: true);
+    var raw = new ModuleCompiler(proc.result).Compile();
+    raw.name = name;
+
+    var ms = new MemoryStream();
+    raw.ToStream(ms);
+    return ModuleDeclared.FromStream(ts, new MemoryStream(ms.GetBuffer()));
+  }
+
+  Val ExecuteWith(VM vm, string func, Val arg)
+  {
+    arg.RetainData();
+    return Execute(vm, func, arg).Stack.Pop();
+  }
+}

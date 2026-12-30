@@ -652,7 +652,7 @@ public class TestGenerics : BHL_TestBase
   [InlineData("func f(bool a, bool b) { }\n func g(int a, int b, int c) { f(a < b, c > (a)) }", "'a' is not a function")]
   [InlineData("func f(int a) { }\n func g() { f<int>(1) }", "'f' is not a generic function")]
   [InlineData("func f(int a) { }\n func g() {\n var p = f\n p<int>(1)\n }", "a function pointer is not a generic function")]
-  [InlineData("class A { }\n func g() { var a = new A<int>() }", "generic classes are not supported")]
+  [InlineData("class A { }\n func g() { var a = new A<int>() }", "'A' is not a generic class")]
   [InlineData("func f<T, T>(T a) { }", "already defined type parameter 'T'")]
   [InlineData("func f<T>(T a) { }\n func T g(int a) { return a }", "type 'T' not found")]
   [InlineData("class A {\n func f<T>(T a) { }\n }", "generic methods are not supported")]

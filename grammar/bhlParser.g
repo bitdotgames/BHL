@@ -44,7 +44,7 @@ nsName
   ;
 
 type
-  : (arrType | mapType)? (nsName | funcType)
+  : (arrType | mapType)? (nsName typeArgs? | funcType)
   ;
 
 arrType
@@ -197,7 +197,7 @@ nsDecl
 
 // classBlock + classMembers inlined: -2 rule invocations per class
 classDecl
-  : CLASS NAME extensions? OPEN_BRACE classMember* CLOSE_BRACE
+  : CLASS NAME typeParams? extensions? OPEN_BRACE classMember* CLOSE_BRACE
   ;
 
 fldAttribs
@@ -326,8 +326,9 @@ assignExp
 
 // operatorBitwise split: shifts placed between +/- and comparisons (C-like precedence);
 // BAND and BOR inlined directly into exp with separate precedence tiers.
+//NOTE: '>>' isn't a token, otherwise Foo<Bar<int>> wouldn't parse
 operatorShift
-  : SHR | SHL
+  : GT GT | SHL
   ;
 
 operatorIncDec

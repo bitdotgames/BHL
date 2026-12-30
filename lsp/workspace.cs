@@ -992,12 +992,18 @@ public class Workspace
     string name = func_sym.name == ClassSymbol.CTOR_NAME && func_sym.scope is ClassSymbol
       ? func_sym.signature.return_type.ToString()
       : func_sym.signature.return_type + " " + func_sym.name;
-    var type_params = Generics.GetTypeParams(func_sym.signature)
-      .ConvertAll(tp => tp.Constraint == "" ? tp.GetName() : tp.GetName() + " : " + tp.ConstraintName);
-    if(func_sym is FuncSymbolScript && type_params.Count > 0)
-      name += "<" + string.Join(", ", type_params) + ">";
+    if(func_sym is FuncSymbolScript && !(func_sym.scope is ClassSymbol))
+      name += DescribeTypeParams(Generics.GetTypeParams(func_sym.signature));
 
     return ($"{coro}func {name}({string.Join(",", param_labels)})", param_labels);
+  }
+
+  static string DescribeTypeParams(List<TypeParamType> type_params)
+  {
+    if(type_params.Count == 0)
+      return "";
+    return "<" + string.Join(", ", type_params.ConvertAll(
+      tp => tp.Constraint == "" ? tp.GetName() : tp.GetName() + " : " + tp.ConstraintName)) + ">";
   }
 
   static bool IsInsideString(BHLDocument document, Position position)
@@ -1197,6 +1203,8 @@ public class Workspace
   //NOTE: of T only its interface is known
   static IScope ScopeFromType(IType type)
   {
+    if(type is GenericClassSymbol gen)
+      return gen.GetGenericDecl();
     return (type is TypeParamType tp ? tp.Interface : type) as IScope;
   }
 
@@ -1471,7 +1479,7 @@ public class Workspace
     // '$'-prefixed names (e.g. '$yield', the hidden native backing the 'yield' keyword) are
     // compiler-internal — the NAME token can't start with '$' (grammar/bhlLexer.g), so BHL
     // source can never reference them by name. Keep them out of completions.
-    if(sym.name != null && sym.name.StartsWith("$"))
+    if(sym.name != null && (sym.name.StartsWith("$") || Generics.IsFactory(sym)))
       return;
 
     // only make sense after '@', see AddAttrCompletions
@@ -1515,6 +1523,8 @@ public class Workspace
     if(desc.StartsWith("[native] "))
       desc = desc.Substring("[native] ".Length);
 
+    if(sym is ClassSymbolScript cs && cs.GetTypeArgs() is {} type_args)
+      desc += DescribeTypeParams(type_args.ConvertAll(tp => (TypeParamType)tp.Get()));
     if(sym is ClassSymbol)
       return "class " + desc;
     if(sym is EnumSymbol)

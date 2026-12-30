@@ -135,7 +135,7 @@ public partial class VM : INamedResolver
     if(instance.type is not ClassSymbolScript old_class)
       return;
 
-    if(ResolveNamedByPath(((Symbol)old_class).GetFullTypePath()) is not ClassSymbolScript new_class ||
+    if(ResolveReloaded(old_class) is not ClassSymbolScript new_class ||
        new_class == old_class)
       return;
 
@@ -154,6 +154,24 @@ public partial class VM : INamedResolver
     old_vl.Release();
 
     instance.SetObj(new_vl, new_class);
+  }
+
+  IType ResolveReloaded(IType type)
+  {
+    if(type is GenericClassSymbol gen)
+    {
+      var decl = (ResolveReloaded(gen.GetGenericDecl()) as ClassSymbolScript)?.GetGenericDecl();
+      if(decl == null || decl.type_params.Count != gen.GetTypeArgs().Count)
+        return null;
+
+      var args = gen.GetTypeArgs().ConvertAll(arg => new ProxyType(ResolveReloaded(arg.Get()) ?? arg.Get()));
+      var res = new GenericClassSymbol(decl, args);
+      if(res.Equals(gen))
+        return gen;
+      res.Setup();
+      return res;
+    }
+    return type is Symbol symb ? ResolveNamedByPath(symb.GetFullTypePath()) as IType : type;
   }
 
   static bool TryFindFieldValue(ClassSymbolScript old_class, ValList old_vl, VariableSymbol new_field, out Val value)

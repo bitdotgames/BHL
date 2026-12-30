@@ -747,14 +747,16 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     int factories_num = 0;
     if(func_symb is FuncSymbolScript && Generics.HasTypeParams(func_symb.signature))
     {
-      call.type_args = new Dictionary<string, IType>();
+      call.type_args ??= new Dictionary<string, IType>();
       while(factories_num < total_args_num && Generics.IsFactory(norm_cargs[factories_num].orig))
         ++factories_num;
     }
+    else
+      call.type_args = null;
 
     if(cargs?.typeArgs() != null)
     {
-      if(call.type_args == null)
+      if(call.type_args == null || func_symb.scope is ClassSymbol)
       {
         AddError(cargs.typeArgs(), $"'{func_symb.name}' is not a generic function");
         return;
@@ -1108,13 +1110,29 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     return true;
   }
 
+  //NOTE: it's an argument of a generic function and a field of a generic class
+  AST_Tree ReadFactory(int line, TypeParamType tp)
+  {
+    var res = new AST_Interim();
+    var name = Generics.FactoryName(tp);
+    if(curr_scope.ResolveWithFallback(name) is {} arg)
+      res.AddChild(new AST_VarRead(line, arg));
+    else
+    {
+      var self = (VariableSymbol)curr_scope.ResolveWithFallback("this");
+      res.AddChild(new AST_VarRead(line, self));
+      res.AddChild(new AST_VarRead(line, ((ClassSymbol)self.type.Get()).Resolve(name)));
+    }
+    return res;
+  }
+
   //NOTE: func T() { return new T }
   IAST MakeFactory(ParserRuleContext ctx, IType type)
   {
     int line = ctx.Start.Line;
 
     if(type is TypeParamType tp)
-      return new AST_VarRead(line, curr_scope.ResolveWithFallback(Generics.FactoryName(tp)));
+      return ReadFactory(line, tp);
 
     var upvals = new List<AST_UpVal>();
     var symb = new LambdaSymbol(
@@ -1380,7 +1398,7 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     return tp;
   }
 
-  //of the generic function being processed
+  //of the generic function or class being processed
   Dictionary<string, ProxyType> type_params;
 
   ProxyType ParseTypeName(bhlParser.NsNameContext ctx)
@@ -1391,11 +1409,85 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     return curr_scope.R().T(name);
   }
 
+  //NOTE: what a type argument inherits from is known only once the types of all files are set up
+  List<(bhlParser.TypeArgsContext ctx, ClassSymbolScript decl, List<ProxyType> args)> pending_type_args =
+    new List<(bhlParser.TypeArgsContext, ClassSymbolScript, List<ProxyType>)>();
+  bool types_are_setup;
+
+  ProxyType ParseClassTypeArgs(ProxyType tp, bhlParser.NsNameContext name, bhlParser.TypeArgsContext ctx)
+  {
+    var decl = tp.Get() as ClassSymbolScript;
+    int num = decl?.type_params?.Count ?? 0;
+
+    if(ctx == null)
+    {
+      if(num > 0)
+        AddError(name, $"class '{tp}' needs {num} type argument(s): '{tp}<..>'");
+      return tp;
+    }
+
+    if(tp.Get() == null)
+      return tp;
+
+    if(ctx.type().Length != num)
+    {
+      AddError(ctx, num == 0 ? $"'{tp}' is not a generic class" : $"class '{tp}' has {num} type parameter(s), got {ctx.type().Length}");
+      return tp;
+    }
+
+    var args = new List<ProxyType>();
+    foreach(var arg in ctx.type())
+    {
+      args.Add(ParseType(arg));
+      if(args[args.Count - 1].Get() == null)
+        return tp;
+    }
+
+    if(types_are_setup)
+      CheckClassTypeArgs(ctx, decl, args);
+    else
+      pending_type_args.Add((ctx, decl, args));
+
+    return new ProxyType(decl.WithTypeArgs(args));
+  }
+
+  void CheckClassTypeArgs(bhlParser.TypeArgsContext ctx, ClassSymbolScript decl, List<ProxyType> args)
+  {
+    for(int i = 0; i < args.Count; ++i)
+    {
+      var param = decl.type_params[i];
+      if(!Generics.Satisfies(args[i].Get(), param))
+        AddError(ctx.type(i), $"type '{args[i]}' doesn't satisfy '{param} : {param.ConstraintName}' of '{decl.name}'");
+    }
+  }
+
+  void CheckPendingTypeArgs()
+  {
+    types_are_setup = true;
+    foreach(var (ctx, decl, args) in pending_type_args)
+      CheckClassTypeArgs(ctx, decl, args);
+    pending_type_args.Clear();
+  }
+
   //NOTE: T is 'any' in the runtime, the answer would be wrong
   void CheckNotErased(bhlParser.TypeContext ctx, ProxyType tp, string what)
   {
     if(Generics.HasTypeParams(tp.Get()))
       AddError(ctx, $"'{tp}' can't be used in {what}: a type parameter is unknown in the runtime");
+  }
+
+  static ProxyType MakeArrType(ProxyType item)
+  {
+    var type = new GenericArrayTypeSymbol(new Origin(), item);
+    type.Setup();
+    return new ProxyType(type);
+  }
+
+  static ProxyType MakeMapType(ProxyType key, ProxyType val)
+  {
+    var type = new GenericMapTypeSymbol(new Origin(), key, val);
+    type.Setup();
+    return new ProxyType(type);
   }
 
   ProxyType ParseType(bhlParser.TypeContext ctx)
@@ -1412,7 +1504,7 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
         return tp;
       }
 
-      tp = ParseTypeName(ctx.nsName());
+      tp = ParseClassTypeArgs(ParseTypeName(ctx.nsName()), ctx.nsName(), ctx.typeArgs());
     }
     else if(ctx.funcType() != null)
       tp = curr_scope.R().T(ParseFuncSignature(ctx.funcType()));
@@ -1430,7 +1522,8 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
         return tp;
       }
 
-      tp = curr_scope.R().TArr(tp);
+      //NOTE: these are cached by a name and T of another function may have another constraint
+      tp = Generics.HasTypeParams(tp.Get()) ? MakeArrType(tp) : curr_scope.R().TArr(tp);
     }
     else if(ctx.mapType() != null)
     {
@@ -1440,14 +1533,14 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
         return tp;
       }
 
-      var ktp = ParseTypeName(ctx.mapType().nsName());
+      var ktp = ParseClassTypeArgs(ParseTypeName(ctx.mapType().nsName()), ctx.mapType().nsName(), null);
       if(ktp.Get() == null)
       {
         AddError(ctx, "type '" + ktp + "' not found");
         return tp;
       }
 
-      tp = curr_scope.R().TMap(ktp, tp);
+      tp = Generics.HasTypeParams(tp.Get()) || Generics.HasTypeParams(ktp.Get()) ? MakeMapType(ktp, tp) : curr_scope.R().TMap(ktp, tp);
     }
 
     var resolved = tp.Get();
@@ -1460,7 +1553,7 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     //NOTE: this is required for LSP, we might want to have
     //      a special LSP mode for that?
     if(ctx.nsName() != null && base_tp.Get() is Symbol symb)
-      LSP_SetSymbol(ctx.nsName().dotName().NAME(), symb);
+      LSP_SetSymbol(ctx.nsName().dotName().NAME(), (symb as GenericClassSymbol)?.GetGenericDecl() ?? symb);
 
     return tp;
   }
@@ -1799,7 +1892,9 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
 
     var ast = new AST_JsonPair(curr_type, name_str, member.scope_idx, ctx.NAME().Symbol.Line);
 
-    PushJsonType(member.type.Get());
+    var member_type = Generics.Substitute(member.type.Get(), Generics.GetClassTypeArgs(curr_type));
+
+    PushJsonType(member_type);
 
     var jval = ctx.jsonValue();
     PushAST(ast);
@@ -1808,7 +1903,7 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
 
     PopJsonType();
 
-    Annotate(ctx).eval_type = member.type.Get();
+    Annotate(ctx).eval_type = member_type;
 
     PeekAST().AddChild(ast);
     return null;
@@ -1913,7 +2008,10 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
       else if(ctx.newExp().jsonObject() != null || ctx.newExp().jsonArray() != null || ctx.newExp().callArgs()?.callArgsList() != null)
         AddError(ctx, $"'new {tp}' takes no arguments and no initializer");
       else
-        PeekAST().AddChild(new AST_CallFuncPtrVar(ctx.Start.Line, curr_scope.ResolveWithFallback(Generics.FactoryName(tp))));
+      {
+        PeekAST().AddChild(ReadFactory(ctx.Start.Line, tp));
+        PeekAST().AddChild(new AST_CallFuncPtr(ctx.Start.Line, null));
+      }
       return null;
     }
 
@@ -1924,11 +2022,11 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     }
 
     if(ctx.newExp().type().nsName() != null)
-      LSP_SetSymbol(ctx.newExp().type().nsName().dotName().NAME(), cl as Symbol);
+      LSP_SetSymbol(ctx.newExp().type().nsName().dotName().NAME(), (cl as GenericClassSymbol)?.GetGenericDecl() ?? cl as Symbol);
 
     var cargs = ctx.newExp().callArgs();
     if(cargs?.typeArgs() != null)
-      AddError(cargs.typeArgs(), "generic classes are not supported");
+      AddError(cargs.typeArgs(), "unexpected type arguments");
 
     if (ctx.newExp().jsonObject() != null)
     {
@@ -2522,7 +2620,10 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
   public override object VisitExpShift(bhlParser.ExpShiftContext ctx)
   {
     LSP_AddSemanticToken(ctx.operatorShift(), SemanticToken.Operator);
-    var op = ctx.operatorShift().SHR() != null ? EnumBinaryOp.BIT_SHR : EnumBinaryOp.BIT_SHL;
+    var gts = ctx.operatorShift().GT();
+    if(gts.Length == 2 && gts[1].Symbol.StartIndex != gts[0].Symbol.StopIndex + 1)
+      AddError(ctx.operatorShift(), "unexpected space in '>>'");
+    var op = gts.Length > 0 ? EnumBinaryOp.BIT_SHR : EnumBinaryOp.BIT_SHL;
     return ProcBitOp(ctx, ctx.exp(0), ctx.exp(1), op);
   }
 

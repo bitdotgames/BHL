@@ -443,6 +443,33 @@ public class ClassSymbolScript : ClassSymbol
   {
   }
 
+  //null if it's not a generic one
+  internal List<TypeParamType> type_params;
+
+  //NOTE: Stack inside of its own code is the same as Stack<T>
+  public virtual List<ProxyType> GetTypeArgs()
+  {
+    return type_params?.ConvertAll(tp => new ProxyType(tp));
+  }
+
+  public virtual ClassSymbolScript GetGenericDecl()
+  {
+    return type_params != null ? this : null;
+  }
+
+  internal ClassSymbolScript WithTypeArgs(List<ProxyType> args)
+  {
+    for(int i = 0; i < args.Count; ++i)
+      if(!type_params[i].Equals(args[i].Get()))
+        return new GenericClassSymbol(this, args);
+    return this;
+  }
+
+  internal virtual IType GetFieldType(FieldSymbolScript fld)
+  {
+    return fld.type.Get();
+  }
+
   //what a new instance starts with, a slot per field
   Val[] _defaults;
   //slots a native class makes a default for, on each instance
@@ -454,7 +481,7 @@ public class ClassSymbolScript : ClassSymbol
     var natives = new List<int>();
     for(int i = 0; i < _fields.Length; ++i)
     {
-      var mtype = _fields[i].type.Get();
+      var mtype = GetFieldType(_fields[i]);
       if(mtype is ClassSymbolNative cn && cn.default_init != null)
       {
         defaults[i].type = mtype;
@@ -504,6 +531,9 @@ public class ClassSymbolScript : ClassSymbol
   public override void IndexTypeRefs(TypeRefIndex refs)
   {
     refs.Index(_super_class);
+    if(type_params != null)
+      foreach(var tp in type_params)
+        refs.Index(tp);
     refs.Index(members.list);
     refs.Index(implements);
   }
@@ -515,6 +545,11 @@ public class ClassSymbolScript : ClassSymbol
     marshall.Marshall.Sync(ctx, ref members);
     marshall.Marshall.Sync(ctx, ref implements);
     marshall.Marshall.Sync(ctx, ref attrs);
+
+    var tps = type_params?.ConvertAll(tp => new ProxyType(tp)) ?? new List<ProxyType>();
+    marshall.Marshall.SyncTypeRefs(ctx, tps);
+    if(ctx.is_read && tps.Count > 0)
+      type_params = tps.ConvertAll(tp => (TypeParamType)tp.Get());
   }
 }
 

@@ -38,7 +38,14 @@ public class TestLSPGenerics : TestLSPShared, IDisposable
   func sum(int a, int b) {
   }
 
+  class Pool<T : new> {
+    T last
+    func T Get(int num) { return new T }
+  }
+
   func test([]Orc orcs) {
+    Pool<Orc> pool = new Pool<Orc>()
+    pool.Get(5)
     create<Orc>(1, weakest(orcs))
     create(2, orcs[0])
     sum(pair<int, Orc>(1, orcs[0]), 3)
@@ -50,6 +57,10 @@ public class TestLSPGenerics : TestLSPShared, IDisposable
 
   func T foo<T : IUnit>(T item) {
     item.
+  }
+
+  func bar(Pool<Orc> arg) {
+    arg.
   }
   ";
 
@@ -74,6 +85,8 @@ public class TestLSPGenerics : TestLSPShared, IDisposable
   [InlineData("reate<Orc>(1", "func T create<T : new>(int num,T like)")]
   [InlineData("eakest(orcs)", "func T weakest<T : IUnit>([]T units)")]
   [InlineData("IUnit>([]T", "interface IUnit")]
+  [InlineData("ool<Orc> pool", "class Pool<T : new>")]
+  [InlineData("et(5)", "func T Get(int num)")]
   public async Task hover(string needle, string text)
   {
     await SendInit(srv);
@@ -83,6 +96,7 @@ public class TestLSPGenerics : TestLSPShared, IDisposable
   [Theory]
   [InlineData("create<Orc>(", "func T create<T : new>(int num,T like)", 0)]
   [InlineData("create<Orc>(1,", "func T create<T : new>(int num,T like)", 1)]
+  [InlineData("pool.Get(", "func T Get(int num)", 0)]
   [InlineData("create(2,", "func T create<T : new>(int num,T like)", 1)]
   [InlineData("pair<int, Orc>(1,", "func int pair<K, V>(K k,V v)", 1)]
   [InlineData("sum(pair<int, Orc>(1, orcs[0])", "func void sum(int a,int b)", 0)]
@@ -103,10 +117,20 @@ public class TestLSPGenerics : TestLSPShared, IDisposable
     Assert.Equal(new[] { "Hp" }, list.Items.Select(i => i.Label));
   }
 
+  [Fact]
+  public async Task completion_of_generic_class()
+  {
+    await SendInit(srv);
+    var list = await GetMemberCompletionsInDoc(srv, uri2, "arg.");
+    Assert.Equal(new[] { "Get", "last" }, list.Items.Select(i => i.Label).OrderBy(l => l));
+  }
+
   [Theory]
   [InlineData("p() < best", "func int Hp()\n  }\n\n  class")]
   [InlineData("IUnit>([]T", "interface IUnit")]
   [InlineData("rc>(1, weakest", "class Orc")]
+  [InlineData("ool<Orc> pool", "class Pool")]
+  [InlineData("ool<Orc>()", "class Pool")]
   public async Task go_to(string needle, string target)
   {
     await SendInit(srv);

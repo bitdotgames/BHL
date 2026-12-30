@@ -1,4 +1,3 @@
-#if (BHL_PARSER || UNITY_EDITOR)
 using System;
 using System.Collections.Generic;
 
@@ -34,6 +33,11 @@ public static class Generics
           if(AnyTypeParam(arg.Get(), pred))
             return true;
         return AnyTypeParam(sig.return_type.Get(), pred);
+      case ClassSymbolScript cs when cs.GetTypeArgs() is {} class_args:
+        foreach(var arg in class_args)
+          if(AnyTypeParam(arg.Get(), pred))
+            return true;
+        return false;
       default:
         return false;
     }
@@ -58,21 +62,35 @@ public static class Generics
 
   public static IType Erase(IType type)
   {
-    return Replace(type, _ => Types.Any);
+    return Replace(type, _ => Types.Any, erase: true);
   }
 
   //NOTE: in one pass: a type argument may be a type parameter of the calling function with the same name
   public static IType Substitute(IType type, Dictionary<string, IType> type_args)
   {
+    if(type_args == null)
+      return type;
     return Replace(type, tp => type_args.TryGetValue(tp.GetName(), out var arg) ? arg : tp);
   }
 
-  static IType Replace(IType type, Func<TypeParamType, IType> fn)
+  //of the class Stack<T> it's Stack<int>. Null if it's not a generic class
+  public static Dictionary<string, IType> GetClassTypeArgs(IType type)
+  {
+    if(!(type is ClassSymbolScript cs && cs.GetTypeArgs() is {} args))
+      return null;
+
+    var res = new Dictionary<string, IType>();
+    for(int i = 0; i < args.Count; ++i)
+      res[cs.GetGenericDecl().type_params[i].GetName()] = args[i].Get();
+    return res;
+  }
+
+  static IType Replace(IType type, Func<TypeParamType, IType> fn, bool erase = false)
   {
     if(!HasTypeParams(type))
       return type;
 
-    ProxyType Sub(ProxyType tp) => new ProxyType(Replace(tp.Get(), fn));
+    ProxyType Sub(ProxyType tp) => new ProxyType(Replace(tp.Get(), fn, erase));
 
     switch(type)
     {
@@ -101,11 +119,15 @@ public static class Generics
       }
       case FuncSignature sig:
         return new FuncSignature(sig.attribs, Sub(sig.return_type), sig.arg_types.ConvertAll(Sub));
+      //NOTE: the declaration itself is what the code shared by all of Stack<..> works with
+      case ClassSymbolScript cs:
+        return erase ? cs.GetGenericDecl() : cs.GetGenericDecl().WithTypeArgs(cs.GetTypeArgs().ConvertAll(Sub));
       default:
         return type;
     }
   }
 
+#if (BHL_PARSER || UNITY_EDITOR)
   public static bool Satisfies(IType type, TypeParamType param)
   {
     if(param.Constraint == TypeParamType.INTERFACE)
@@ -167,12 +189,16 @@ public static class Generics
           Infer(sig.arg_types[i].Get(), arg_sig.arg_types[i].Get(), type_args, settled, exact: true);
         Infer(sig.return_type.Get(), arg_sig.return_type.Get(), type_args, settled, exact: true);
         break;
+      case ClassSymbolScript cs when arg is ClassSymbolScript arg_cs && cs.GetTypeArgs() is {} args && arg_cs.GetGenericDecl() == cs.GetGenericDecl():
+        for(int i = 0; i < args.Count; ++i)
+          Infer(args[i].Get(), arg_cs.GetTypeArgs()[i].Get(), type_args, settled, exact: true);
+        break;
       case RefType rt:
         Infer(rt.subj.Get(), arg is RefType arg_rt ? arg_rt.subj.Get() : arg, type_args, settled, exact: true);
         break;
     }
   }
+#endif
 }
 
 }
-#endif

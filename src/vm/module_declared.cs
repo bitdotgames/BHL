@@ -123,6 +123,10 @@ public class ModuleDeclared : INamedResolver
     );
 
     compiled.ResolveTypeRefs();
+
+    if(flags.HasFlag(SetupFlags.Classes) && compiled.type_refs_resolved != null)
+      foreach(var type in compiled.type_refs_resolved)
+        (type as GenericClassSymbol)?.Setup();
   }
 
   public FuncSymbolScript TryMapIp2Func(int ip)
@@ -166,7 +170,7 @@ public class ModuleDeclared : INamedResolver
 
   //NOTE: the only version there is: of a module and of a file with modules. Bump it for any
   //      change a reader can't just skip, bytecode included
-  public const byte FORMAT_VERSION = 8;
+  public const byte FORMAT_VERSION = 9;
 
   //NOTE: a module as it is stored. New fields go to the end only: a reader skips the ones it
   //      doesn't know about and keeps defaults for the ones the data doesn't have

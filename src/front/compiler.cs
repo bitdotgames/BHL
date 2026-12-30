@@ -1506,6 +1506,8 @@ public class ModuleCompiler : AST_Visitor
       }
       else
         Emit(Opcodes.GetAttr, new int[] {ast.symb_idx}, ast.line_num);
+
+      EmitResultTypes(ci.field_symb.type.Get(), ast.type_args, ast.line_num);
     }
     else if(ci.is_ref && !ast.pass_as_ref)
       Emit(ast.symbol is ITyped rtyped && Types.IsScalar(rtyped.GetIType()) ?
@@ -1612,22 +1614,24 @@ public class ModuleCompiler : AST_Visitor
     else
       Emit(Opcodes.CallFuncPtr, new int[] {(int)ast.cargs_bits}, ast.line_num);
 
-    if(ast.type_args != null)
-      EmitResultTypes(((FuncSymbol)ast.symbol).GetReturnType(), ast);
+    EmitResultTypes(((FuncSymbol)ast.symbol).GetReturnType(), ast.type_args, ast.line_num);
   }
 
   //NOTE: what a generic function creates as []T is []any there, only the caller knows the actual type
-  void EmitResultTypes(IType ret_type, AST_CallFunc ast)
+  void EmitResultTypes(IType ret_type, Dictionary<string, IType> type_args, int line_num)
   {
+    if(type_args == null)
+      return;
+
     int num = ret_type is TupleType tuple ? tuple.Count : 1;
     for(int i = 0; i < num; ++i)
     {
       var item = ret_type is TupleType items ? items[i].Get() : ret_type;
       if(!(item is GenericArrayTypeSymbol || item is GenericMapTypeSymbol) || !Generics.HasTypeParams(item))
         continue;
-      var actual = Generics.Erase(Generics.Substitute(item, ast.type_args));
+      var actual = Generics.Erase(Generics.Substitute(item, type_args));
       if(!actual.Equals(Generics.Erase(item)))
-        Emit(Opcodes.SetType, new int[] { AddTypeRef(actual), i }, ast.line_num);
+        Emit(Opcodes.SetType, new int[] { AddTypeRef(actual), i }, line_num);
     }
   }
 
@@ -1658,6 +1662,7 @@ public class ModuleCompiler : AST_Visitor
           Emit(Opcodes.CallMethodVirt, new int[] {mfunc._virtual.scope_idx, (int)ast.cargs_bits}, ast.line_num);
         else
           Emit(Opcodes.CallMethod, new int[] {ast.symb_idx, (int)ast.cargs_bits}, ast.line_num);
+        EmitResultTypes(mfunc.GetReturnType(), ast.type_args, ast.line_num);
       }
       else if(mfunc is FuncSymbolNative)
       {

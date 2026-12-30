@@ -394,6 +394,12 @@ public partial class ANTLR_Processor
              (vs is not FieldSymbol || (vs.IsStatic() && vs.scope is ClassSymbolScript));
     }
 
+    //NOTE: a member of Stack<int> is declared with T
+    IType ActualType(IType member_type)
+    {
+      return Generics.Substitute(member_type, Generics.GetClassTypeArgs(_scope as IType));
+    }
+
     void WalkItem(
       bhlParser.CallArgsContext cargs,
       bhlParser.ArrAccessContext arracc,
@@ -435,7 +441,7 @@ public partial class ANTLR_Processor
             return;
           }
 
-          var ftype = var_symb?.type.Get() as FuncSignature;
+          var ftype = ActualType(var_symb?.type.Get()) as FuncSignature;
           if(ftype != null)
           {
             if(!(_scope is IInstantiable))
@@ -464,7 +470,8 @@ public partial class ANTLR_Processor
             //      subtlety to speak of; anything richer than 'it fits' waits for promotion rules
             var candidates = _proc.FindOverloads(_scope, nameText, func_symb);
 
-            var call = _proc.PickOverload(candidates, cargs, is_method, line, _curr_name, prev_symb as VariableSymbol);
+            var call = _proc.PickOverload(candidates, cargs, is_method, line, _curr_name, prev_symb as VariableSymbol,
+              is_method ? _scope as IType : null);
             func_symb = (FuncSymbol)call.symbol;
 
             ast = call;
@@ -522,13 +529,16 @@ public partial class ANTLR_Processor
               }
             }
 
-            _curr_type = var_symb.type.Get();
+            if(fld_symb != null && ast is AST_VarRead read && !pass_as_ref)
+              read.type_args = Generics.GetClassTypeArgs(_scope as IType);
+
+            _curr_type = ActualType(var_symb.type.Get());
             if(_curr_type == null)
               _proc.AddError(_curr_name, "type '" + var_symb.type + "' not found");
           }
           else if(func_symb != null)
           {
-            if(func_symb is FuncSymbolScript && Generics.HasTypeParams(func_symb.signature))
+            if(func_symb is FuncSymbolScript && !(func_symb.scope is ClassSymbol) && Generics.HasTypeParams(func_symb.signature))
             {
               _proc.AddError(_curr_name, $"generic function '{nameText}' can only be called");
               return;
@@ -556,7 +566,7 @@ public partial class ANTLR_Processor
             }
             else
               ast = new AST_GetFuncAddr(line, func_symb, _curr_name);
-            _curr_type = func_symb.signature;
+            _curr_type = ActualType(func_symb.signature);
           }
           else if(name_symb is EnumSymbol enum_symb)
           {

@@ -149,6 +149,10 @@ public partial class ANTLR_Processor
     Done("link usings");
 
     foreach(var kv in proc_bundle.file2proc)
+      WrapError(kv.Value, () => kv.Value.Phase_ParseClassTypeParams());
+    Done("parse class type params");
+
+    foreach(var kv in proc_bundle.file2proc)
       WrapError(kv.Value, () => kv.Value.Phase_ParseTypes1());
     Done("parse types 1");
 
@@ -222,6 +226,9 @@ public partial class ANTLR_Processor
 
   internal void Phase_Outline()
   {
+    types_are_setup = false;
+    pending_type_args.Clear();
+
     root_ast = new AST_Module(module.name);
 
     passes.Clear();
@@ -376,6 +383,27 @@ public partial class ANTLR_Processor
 
     //let's force it to be the first one
     root_ast.children.Insert(0, ast_import);
+  }
+
+  //NOTE: these must be known in all files before the first Stack<int>
+  internal void Phase_ParseClassTypeParams()
+  {
+    foreach(var pass in passes)
+    {
+      if(pass.class_symb == null || pass.class_ctx?.typeParams() == null)
+        continue;
+
+      PushScope(pass.scope);
+      ParseTypeParams(pass, pass.class_ctx.typeParams());
+      PopScope();
+
+      pass.class_symb.type_params = new List<TypeParamType>();
+      foreach(var tp in pass.type_params.Values)
+        pass.class_symb.type_params.Add((TypeParamType)tp.Get());
+
+      foreach(var (param, type) in MakeFactoryTypes(pass))
+        pass.class_symb.Define(new FieldSymbolScript(new Origin(), Generics.FactoryName(param), type));
+    }
   }
 
   internal void Phase_ParseTypes1()
@@ -537,6 +565,8 @@ public partial class ANTLR_Processor
 
   internal void Phase_ParseFuncBodies()
   {
+    CheckPendingTypeArgs();
+
     for(int p = 0; p < passes.Count; ++p)
     {
       var pass = passes[p];
@@ -652,7 +682,7 @@ public partial class ANTLR_Processor
     if(pass.func_symb == null)
       return;
 
-    ParseTypeParams(pass);
+    ParseTypeParams(pass, pass.func_ctx.typeParams());
 
     type_params = pass.type_params;
     pass.func_symb.signature = ParseFuncSignature(
@@ -690,9 +720,8 @@ public partial class ANTLR_Processor
     }
   }
 
-  void ParseTypeParams(ParserPass pass)
+  void ParseTypeParams(ParserPass pass, bhlParser.TypeParamsContext ctx)
   {
-    var ctx = pass.func_ctx.typeParams();
     if(ctx == null)
       return;
 
@@ -816,7 +845,8 @@ public partial class ANTLR_Processor
   //      these arguments wins, the last one reports its errors so a call matching nothing says why
   AST_Invoke PickOverload(
     List<FuncSymbol> candidates, bhlParser.CallArgsContext cargs,
-    bool is_method, int line, Antlr4.Runtime.Tree.ITerminalNode name = null, VariableSymbol ctx_var = null)
+    bool is_method, int line, Antlr4.Runtime.Tree.ITerminalNode name = null, VariableSymbol ctx_var = null,
+    IType instance_type = null)
   {
     for(int ci = 0; ci < candidates.Count; ++ci)
     {
@@ -828,6 +858,8 @@ public partial class ANTLR_Processor
         attempt = new AST_CallMethod(line, cand, 0, name) { ctx_var = ctx_var };
       else
         attempt = new AST_CallFunc(line, cand, 0, name);
+
+      attempt.type_args = Generics.GetClassTypeArgs(instance_type);
 
       int errors_before = ErrorsCount;
       AddCallArgs(cand, cargs, attempt);
@@ -912,8 +944,33 @@ public partial class ANTLR_Processor
   }
 
   //NOTE: goes right after the instance is created, cargs is null for 'new Foo' and '{..}'
+  void AddFactories(ParserRuleContext ctx, IType type)
+  {
+    if(!(type is ClassSymbolScript cs && cs.GetGenericDecl() is {} decl))
+      return;
+
+    if(Generics.HasTypeParams(type))
+    {
+      AddError(ctx, $"can't create an instance of '{decl.name}<..>' here: its type arguments are unknown in the runtime");
+      return;
+    }
+
+    var type_args = cs.GetTypeArgs();
+    for(int i = 0; i < type_args.Count; ++i)
+    {
+      if(decl.type_params[i].Constraint != TypeParamType.NEW)
+        continue;
+      var name = Generics.FactoryName(decl.type_params[i]);
+      var ast = new AST_JsonPair(type, name, ((FieldSymbol)decl.Resolve(name)).scope_idx, ctx.Start.Line);
+      ast.AddChild(MakeFactory(ctx, type_args[i].Get()));
+      PeekAST().AddChild(ast);
+    }
+  }
+
   void AddCtorCall(ParserRuleContext ctx, IType type, bhlParser.CallArgsContext cargs)
   {
+    AddFactories(ctx, type);
+
     var ctors = FindCtors(type as ClassSymbol);
     if(ctors == null)
     {
@@ -928,7 +985,7 @@ public partial class ANTLR_Processor
       AddError(ctx, "type '" + type.GetName() + "' has no constructor without arguments");
       return;
     }
-    var call = PickOverload(ctors, cargs, is_method: true, ctx.Start.Line);
+    var call = PickOverload(ctors, cargs, is_method: true, ctx.Start.Line, instance_type: type);
     //NOTE: the type's name stays a reference to the class, go-to-definition looks here
     if(cargs != null)
       LSP_SetSymbol(cargs, call.symbol);
@@ -1341,6 +1398,9 @@ public partial class ANTLR_Processor
           fld_symb.attribs |= attr_type;
         }
 
+        if(pass.class_ctx.typeParams() != null && fld_symb.IsStatic())
+          AddError(vd.NAME(), "static members of generic classes are not supported");
+
         if(!pass.class_symb.TryDefine(fld_symb, out SymbolError symb_err))
         {
           AddError(vd.NAME(), symb_err.Message);
@@ -1356,6 +1416,9 @@ public partial class ANTLR_Processor
       {
         if(fd.typeParams() != null)
           AddError(fd.typeParams(), "generic methods are not supported");
+
+        if(pass.class_ctx.typeParams() != null && Array.Exists(fd.funcAttribs(), a => a.STATIC() != null))
+          AddError(fd.NAME(), "static members of generic classes are not supported");
 
         if(fd.NAME().GetText() == "this")
         {
@@ -1441,6 +1504,7 @@ public partial class ANTLR_Processor
       return;
 
     PushScope(pass.class_symb);
+    type_params = pass.type_params;
     //NOTE: we want to prevent resolving of attributes and methods at this point
     //      since they might collide with types. For example:
     //      class Foo {
@@ -1499,6 +1563,7 @@ public partial class ANTLR_Processor
     }
 
     pass.class_symb._resolve_only_decl_members = false;
+    type_params = null;
     PopScope();
   }
 
@@ -1531,6 +1596,12 @@ public partial class ANTLR_Processor
           if(InheritsFrom(cs, pass.class_symb))
           {
             AddError(ext_name, "inheritance cycle is not allowed");
+            return;
+          }
+
+          if(pass.class_symb.type_params != null || (cs as ClassSymbolScript)?.type_params != null)
+          {
+            AddError(ext_name, "inheritance of generic classes is not supported");
             return;
           }
 
@@ -1627,7 +1698,9 @@ public partial class ANTLR_Processor
                               "'");
 
         PushScope(func_symb);
+        type_params = pass.type_params;
         ParseFuncBlock(fd, fd.block(), fd.retType(), func_ast);
+        type_params = null;
         PopScope();
       }
     }

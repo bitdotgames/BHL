@@ -400,6 +400,9 @@ public class AST_VarRead : AST_VarAccess
 {
   public override void Accept(AST_Visitor v) => v.DoVisit(this);
 
+  //of the generic class the field is read from
+  public Dictionary<string, IType> type_args;
+
   public AST_VarRead(int line_num, Symbol symbol, ITerminalNode node = null, bool pass_as_ref = false)
     : base(line_num, symbol, node, pass_as_ref)
   {}
