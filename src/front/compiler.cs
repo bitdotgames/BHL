@@ -838,6 +838,12 @@ public class ModuleCompiler : AST_Visitor
     );
     DeclareOpcode(
       new Definition(
+        Opcodes.SetType,
+        3 /*type idx*/, 1 /*offset from the stack top*/
+      )
+    );
+    DeclareOpcode(
+      new Definition(
         Opcodes.Inc,
         1 /*local idx*/
       )
@@ -1605,6 +1611,24 @@ public class ModuleCompiler : AST_Visitor
     }
     else
       Emit(Opcodes.CallFuncPtr, new int[] {(int)ast.cargs_bits}, ast.line_num);
+
+    if(ast.type_args != null)
+      EmitResultTypes(((FuncSymbol)ast.symbol).GetReturnType(), ast);
+  }
+
+  //NOTE: what a generic function creates as []T is []any there, only the caller knows the actual type
+  void EmitResultTypes(IType ret_type, AST_CallFunc ast)
+  {
+    int num = ret_type is TupleType tuple ? tuple.Count : 1;
+    for(int i = 0; i < num; ++i)
+    {
+      var item = ret_type is TupleType items ? items[i].Get() : ret_type;
+      if(!(item is GenericArrayTypeSymbol || item is GenericMapTypeSymbol) || !Generics.HasTypeParams(item))
+        continue;
+      var actual = Generics.Erase(Generics.Substitute(item, ast.type_args));
+      if(!actual.Equals(Generics.Erase(item)))
+        Emit(Opcodes.SetType, new int[] { AddTypeRef(actual), i }, ast.line_num);
+    }
   }
 
   void EmitCallMethod(AST_CallMethod ast, in CallInfo ci)

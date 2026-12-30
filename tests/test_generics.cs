@@ -277,6 +277,111 @@ public class TestGenerics : BHL_TestBase
   }
 
   [Fact]
+  public void TestTypeArgs()
+  {
+    var vm = MakeVM(Constrained.Replace("sort(arr, func bool(T a, T b) { return a < b })", "") + UseConstrained.Substring(0, UseConstrained.IndexOf("func string sorted")) + @"
+    class Orc : Plain {
+    }
+
+    func T create<T : new>() {
+      return new T
+    }
+
+    func []T repeat<T : new>(int n) {
+      []T res = []
+      for(int i = 0; i < n; i++) {
+        res.Add(create<T>())
+      }
+      return res
+    }
+
+    func T pick<T>(bool first, T a, T b) {
+      return first ? a : b
+    }
+
+    func K fold<T, K>([]T arr, K init, func K(K, T) fn) {
+      K acc = init
+      foreach(T it in arr) {
+        acc = fn(acc, it)
+      }
+      return acc
+    }
+
+    func bool both(bool a, bool b) {
+      return a && b
+    }
+
+    func string test() {
+      Orc orc = {n: 4}
+      Plain plain = {n: 5}
+      int a = 1
+      int b = 2
+      int c = 3
+      return create<Named>().name + (string)repeat<Plain>(3).Count + (string)create<[]int>().Count +
+        (string)pick<float>(false, 1, 1.5) + (string)pick<Plain>(true, orc, plain).n + (string)pick<Plain>(false, null, {n: 6}).n +
+        (string)fold<int, float>([1, 2], 0, func float(float s, int x) { return s + x * 0.5 }) +
+        (both(a < b, (c > (a))) ? ""y"" : ""n"") + (a < b && c > (b) ? ""y"" : ""n"")
+    }
+    ");
+    Assert.Equal("none301.5461.5yy", Execute(vm, "test").Stack.Pop().str);
+    CommonChecks(vm);
+  }
+
+  [Fact]
+  public void TestResultHasActualType()
+  {
+    var vm = MakeVM(@"
+    class Unit {
+      int hp
+    }
+
+    func []R map<T, R>([]T arr, func R(T) fn) {
+      []R res = []
+      foreach(T it in arr) {
+        res.Add(fn(it))
+      }
+      return res
+    }
+
+    func []R map2<T, R>([]T arr, func R(T) fn) {
+      return map(arr, fn)
+    }
+
+    func [K]V, []K, int index<K, V>([]V arr, func K(V) key) {
+      [K]V res = []
+      []K keys = []
+      foreach(V v in arr) {
+        res[key(v)] = v
+        keys.Add(key(v))
+      }
+      return res, keys, arr.Count
+    }
+
+    func []T none<T>(T a) {
+      return null
+    }
+
+    func string str(int n) {
+      return (string)n
+    }
+
+    func bool test() {
+      []int ints = [1, 2]
+      any strs = map2(ints, str)
+      []Unit units = [{hp: 3}]
+      var units_map, var keys, var num = index(units, func int(Unit u) { return u.hp })
+      any m = units_map
+      any k = keys
+      any n = none(1)
+      return strs is []string && !(strs is []int) && ((([]string)strs)[1] == ""2"") && (strs as []string) != null &&
+        m is [int]Unit && (([int]Unit)m)[3].hp == 3 && k is []int && num == 1 && n == null
+    }
+    ");
+    Assert.True(Execute(vm, "test").Stack.Pop().bval);
+    CommonChecks(vm);
+  }
+
+  [Fact]
   public void TestTypeParamIsAnyInTheCode()
   {
     var c = Compile("func []T wrap<T>(T a) {\n []T res = []\n return res\n }");
@@ -320,7 +425,16 @@ public class TestGenerics : BHL_TestBase
   [InlineData("func bool f<T>(T a) { return a is T }", "can't be used in 'is'")]
   [InlineData("func T f<T>(T a, any b) { return (T)b }", "can't be used in a cast")]
   [InlineData("func f<T>(T a) { a.foo() }", "type 'T' does not support member access")]
-  [InlineData("func T f<T>(int a) { return f(a) }", "type parameter 'T' can't be inferred")]
+  [InlineData("func T f<T>(int a) { return f(a) }", "type parameter 'T' can't be inferred, specify it: 'f<..>(..)'")]
+  [InlineData("func f<T>(int a) { }", "type parameter 'T' isn't used in the signature")]
+  [InlineData("func f<T>(T a) { }\n func g() { f<int, int>(1) }", "'f' has 1 type parameter(s), got 2")]
+  [InlineData("func f<T>(T a) { }\n func g() { f<Foo>(1) }", "type 'Foo' not found")]
+  [InlineData("func f<T>(T a) { }\n func g() { f<string>(1) }", "incompatible types: 'string' and 'int'")]
+  //the same as in C#: it's a call, (c > (a)) makes it a comparison
+  [InlineData("func f(bool a, bool b) { }\n func g(int a, int b, int c) { f(a < b, c > (a)) }", "'a' is not a function")]
+  [InlineData("func f(int a) { }\n func g() { f<int>(1) }", "'f' is not a generic function")]
+  [InlineData("func f(int a) { }\n func g() {\n var p = f\n p<int>(1)\n }", "a function pointer is not a generic function")]
+  [InlineData("class A { }\n func g() { var a = new A<int>() }", "generic classes are not supported")]
   [InlineData("func f<T, T>(T a) { }", "already defined type parameter 'T'")]
   [InlineData("func f<T>(T a) { }\n func T g(int a) { return a }", "type 'T' not found")]
   [InlineData("class A {\n func f<T>(T a) { }\n }", "generic methods are not supported")]

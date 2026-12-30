@@ -120,8 +120,10 @@ public enum Opcodes
   SetRef                = 86,
   GetRefScalar          = 90,
 
+  SetType               = 91,
 
-  MAX                   = 91
+
+  MAX                   = 92
 }
 
 }

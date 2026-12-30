@@ -168,7 +168,11 @@ memberAccess
   ;
 
 callArgs
-  : OPEN_PAREN callArgsList? CLOSE_PAREN
+  : typeArgs? OPEN_PAREN callArgsList? CLOSE_PAREN
+  ;
+
+typeArgs
+  : LT type (COMMA type)* GT
   ;
 
 callArgsList

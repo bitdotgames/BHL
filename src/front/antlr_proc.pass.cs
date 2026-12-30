@@ -654,10 +654,10 @@ public partial class ANTLR_Processor
     );
     type_params = null;
 
-    CheckTypeParamsAreInferable(pass);
-
     if(pass.type_params != null)
       pass.func_symb.signature.arg_types.InsertRange(0, MakeFactoryTypes(pass).ConvertAll(f => f.type));
+
+    CheckTypeParamsAreUsed(pass);
   }
 
   static List<(TypeParamType param, ProxyType type)> MakeFactoryTypes(ParserPass pass)
@@ -705,28 +705,21 @@ public partial class ANTLR_Processor
           AddError(tp.NAME(1), $"unknown constraint '{constraint}', expected '{TypeParamType.COMPARABLE}' or '{TypeParamType.NEW}'");
       }
 
-      if(!pass.type_params.TryAdd(name.GetText(), new ProxyType(new TypeParamType(name.GetText(), constraint))))
+      if(!pass.type_params.TryAdd(name.GetText(), new ProxyType(new TypeParamType(name.GetText(), pass.type_params.Count, constraint))))
         AddError(name, $"already defined type parameter '{name.GetText()}'");
     }
   }
 
-  void CheckTypeParamsAreInferable(ParserPass pass)
+  void CheckTypeParamsAreUsed(ParserPass pass)
   {
     if(pass.type_params == null)
       return;
 
-    var fparams = pass.func_ctx.funcParams()?.funcParamDeclare();
-    foreach(var type_param in pass.func_ctx.typeParams().typeParam())
+    var used = Generics.GetTypeParams(pass.func_symb.signature);
+    foreach(var ctx in pass.func_ctx.typeParams().typeParam())
     {
-      var name = type_param.NAME(0);
-      if(name == null)
-        continue;
-      bool found = false;
-      for(int i = 0; i < fparams?.Length; ++i)
-        found |= fparams[i].assignExp() == null && fparams[i].VARIADIC() == null &&
-          Generics.AnyTypeParam(pass.func_symb.signature.arg_types[i].Get(), tp => tp.GetName() == name.GetText());
-      if(!found)
-        AddError(name, $"type parameter '{name.GetText()}' can't be inferred: no required argument has it");
+      if(ctx.NAME(0) is {} name && !used.Exists(tp => tp.GetName() == name.GetText()))
+        AddError(name, $"type parameter '{name.GetText()}' isn't used in the signature");
     }
   }
 

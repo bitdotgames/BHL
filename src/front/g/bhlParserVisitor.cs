@@ -491,6 +491,12 @@ public interface IbhlParserVisitor<Result> : IParseTreeVisitor<Result> {
 	/// <return>The visitor result.</return>
 	Result VisitCallArgs([NotNull] bhlParser.CallArgsContext context);
 	/// <summary>
+	/// Visit a parse tree produced by <see cref="bhlParser.typeArgs"/>.
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	/// <return>The visitor result.</return>
+	Result VisitTypeArgs([NotNull] bhlParser.TypeArgsContext context);
+	/// <summary>
 	/// Visit a parse tree produced by <see cref="bhlParser.callArgsList"/>.
 	/// </summary>
 	/// <param name="context">The parse tree.</param>

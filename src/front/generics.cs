@@ -39,6 +39,18 @@ public static class Generics
     }
   }
 
+  //NOTE: in the order of the declaration
+  public static List<TypeParamType> GetTypeParams(FuncSignature signature)
+  {
+    var res = new SortedList<int, TypeParamType>();
+    AnyTypeParam(signature, tp =>
+    {
+      res[tp.Idx] = tp;
+      return false;
+    });
+    return new List<TypeParamType>(res.Values);
+  }
+
   public static IType Erase(IType type)
   {
     return Replace(type, _ => Types.Any);

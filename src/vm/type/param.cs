@@ -14,13 +14,18 @@ public class TypeParamType : IEphemeralType, IEquatable<TypeParamType>
 
   string name;
 
+  //position in the declaration
+  int idx;
+  public int Idx => idx;
+
   //empty if there's none
   string constraint = "";
   public string Constraint => constraint;
 
-  public TypeParamType(string name, string constraint = "")
+  public TypeParamType(string name, int idx, string constraint = "")
   {
     this.name = name;
+    this.idx = idx;
     this.constraint = constraint;
   }
 
@@ -46,6 +51,7 @@ public class TypeParamType : IEphemeralType, IEquatable<TypeParamType>
   public void Sync(marshall.SyncContext ctx)
   {
     marshall.Marshall.Sync(ctx, ref name);
+    marshall.Marshall.Sync(ctx, ref idx);
     marshall.Marshall.Sync(ctx, ref constraint);
   }
 
@@ -56,7 +62,7 @@ public class TypeParamType : IEphemeralType, IEquatable<TypeParamType>
 
   public bool Equals(TypeParamType o)
   {
-    return !ReferenceEquals(o, null) && o.name == name && o.constraint == constraint;
+    return !ReferenceEquals(o, null) && o.name == name && o.idx == idx && o.constraint == constraint;
   }
 
   public override int GetHashCode()

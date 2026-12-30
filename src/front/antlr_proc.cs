@@ -752,6 +752,17 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
         ++factories_num;
     }
 
+    if(cargs?.typeArgs() != null)
+    {
+      if(call.type_args == null)
+      {
+        AddError(cargs.typeArgs(), $"'{func_symb.name}' is not a generic function");
+        return;
+      }
+      if(!ParseTypeArgs(func_symb, cargs.typeArgs(), call))
+        return;
+    }
+
     var variadic_args = new List<bhlParser.CallArgContext>();
     if(func_symb.attribs.HasFlag(FuncAttrib.VariadicArgs))
       norm_cargs[total_args_num - 1].variadic = true;
@@ -1008,7 +1019,7 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
 
     call.cargs_bits = args_info.bits;
 
-    if(call.type_args != null && CheckConstraints(func_symb, cargs, call))
+    if(call.type_args != null && CheckTypeArgs(func_symb, cargs, call))
       for(int i = 0; i < factories_num; ++i)
       {
         var param = (TypeParamType)((FuncSignature)func_symb.signature.arg_types[i].Get()).return_type.Get();
@@ -1016,21 +1027,37 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
       }
   }
 
-  bool CheckConstraints(FuncSymbol func_symb, bhlParser.CallArgsContext cargs, AST_Invoke call)
+  bool ParseTypeArgs(FuncSymbol func_symb, bhlParser.TypeArgsContext ctx, AST_Invoke call)
   {
-    TypeParamType failed = null;
-    foreach(var arg_type in func_symb.signature.arg_types)
-      if(Generics.AnyTypeParam(arg_type.Get(), tp =>
-         {
-           failed = tp;
-           return !call.type_args.TryGetValue(tp.GetName(), out var type) || !Generics.Satisfies(type, tp.Constraint);
-         }))
-      {
-        //NOTE: an unknown one is reported already
-        if(call.type_args.TryGetValue(failed.GetName(), out var type))
-          AddError(cargs, $"type '{type.GetFullTypePath()}' doesn't satisfy '{failed} : {failed.Constraint}' of '{func_symb.name}'");
+    var type_params = Generics.GetTypeParams(func_symb.signature);
+    if(ctx.type().Length != type_params.Count)
+    {
+      AddError(ctx, $"'{func_symb.name}' has {type_params.Count} type parameter(s), got {ctx.type().Length}");
+      return false;
+    }
+
+    for(int i = 0; i < type_params.Count; ++i)
+    {
+      var type = ParseType(ctx.type(i)).Get();
+      if(type == null)
         return false;
-      }
+      call.type_args[type_params[i].GetName()] = type;
+    }
+    return true;
+  }
+
+  bool CheckTypeArgs(FuncSymbol func_symb, bhlParser.CallArgsContext cargs, AST_Invoke call)
+  {
+    foreach(var tp in Generics.GetTypeParams(func_symb.signature))
+    {
+      if(!call.type_args.TryGetValue(tp.GetName(), out var type))
+        AddError(cargs, $"type parameter '{tp}' can't be inferred, specify it: '{func_symb.name}<..>(..)'");
+      else if(!Generics.Satisfies(type, tp.Constraint))
+        AddError(cargs, $"type '{type.GetFullTypePath()}' doesn't satisfy '{tp} : {tp.Constraint}' of '{func_symb.name}'");
+      else
+        continue;
+      return false;
+    }
     return true;
   }
 
@@ -1077,6 +1104,12 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
 
   void AddCallArgsImpl(FuncSignature func_type, bhlParser.CallArgsContext cargs, AST_Invoke call)
   {
+    if(cargs.typeArgs() != null)
+    {
+      AddError(cargs.typeArgs(), "a function pointer is not a generic function");
+      return;
+    }
+
     var func_args = func_type.arg_types;
     var call_args_list = cargs.callArgsList();
     var call_args = call_args_list?.callArg();
@@ -1847,6 +1880,8 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
       LSP_SetSymbol(ctx.newExp().type().nsName().dotName().NAME(), cl as Symbol);
 
     var cargs = ctx.newExp().callArgs();
+    if(cargs?.typeArgs() != null)
+      AddError(cargs.typeArgs(), "generic classes are not supported");
 
     if (ctx.newExp().jsonObject() != null)
     {
