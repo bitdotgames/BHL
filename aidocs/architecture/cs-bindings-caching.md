@@ -23,8 +23,9 @@ native symbol type is explicitly listed in `NOT_PERSISTED`
 (`tests/test_marshall.cs`) — `FuncSymbolNative`, `ClassSymbolNative`,
 `EnumSymbolNative`, `FieldSymbol`, `InterfaceSymbolNative` — with the rationale
 *"never written into a compiled module, native ones come from bindings"*. A
-`.bhc` references natives by name and re-resolves them against the live
-bindings at load time, and `TestClassIdCreatesTheSameClass` enforces it.
+`.bhc` references native types by name, native functions and class members by
+index, and resolves both against the live bindings (hence
+`Types.NativesFingerprint()`), and `TestClassIdCreatesTheSameClass` enforces it.
 
 It is *feasible*: the symbols are declaration-only, since the interpreter never
 has real native code — a delegate argument becomes `null` or a static

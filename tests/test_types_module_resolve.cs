@@ -241,4 +241,26 @@ func float test() {
     Assert.Contains(proxy, seen);
     Assert.Contains(new ProxyType(ts, "fns.Item"), seen);
   }
+
+  [Fact]
+  public void TestNativeFuncDefinedInSeveralTypesIsIndexedInEach()
+  {
+    var fn = new FuncSymbolNative(new Origin(), "foo", Types.Void, (VM.ExecState exec, FuncArgsInfo args_info) => null);
+    var other = new FuncSymbolNative(new Origin(), "other", Types.Void, (VM.ExecState exec, FuncArgsInfo args_info) => null);
+
+    var ts1 = new Types();
+    Assert.Equal(-1, ts1.module.nfunc_index.IndexOf(fn));
+    ts1.ns.Define(fn);
+    int idx1 = fn.module_idx;
+
+    var ts2 = new Types();
+    ts2.ns.Define(other);
+    ts2.ns.Define(fn);
+    Assert.Equal(idx1 + 1, ts2.module.nfunc_index.IndexOf(fn));
+    Assert.Equal(idx1, ts1.module.nfunc_index.IndexOf(fn));
+
+    int count = ts1.module.nfunc_index.Count;
+    ts1.module.nfunc_index.Index(fn);
+    Assert.Equal(count, ts1.module.nfunc_index.Count);
+  }
 }

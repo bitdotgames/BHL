@@ -269,3 +269,6 @@ recompute the order of the indexes), a namespace stores a 0/1 flag of a linked s
 ## [2026-12-24] update | Binary format page is of version 5
 Type references are written parts first and read in order: no offsets, no jumps in a reader.
 `CompileCacheBlob.VERSION` is 6.
+
+## [2026-12-30] update | Bindings caching page: natives are referenced by index
+Only native types are referenced by name; functions and class members go by position.

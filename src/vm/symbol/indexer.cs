@@ -26,7 +26,7 @@ public class ModuleIndexer<T> where T : Symbol, IModuleIndexed
 
   public void Index(T sym)
   {
-    if(index.IndexOf(sym) != -1)
+    if(IndexOf(sym) != -1)
       return;
     sym.module_idx = index.Count;
     index.Add(sym);
@@ -47,6 +47,12 @@ public class ModuleIndexer<T> where T : Symbol, IModuleIndexed
 
   public int IndexOf(T s)
   {
+    int idx = s.module_idx;
+    if(idx == -1)
+      return -1;
+    if(idx < index.Count && ReferenceEquals(index[idx], s))
+      return idx;
+    //NOTE: a symbol defined in several modules has the index of the last one
     return index.IndexOf(s);
   }
 
