@@ -951,8 +951,19 @@ public partial class ANTLR_Processor
 
     if(Generics.HasTypeParams(type))
     {
-      AddError(ctx, $"can't create an instance of '{decl.name}<..>' here: its type arguments are unknown in the runtime");
-      return;
+      if(curr_scope.ResolveWithFallback("this") is VariableSymbol self && (self.type.Get() as ClassSymbolScript)?.type_params != null)
+      {
+        var read_self = new AST_VarRead(ctx.Start.Line, self);
+        if(PeekAST() is AST_New ast_new)
+          ast_new.self = read_self;
+        else
+          ((AST_JsonObj)PeekAST()).self = read_self;
+      }
+      else
+      {
+        AddError(ctx, $"can't create an instance of '{decl.name}<..>' here: its type arguments are unknown in the runtime");
+        return;
+      }
     }
 
     var type_args = cs.GetTypeArgs();

@@ -838,6 +838,12 @@ public class ModuleCompiler : AST_Visitor
     );
     DeclareOpcode(
       new Definition(
+        Opcodes.NewGeneric,
+        3 /*type idx*/
+      )
+    );
+    DeclareOpcode(
+      new Definition(
         Opcodes.SetType,
         3 /*type idx*/, 1 /*offset from the stack top*/
       )
@@ -1398,9 +1404,23 @@ public class ModuleCompiler : AST_Visitor
     Emit(Opcodes.Typeof, new int[] { AddTypeRef(ast.type) });
   }
 
+  void EmitNew(IType type, AST_VarRead self, int line_num)
+  {
+    if(self == null)
+    {
+      Emit(Opcodes.New, new int[] { AddTypeRef(type) }, line_num);
+      return;
+    }
+
+    Visit(self);
+    var tp = new ProxyType(type);
+    type_refs.Index(tp);
+    Emit(Opcodes.NewGeneric, new int[] { type_refs.GetIndex(tp) }, line_num);
+  }
+
   public override void DoVisit(AST_New ast)
   {
-    Emit(Opcodes.New, new int[] { AddTypeRef(ast.type) }, ast.line_num);
+    EmitNew(ast.type, ast.self, ast.line_num);
     VisitChildren(ast);
   }
 
@@ -2018,7 +2038,7 @@ public class ModuleCompiler : AST_Visitor
 
   public override void DoVisit(bhl.AST_JsonObj ast)
   {
-    Emit(Opcodes.New, new int[] { AddTypeRef(ast.type) }, ast.line_num);
+    EmitNew(ast.type, ast.self, ast.line_num);
     VisitChildren(ast);
   }
 

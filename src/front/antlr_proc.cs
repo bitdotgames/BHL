@@ -1143,12 +1143,22 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
       new Dictionary<VariableSymbol, UpvalMode>(),
       func_decl_stack
     );
-    symb.scope = curr_scope;
+    var def_scope = curr_scope;
+    PushScope(symb);
+    symb.scope = def_scope;
+    //'this' is captured there
+    var local_scope = new LocalScope(false, symb);
+    PushScope(local_scope);
+    local_scope.Enter();
 
     var instance = new AST_New(type, line);
     PushAST(instance);
     AddCtorCall(ctx, type, null);
     PopAST();
+
+    local_scope.Exit();
+    PopScope();
+    PopScope();
 
     var ret = new AST_Return(line) { num = 1 };
     ret.AddChild(instance);

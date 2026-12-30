@@ -121,9 +121,10 @@ public enum Opcodes
   GetRefScalar          = 90,
 
   SetType               = 91,
+  NewGeneric            = 92,
 
 
-  MAX                   = 92
+  MAX                   = 93
 }
 
 }

@@ -59,6 +59,23 @@ public class GenericClassSymbol : ClassSymbolScript, IEphemeralType, IEquatable<
     _all_members = cs._all_members;
   }
 
+  Dictionary<IType, ClassSymbolScript> own_types;
+
+  internal override ClassSymbolScript ResolveOwnType(IType type)
+  {
+    if(type == GetGenericDecl())
+      return this;
+
+    own_types ??= new Dictionary<IType, ClassSymbolScript>();
+    if(!own_types.TryGetValue(type, out var res))
+    {
+      res = (ClassSymbolScript)Generics.Substitute(type, Generics.GetClassTypeArgs(this));
+      res.Setup();
+      own_types.Add(type, res);
+    }
+    return res;
+  }
+
   internal override IType GetFieldType(FieldSymbolScript fld)
   {
     var type = Generics.Substitute(fld.type.Get(), Generics.GetClassTypeArgs(this));

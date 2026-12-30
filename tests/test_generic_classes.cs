@@ -54,6 +54,41 @@ public class TestGenericClasses : BHL_TestBase
         }
       }
 
+      func Stack<T> Clone() {
+        var res = new Stack<T>
+        res.PushAll(this)
+        return res
+      }
+
+      func Stack<T> Filter(func bool(T) pred) {
+        Stack<T> res = {items: []}
+        var add = func(T v) { res.Push(v) }
+        foreach(T it in this.items) {
+          if(pred(it)) {
+            add(it)
+          }
+        }
+        return res
+      }
+
+      func Stack<Stack<T>> Split() {
+        var res = new Stack<Stack<T>>()
+        foreach(T it in this.items) {
+          Stack<T> one = func Stack<T>() { return new Stack<T> }()
+          one.Push(it)
+          res.Push(one)
+        }
+        return res
+      }
+
+      func Pair<string, T> Named(string name) {
+        return new Pair<string, T>(name, this.last)
+      }
+
+      func Pool<Stack<T>> Stacks() {
+        return new Pool<Stack<T>>
+      }
+
       func bool Any(func bool(T) pred) {
         foreach(T it in this.items) {
           if(pred(it)) {
@@ -105,6 +140,12 @@ public class TestGenericClasses : BHL_TestBase
       func T Lazy() {
         return func T() { return new T }()
       }
+    }
+
+    class Pools<T : new> {
+      func Pool<T> Make() { return new Pool<T> }
+      func Pool<Pool<T>> Deep() { return new Pool<Pool<T>> }
+      func Pools<T> Me() { return new Pools<T> }
     }
 
     class Counted {
@@ -220,6 +261,16 @@ public class TestGenericClasses : BHL_TestBase
   [InlineData("var fn = func() { ints.Push(9) }\n fn()\n return (string)ints.Pop()", "9")]
   [InlineData("Stack<[]int> s = new Stack<[]int>\n s.Push([1, 2])\n return (string)s.Pop()[1]", "2")]
   [InlineData("var s = new Stack<func int()>\n s.Push(func int() { return 4 })\n return (string)s.Pop()()", "4")]
+  //created by the class itself
+  [InlineData("var c = ints.Clone()\n c.Push(5)\n any x = c\n return (string)c.Count() + (string)ints.Count() + yes(x is Stack<int>) + yes(x is Stack<string>)", "32yn")]
+  [InlineData("any x = ints.Clone().Clone()\n return yes(x is Stack<int>)", "y")]
+  [InlineData("var c = ints.Filter(func bool(int i) { return i > 1 })\n any x = c\n return (string)c.Count() + (string)c.Pop() + yes(x is Stack<int>)", "12y")]
+  [InlineData("var e = new Stack<string>\n var c = e.Clone()\n return \"[\" + c.last + \"]\"", "[]")]
+  [InlineData("var c = ints.Split()\n any x = c\n any y = c.last\n return (string)c.Count() + yes(x is Stack<Stack<int>>) + yes(y is Stack<int>) + (string)c.Pop().Pop()", "2yy2")]
+  [InlineData("var p = ints.Named(\"a\")\n any x = p\n return p.key + (string)p.val + yes(x is Pair<string, int>)", "a2y")]
+  [InlineData("var p = ints.Stacks().Get()\n p.Push(4)\n any x = p\n return (string)p.Pop() + yes(x is Stack<int>)", "4y")]
+  [InlineData("var p = new Pools<Counted>\n any x = p.Make()\n return (string)p.Make().Get().n + yes(x is Pool<Counted>)", "7y")]
+  [InlineData("var p = new Pools<Counted>\n any x = p.Deep().Get()\n return (string)p.Me().Deep().Get().Get().n + yes(x is Pool<Counted>)", "7y")]
   //generic functions
   [InlineData("return (string)pop(ints)", "2")]
   [InlineData("return (string)pop2(ints)", "2")]
@@ -268,8 +319,6 @@ public class TestGenericClasses : BHL_TestBase
   [InlineData("class B<T> {}\n class A : B {}", "inheritance of generic classes is not supported")]
   [InlineData("class A<T, T> {}", "already defined type parameter 'T'")]
   [InlineData("class A<T : Foo> {}", "unknown constraint 'Foo'")]
-  [InlineData("class A<T> { func foo() { A<T> a = new A<T> } }", "can't create an instance of 'A<..>' here")]
-  [InlineData("class A<T> { func foo() { A<T> a = {} } }", "can't create an instance of 'A<..>' here")]
   [InlineData("class A<T> {}\n func foo<K>(K k) { var a = new A<K> }", "can't create an instance of 'A<..>' here")]
   [InlineData("class A<T> { func T foo() { return new T } }", "can't create an instance of type parameter 'T'")]
   [InlineData("class A<T> { func bool foo(any a) { return a is A<T> } }", "a type parameter is unknown in the runtime")]
@@ -394,6 +443,10 @@ public class TestGenericClasses : BHL_TestBase
           this.last = v
           return this
         }
+        func Bag<T> Copy() {
+          var res = new Bag<T>
+          return res.Add(this.last)
+        }
         func string Name() { return this.last.Name() }
       }
 
@@ -432,7 +485,9 @@ public class TestGenericClasses : BHL_TestBase
         any a = bag
         any box = make_box()
         col.INamed named = bag
+        any copy = bag.Copy()
         return a is col.Bag<col.Item> &&
+          copy is col.Bag<col.Item> &&
           !(a is col.Box<col.Item>) &&
           box is col.Box<col.Item> &&
           !(box is col.Box<Item>) &&

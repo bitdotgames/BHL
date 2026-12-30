@@ -945,6 +945,7 @@ public partial class VM
       op_handlers[(int)Opcodes.ParalAll] = OpcodeParalAll;
 
       op_handlers[(int)Opcodes.New] = OpcodeNew;
+      op_handlers[(int)Opcodes.NewGeneric] = OpcodeNewGeneric;
 
 #else
       //binary ops
@@ -1062,6 +1063,7 @@ public partial class VM
       op_handlers[(int)Opcodes.ParalAll] = &OpcodeParalAll;
 
       op_handlers[(int)Opcodes.New] = &OpcodeNew;
+      op_handlers[(int)Opcodes.NewGeneric] = &OpcodeNewGeneric;
 
 #endif
 #endif
@@ -2912,6 +2914,27 @@ public partial class VM
           //      is not attached to any variable and is expected to have refs == 1
           ref var val = ref exec.stack.Push();
           cls.creator(exec, ref val, cls);
+        }
+#if BHL_USE_OPCODE_SWITCH
+          break;
+#endif
+
+#if BHL_USE_OPCODE_SWITCH
+          case Opcodes.NewGeneric:
+#else
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        unsafe static void OpcodeNewGeneric(VM vm, ExecState exec, ref Region region, ref Frame frame, byte* bytes)
+#endif
+        {
+          int type_idx = (int)Bytecode.Decode24(bytes, ref exec.ip);
+
+          //NOTE: 'this' knows what T is, its place is taken by the new instance
+          ref var val = ref exec.stack.Peek();
+          var self = val;
+          var cls = ((ClassSymbolScript)self.type).ResolveOwnType(frame.type_refs[type_idx]);
+          val = default;
+          cls.creator(exec, ref val, cls);
+          self._refc?.Release();
         }
 #if BHL_USE_OPCODE_SWITCH
           break;

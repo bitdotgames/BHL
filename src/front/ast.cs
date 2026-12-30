@@ -221,6 +221,9 @@ public class AST_New : AST_Tree
   public IType type;
   public int line_num;
 
+  //reads 'this' if type arguments of the type are known only to it
+  public AST_VarRead self;
+
   public AST_New(IType type, int line_num)
   {
     this.type = type;
@@ -706,6 +709,9 @@ public class AST_JsonObj : AST_Tree
 
   public IType type;
   public int line_num;
+
+  //reads 'this' if type arguments of the type are known only to it
+  public AST_VarRead self;
 
   public AST_JsonObj(IType type, int line_num)
   {
