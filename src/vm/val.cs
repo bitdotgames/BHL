@@ -280,6 +280,10 @@ public struct Val
         (obj?.Equals(o.obj) ?? obj == o.obj)
       ;
 
+    //NOTE: 0 in 'any' has the same data as null
+    if(res && ((o.type == Types.Null && Types.IsNeverNull(type)) || (type == Types.Null && Types.IsNeverNull(o.type))))
+      return false;
+
     return res;
   }
 

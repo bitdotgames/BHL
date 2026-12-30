@@ -187,10 +187,10 @@ public partial class Types : INamedResolver, IProxyTypeCache
     return Bool;
   }
 
-  //NOTE: a native class that opted out of ever being null (ClassSymbolNative.is_value_type)
-  static public bool IsValueType(IType type)
+  //NOTE: it's false if T turns out to be a number; a comparable one is always a number
+  static bool MayBeNull(IType type)
   {
-    return type is ClassSymbolNative cn && cn.is_value_type;
+    return type is TypeParamType tp && tp.Constraint != TypeParamType.COMPARABLE;
   }
 
   public IType CheckEqBinOp(AnnotatedParseTree lhs, AnnotatedParseTree rhs, CompileErrors errors)
@@ -221,6 +221,9 @@ public partial class Types : INamedResolver, IProxyTypeCache
         rhs.eval_type == Null) ||
        ((rhs.eval_type is ClassSymbol || rhs.eval_type is InterfaceSymbol || rhs.eval_type is FuncSignature) &&
         lhs.eval_type == Null))
+      return Bool;
+
+    if((MayBeNull(lhs.eval_type) && rhs.eval_type == Null) || (MayBeNull(rhs.eval_type) && lhs.eval_type == Null))
       return Bool;
 
     if((lhs.eval_type == Types.Int && rhs.eval_type is EnumSymbol) ||

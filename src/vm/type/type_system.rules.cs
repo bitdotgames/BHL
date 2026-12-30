@@ -149,6 +149,17 @@ public partial class Types : INamedResolver, IProxyTypeCache
            type is EnumSymbol;
            ;
   }
+  //NOTE: a native class that opted out of ever being null (ClassSymbolNative.is_value_type)
+  static public bool IsValueType(IType type)
+  {
+    return type is ClassSymbolNative cn && cn.is_value_type;
+  }
+
+  static internal bool IsNeverNull(IType type)
+  {
+    return IsScalar(type) || IsValueType(type);
+  }
+
   static public bool IsNumeric(IType type)
   {
     return type == Int ||

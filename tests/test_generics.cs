@@ -692,4 +692,59 @@ public class TestGenerics : BHL_TestBase
   {
     AssertError<Exception>(() => Compile(code), error);
   }
+
+  const string NullCheck = @"
+    interface IFoo { }
+    enum E { A = 0 }
+    class C : IFoo { }
+    class Box<T> {
+      T v
+      func bool Has() { return this.v != null }
+    }
+    func bool has<T>(T a) { return a != null }
+    func bool no<T>(T a) { return null == a }
+    func bool foo<T : IFoo>(T a) { return a != null }
+    func T find<T>(any a) {
+      var res = (T)a
+      if(res == null) {
+        return res
+      }
+      return res
+    }
+    ";
+
+  [Theory]
+  [InlineData("has(1)", true)]
+  [InlineData("has(0)", true)]
+  [InlineData("has(0.0)", true)]
+  [InlineData("has(false)", true)]
+  [InlineData("has(E.A)", true)]
+  [InlineData("no(0)", false)]
+  [InlineData("has(\"\")", true)]
+  [InlineData("has<string>(null)", false)]
+  [InlineData("has(new C)", true)]
+  [InlineData("has<C>(null)", false)]
+  [InlineData("no<C>(null)", true)]
+  [InlineData("has<[]int>([1])", true)]
+  [InlineData("has<[]int>(null)", false)]
+  [InlineData("has<func()>(null)", false)]
+  [InlineData("has<any>(null)", false)]
+  [InlineData("has<any>(0)", true)]
+  [InlineData("foo(new C)", true)]
+  [InlineData("foo<C>(null)", false)]
+  [InlineData("(new Box<C>).Has()", false)]
+  [InlineData("find<C>(null) == null", true)]
+  [InlineData("find<C>(new C) != null", true)]
+  public void TestNullCheck(string expr, bool result)
+  {
+    var vm = MakeVM(NullCheck + "func bool test() { return " + expr + " }");
+    Assert.Equal(result, Execute(vm, "test").Stack.Pop().bval);
+    CommonChecks(vm);
+  }
+
+  [Fact]
+  public void TestComparableIsNotComparedWithNull()
+  {
+    AssertError<Exception>(() => Compile("func bool f<T : comparable>(T a) { return a == null }"), "incompatible types: 'T' and 'null'");
+  }
 }

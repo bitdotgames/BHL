@@ -214,9 +214,25 @@ bool n = s is Stack<string>    // false
 `(T)x` does what the cast to the actual type does, see [Type Casting](type-casting.md). If `T` is a number, a failed
 `as T` gives an empty value which can't be told from `0`: prefer `is T t`.
 
-## `T` is never null
+## `T` and null
 
-`T` can be an `int`, so `null` can't be assigned to it, returned as it or compared with it, and a local variable of type `T` has to be
+A `T` can be compared with `null`. If `T` is a number, a `bool`, an enum or a native value type, it's never equal to `null`:
+
+```bhl
+func int CountSet<T>([]T arr) {
+    int n = 0
+    foreach(T it in arr) {
+        if(it != null) {
+            n++
+        }
+    }
+    return n
+}
+```
+
+`T : comparable` is always a number, comparing it with `null` is an error.
+
+`T` can be an `int`, so `null` can't be assigned to it or returned as it, and a local variable of type `T` has to be
 initialized. A function which may find nothing leaves the check to its caller:
 
 ```bhl

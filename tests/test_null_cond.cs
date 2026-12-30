@@ -316,4 +316,43 @@ public class TestNullCond : BHL_TestBase
       "'?.' is only allowed in a call statement"
     );
   }
+
+  //0 has the same data as null
+  [Theory]
+  [InlineData("any a = 0", false)]
+  [InlineData("any a = 0.0", false)]
+  [InlineData("any a = false", false)]
+  [InlineData("any a = E.A", false)]
+  [InlineData("any a = \"\"", false)]
+  [InlineData("any a = null", true)]
+  [InlineData("C c = null\n any a = c", true)]
+  [InlineData("string s = null\n any a = s", true)]
+  public void TestAnyIsNull(string decl, bool result)
+  {
+    var vm = MakeVM(@"
+    enum E { A = 0 }
+    class C { }
+    func bool eq() {
+" + decl + @"
+      return a == null
+    }
+    func bool rev() {
+" + decl + @"
+      return null == a
+    }
+    func bool ne() {
+" + decl + @"
+      return a != null
+    }
+    func int idx() {
+" + decl + @"
+      []any arr = [a]
+      return arr.IndexOf(null)
+    }");
+    Assert.Equal(result, Execute(vm, "eq").Stack.Pop().bval);
+    Assert.Equal(result, Execute(vm, "rev").Stack.Pop().bval);
+    Assert.Equal(!result, Execute(vm, "ne").Stack.Pop().bval);
+    Assert.Equal(result ? 0 : -1, Execute(vm, "idx").Stack.Pop().num);
+    CommonChecks(vm);
+  }
 }
