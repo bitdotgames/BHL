@@ -3,6 +3,7 @@
 using System;
 using System.IO;
 using System.Collections.Generic;
+using System.Linq;
 using Antlr4.Runtime;
 using Antlr4.Runtime.Atn;
 using Antlr4.Runtime.Misc;
@@ -911,7 +912,7 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
             generic_args.Add((param_type, na.ca));
             func_arg_type = Generics.HasUnknown(param_type, call.type_args) ? null : Generics.Substitute(param_type, call.type_args);
 
-            if(func_arg_type == null && na.ca.exp() is bhlParser.ExpJsonObjContext or bhlParser.ExpJsonArrContext)
+            if(!is_ref && func_arg_type == null && na.ca.exp() is bhlParser.ExpJsonObjContext or bhlParser.ExpJsonArrContext)
             {
               var literal_ast = new AST_Interim();
               call.AddChild(literal_ast);
@@ -1048,14 +1049,25 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     if(call.type_args == null)
       return;
 
-    foreach(var (param, ca, literal_ast) in literals)
+    //NOTE: [..] goes first since its items can tell what T is, {..} can't
+    foreach(var (param, ca, literal_ast) in literals.OrderBy(l => l.ca.exp() is bhlParser.ExpJsonObjContext))
     {
+      bool is_unknown = Generics.HasUnknown(param, call.type_args);
       PushCallByRef(false);
-      PushJsonType(Generics.HasUnknown(param, call.type_args) ? null : Generics.Substitute(param, call.type_args));
       PushAST(literal_ast);
-      bool ok = TryVisit(ca);
+      bool ok;
+      if(is_unknown && param is ArrayTypeSymbol arr_param && ca.exp() is bhlParser.ExpJsonArrContext arr_ctx)
+      {
+        ok = InferFromArrLiteral(arr_ctx, arr_param, call.type_args);
+        Annotate(ca).eval_type = Annotate(arr_ctx).eval_type;
+      }
+      else
+      {
+        PushJsonType(is_unknown ? null : Generics.Substitute(param, call.type_args));
+        ok = TryVisit(ca);
+        PopJsonType();
+      }
       PopAST();
-      PopJsonType();
       PopCallByRef();
       if(!ok)
         return;
@@ -1079,6 +1091,47 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
         var param = (TypeParamType)((FuncSignature)func_symb.signature.arg_types[i].Get()).return_type.Get();
         ((AST_Tree)call.children[i]).AddChild(MakeFactory(cargs, call.type_args[param.GetName()]));
       }
+  }
+
+  bool InferFromArrLiteral(bhlParser.ExpJsonArrContext ctx, ArrayTypeSymbol param, Dictionary<string, IType> type_args)
+  {
+    var ast = new AST_JsonArr(param, ctx.Start.Line);
+    var item_param = param.item_type.Get();
+    var settled = new HashSet<string>();
+    var vals = ctx.jsonArray().jsonValue();
+
+    PushAST(ast);
+    bool ok = true;
+    for(int i = 0; i < vals.Length && ok; ++i)
+    {
+      //the last item is added implicitely
+      if(i > 0)
+        ast.AddChild(new AST_JsonArrAddItem());
+
+      PushJsonType(Generics.HasUnknown(item_param, type_args) ? null : Generics.Substitute(item_param, type_args));
+      ok = TryVisit(vals[i].exp());
+      PopJsonType();
+      if(ok)
+        Generics.Infer(item_param, Annotate(vals[i].exp()).eval_type, type_args, settled);
+    }
+    PopAddAST();
+    if(!ok)
+      return false;
+
+    if(Generics.HasUnknown(param, type_args))
+    {
+      AddError(ctx, "can't determine type of [..] expression");
+      return false;
+    }
+
+    //NOTE: checked once all items had a say in what T is
+    foreach(var val in vals)
+      if(!_types.CheckAssign(Generics.Substitute(item_param, type_args), Annotate(val.exp()), errors))
+        return false;
+
+    ast.type = Generics.Substitute(param, type_args);
+    Annotate(ctx).eval_type = ast.type;
+    return true;
   }
 
   bool ParseTypeArgs(FuncSymbol func_symb, bhlParser.TypeArgsContext ctx, AST_Invoke call)

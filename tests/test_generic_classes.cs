@@ -218,7 +218,7 @@ public class TestGenericClasses : BHL_TestBase
 
     func Stack<Stack<T>> wrap<T>(T v) {
       func Stack<T>() fn = func Stack<T>() { return new Stack<T> {items: [v]} }
-      return to_stack<Stack<T>>([fn()])
+      return to_stack([fn()])
     }
 
     func Pool<Stack<T>> pool_of<T>(T v) {
@@ -231,7 +231,7 @@ public class TestGenericClasses : BHL_TestBase
 
     func Stack<T> rec<T>(T v, int n) {
       if(n == 0) {
-        return to_stack<T>([v])
+        return to_stack([v])
       }
       return rec(v, n - 1)
     }
@@ -239,8 +239,8 @@ public class TestGenericClasses : BHL_TestBase
     class Outer<A, T> {
       A a
       T val
-      func Stack<T> Make() { return to_stack<T>([this.val]) }
-      func Stack<Pair<T, A>> Pairs() { return to_stack<Pair<T, A>>([new Pair<T, A>(this.val, this.a)]) }
+      func Stack<T> Make() { return to_stack([this.val]) }
+      func Stack<Pair<T, A>> Pairs() { return to_stack([new Pair<T, A>(this.val, this.a)]) }
     }
 
     func K pop2<K>(Stack<K> s) {
@@ -327,8 +327,8 @@ public class TestGenericClasses : BHL_TestBase
   [InlineData("var p = new Pools<Counted>\n any x = p.Deep().Get()\n return (string)p.Me().Deep().Get().Get().n + yes(x is Pool<Counted>)", "7y")]
   [InlineData("var all = ints.Pack()\n any x = all\n any y = all[1]\n return (string)all.Count + yes(x is []Stack<int>) + yes(y is Stack<int>)", "3yy")]
   //created by a generic function
-  [InlineData("var s = to_stack<string>([\"a\", \"b\"])\n any x = s\n return s.Pop() + yes(x is Stack<string>) + yes(x is Stack<int>)", "byn")]
-  [InlineData("any x = to_stack2<float>([1.5])\n return yes(x is Stack<float>)", "y")]
+  [InlineData("var s = to_stack([\"a\", \"b\"])\n any x = s\n return s.Pop() + yes(x is Stack<string>) + yes(x is Stack<int>)", "byn")]
+  [InlineData("any x = to_stack2([1.5])\n return yes(x is Stack<float>)", "y")]
   [InlineData("var p = flip(1, \"a\")\n any x = p\n return p.key + (string)p.val + yes(x is Pair<string, int>)", "a1y")]
   [InlineData("var p = flip2(1, \"a\")\n any x = p\n return (string)p.key + p.val + yes(x is Pair<int, string>)", "1ay")]
   [InlineData("var s = wrap(3)\n any x = s\n any y = s.last\n return yes(x is Stack<Stack<int>>) + yes(y is Stack<int>) + (string)s.Pop().Pop()", "yy3")]
@@ -452,7 +452,7 @@ public class TestGenericClasses : BHL_TestBase
     AssertError<Exception>(() => Compile(@"
     func int count<T>([]T arr) { return arr.Count }
     func T max<T : comparable>([]T arr) { return arr[0] }
-    func test() { max([""a""]) }"), "can't determine type");
+    func test() { max([""a""]) }"), "doesn't satisfy 'T : comparable'");
     AssertError<Exception>(() => Compile(@"
     func int count<T>([]T arr) { return arr.Count }
     func T max<T : comparable>([]T arr) { return arr[0] }

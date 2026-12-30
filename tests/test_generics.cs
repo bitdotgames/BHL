@@ -520,6 +520,16 @@ public class TestGenerics : BHL_TestBase
   [InlineData("int i = last(...ints)\n return (string)i", "2")]
   [InlineData("any a = rest(1, 2)\n return a is []int ? \"y\" : \"n\"", "y")]
   [InlineData("return pick(true, pick(false, 1, 2.5), 3) == 2.5 ? \"y\" : \"n\"", "y")]
+  //[..]
+  [InlineData("any a = same([1, 2])\n return a is []int ? \"y\" : \"n\"", "y")]
+  [InlineData("any a = same([1, 2.5, 3])\n return a is []float ? \"y\" : \"n\"", "y")]
+  [InlineData("[]float a = same([1, 2.5])\n return (string)a[0] + (string)a[1]", "12.5")]
+  [InlineData("any a = same([orc, {name: \"b\"}, unit])\n return a is []Unit ? \"y\" : \"n\"", "y")]
+  [InlineData("any a = same([null, orc])\n return a is []Orc ? \"y\" : \"n\"", "y")]
+  [InlineData("any a = same([same([1])])[0]\n return a is []int ? \"y\" : \"n\"", "y")]
+  [InlineData("return (string)calls([func int() { return 3 }, func int() { return 4 }])", "4")]
+  [InlineData("return both({name: \"b\"}, [orc]).name", "b")]
+  [InlineData("any a = join([1], [2, 3])\n return a is []int ? \"y\" : \"n\"", "y")]
   public void TestTypeIsInferredFromAllArguments(string code, string result)
   {
     var vm = MakeVM(Inference + code + "\n}");
@@ -538,6 +548,14 @@ public class TestGenerics : BHL_TestBase
   [InlineData("last()", "type parameter 'T' can't be inferred")]
   [InlineData("int n = pick(true, 1, 1.5)", "incompatible types: 'int' and 'float'")]
   [InlineData("swap(ref i, ref f)", "incompatible types: 'int' and 'float'")]
+  [InlineData("same([])", "can't determine type of [..] expression")]
+  [InlineData("same([null])", "can't determine type of [..] expression")]
+  [InlineData("same([{name: \"b\"}])", "can't determine type of {..} expression")]
+  [InlineData("same([1, \"a\"])", "incompatible types: 'int' and 'string'")]
+  [InlineData("[]float a = same([1, 2])", "incompatible types: '[]float' and '[]int'")]
+  [InlineData("join([1], [2.5])", "incompatible types: 'int' and 'float'")]
+  [InlineData("first([1, 2.5], 1)", "incompatible types: 'int' and 'float'")]
+  [InlineData("fill(ref [1])", "can't determine type of [..] expression")]
   public void TestInferenceErrors(string code, string error)
   {
     AssertError<Exception>(() => Compile(Inference + "int i = 1\n float f = 1\n" + code + "\n return \"\"\n}"), error);
@@ -555,6 +573,16 @@ public class TestGenerics : BHL_TestBase
     func T pick<T>(bool first, T a, T b) {
       return first ? a : b
     }
+
+    func []T same<T>([]T arr) { return arr }
+
+    func T calls<T>([]func T() fns) { return fns[fns.Count - 1]() }
+
+    func T both<T>(T a, []T b) { return a }
+
+    func []T join<T>([]T a, []T b) { return same([a[0], b[0]]) }
+
+    func fill<T>(ref []T a) { }
 
     func T first<T>([]T arr, T def) {
       return arr.Count > 0 ? arr[0] : def
