@@ -1,0 +1,121 @@
+#if (BHL_PARSER || UNITY_EDITOR)
+using System;
+using System.Collections.Generic;
+
+namespace bhl
+{
+
+public static class Generics
+{
+  public static bool HasTypeParams(IType type)
+  {
+    return AnyTypeParam(type, _ => true);
+  }
+
+  public static bool AnyTypeParam(IType type, Func<TypeParamType, bool> pred)
+  {
+    switch(type)
+    {
+      case TypeParamType tp:
+        return pred(tp);
+      case GenericArrayTypeSymbol arr:
+        return AnyTypeParam(arr.item_type.Get(), pred);
+      case GenericMapTypeSymbol map:
+        return AnyTypeParam(map.key_type.Get(), pred) || AnyTypeParam(map.val_type.Get(), pred);
+      case RefType rt:
+        return AnyTypeParam(rt.subj.Get(), pred);
+      case TupleType tuple:
+        for(int i = 0; i < tuple.Count; ++i)
+          if(AnyTypeParam(tuple[i].Get(), pred))
+            return true;
+        return false;
+      case FuncSignature sig:
+        foreach(var arg in sig.arg_types)
+          if(AnyTypeParam(arg.Get(), pred))
+            return true;
+        return AnyTypeParam(sig.return_type.Get(), pred);
+      default:
+        return false;
+    }
+  }
+
+  public static IType Erase(IType type)
+  {
+    return Replace(type, _ => Types.Any);
+  }
+
+  //NOTE: in one pass: a type argument may be a type parameter of the calling function with the same name
+  public static IType Substitute(IType type, Dictionary<string, IType> type_args)
+  {
+    return Replace(type, tp => type_args.TryGetValue(tp.GetName(), out var arg) ? arg : tp);
+  }
+
+  static IType Replace(IType type, Func<TypeParamType, IType> fn)
+  {
+    if(!HasTypeParams(type))
+      return type;
+
+    ProxyType Sub(ProxyType tp) => new ProxyType(Replace(tp.Get(), fn));
+
+    switch(type)
+    {
+      case TypeParamType tp:
+        return fn(tp);
+      case GenericArrayTypeSymbol arr:
+      {
+        var res = new GenericArrayTypeSymbol(new Origin(), Sub(arr.item_type));
+        res.Setup();
+        return res;
+      }
+      case GenericMapTypeSymbol map:
+      {
+        var res = new GenericMapTypeSymbol(new Origin(), Sub(map.key_type), Sub(map.val_type));
+        res.Setup();
+        return res;
+      }
+      case RefType rt:
+        return new RefType(Sub(rt.subj));
+      case TupleType tuple:
+      {
+        var res = new TupleType();
+        for(int i = 0; i < tuple.Count; ++i)
+          res.Add(Sub(tuple[i]));
+        return res;
+      }
+      case FuncSignature sig:
+        return new FuncSignature(sig.attribs, Sub(sig.return_type), sig.arg_types.ConvertAll(Sub));
+      default:
+        return type;
+    }
+  }
+
+  //NOTE: the first argument having a type parameter decides, the rest are checked against that
+  public static void Infer(IType param, IType arg, Dictionary<string, IType> type_args)
+  {
+    switch(param)
+    {
+      case TypeParamType tp:
+        if(arg != null && arg != Types.Null && arg != Types.Void && arg is not TupleType)
+          type_args.TryAdd(tp.GetName(), arg);
+        break;
+      case GenericArrayTypeSymbol arr when arg is ArrayTypeSymbol arg_arr:
+        Infer(arr.item_type.Get(), arg_arr.item_type.Get(), type_args);
+        break;
+      case GenericMapTypeSymbol map when arg is MapTypeSymbol arg_map:
+        Infer(map.key_type.Get(), arg_map.key_type.Get(), type_args);
+        Infer(map.val_type.Get(), arg_map.val_type.Get(), type_args);
+        break;
+      case FuncSignature sig when arg is FuncSignature arg_sig:
+        for(int i = 0; i < Math.Min(sig.arg_types.Count, arg_sig.arg_types.Count); ++i)
+          Infer(sig.arg_types[i].Get(), arg_sig.arg_types[i].Get(), type_args);
+        Infer(sig.return_type.Get(), arg_sig.return_type.Get(), type_args);
+        break;
+      case RefType rt:
+        Infer(rt.subj.Get(), arg is RefType arg_rt ? arg_rt.subj.Get() : arg, type_args);
+        break;
+    }
+  }
+}
+
+}
+#endif

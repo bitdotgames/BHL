@@ -381,7 +381,7 @@ public class ModuleCompiler : AST_Visitor
 
   int AddTypeRef(IType itype)
   {
-    var tp = new ProxyType(itype);
+    var tp = new ProxyType(Generics.Erase(itype));
     type_refs.Index(tp);
     return type_refs.GetIndex(tp);
   }

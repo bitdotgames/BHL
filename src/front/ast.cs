@@ -452,6 +452,8 @@ public class AST_VarWrite : AST_VarAccess
 public abstract class AST_Invoke : AST_Call
 {
   public uint cargs_bits;
+  //of a call of a generic function
+  public Dictionary<string, IType> type_args;
 
   protected AST_Invoke(int line_num, Symbol symbol, uint cargs_bits, ITerminalNode node)
     : base(line_num, symbol, node)

@@ -473,6 +473,8 @@ public partial class ANTLR_Processor
             _proc.LSP_AddSemanticToken(_curr_name,
               func_symb is FuncSymbolNative ? SemanticToken.Parameter : SemanticToken.Function);
             _curr_type = func_symb.GetReturnType();
+            if(call.type_args != null)
+              _curr_type = Generics.Substitute(_curr_type, call.type_args);
           }
           else
           {
@@ -526,6 +528,12 @@ public partial class ANTLR_Processor
           }
           else if(func_symb != null)
           {
+            if(func_symb is FuncSymbolScript && Generics.HasTypeParams(func_symb.signature))
+            {
+              _proc.AddError(_curr_name, $"generic function '{nameText}' can only be called");
+              return;
+            }
+
             //NOTE: of several signatures under the name it's the one the value is expected to have
             if(_proc.PeekJsonType() is FuncSignature expected)
             {

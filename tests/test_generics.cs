@@ -1,0 +1,211 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using bhl;
+using Xunit;
+
+public class TestGenerics : BHL_TestBase
+{
+  const string Sort = @"
+    func sort<T>([]T arr, func bool(T, T) less) {
+      quick_sort(arr, 0, arr.Count - 1, less)
+    }
+
+    func quick_sort<T>([]T arr, int from, int to, func bool(T, T) less) {
+      if(from >= to) {
+        return
+      }
+      T pivot = arr[from]
+      int i = from
+      int j = to
+      while(i <= j) {
+        while(less(arr[i], pivot)) {
+          i += 1
+        }
+        while(less(pivot, arr[j])) {
+          j -= 1
+        }
+        if(i <= j) {
+          T tmp = arr[i]
+          arr[i] = arr[j]
+          arr[j] = tmp
+          i += 1
+          j -= 1
+        }
+      }
+      quick_sort(arr, from, j, less)
+      quick_sort(arr, i, to, less)
+    }
+    ";
+
+  const string UseSort = @"
+    class Unit {
+      string name
+      int hp
+    }
+
+    func string ints() {
+      []int arr = [5, 3, 9, 1, 5, 7, 2, 8]
+      sort(arr, func bool(int a, int b) { return a < b })
+      string s = """"
+      int sum = 0
+      foreach(int n in arr) {
+        s += (string)n
+        sum += n
+      }
+      return s + "":"" + (string)sum
+    }
+
+    func bool longer(string a, string b) {
+      return a.Count > b.Count
+    }
+
+    func string strings() {
+      []string arr = [""bb"", ""a"", ""dddd"", ""ccc""]
+      sort(arr, longer)
+      return arr[0] + arr[1] + arr[2] + arr[3]
+    }
+
+    func string units() {
+      []Unit arr = [{name: ""orc"", hp: 30}, {name: ""elf"", hp: 10}, {name: ""ent"", hp: 90}]
+      sort(arr, func bool(Unit a, Unit b) { return a.hp > b.hp })
+      return arr[0].name + arr[1].name + arr[2].name
+    }
+    ";
+
+  void CheckSort(VM vm)
+  {
+    Assert.Equal("12355789:40", Execute(vm, "ints").Stack.Pop().str);
+    Assert.Equal("ddddcccbba", Execute(vm, "strings").Stack.Pop().str);
+    Assert.Equal("entorcelf", Execute(vm, "units").Stack.Pop().str);
+    CommonChecks(vm);
+  }
+
+  [Fact]
+  public void TestSort()
+  {
+    CheckSort(MakeVM(Sort + UseSort));
+  }
+
+  [Fact]
+  public async Task TestSortFromAnotherModule()
+  {
+    var files = MakeFiles(new Dictionary<string, string>()
+    {
+      { "algo.bhl", Sort },
+      { "main.bhl", "import \"algo\"\n" + UseSort }
+    });
+
+    var vm = await MakeVM(files, use_cache: true);
+    vm.LoadModule("main");
+    CheckSort(vm);
+
+    //the generic function is compiled already, its signature is from the cache
+    System.IO.File.AppendAllText(files[1], "\nfunc int more() {\n[]int a = [2, 1]\nsort(a, func bool(int x, int y) { return x < y })\nreturn a[0]\n}\n");
+    System.IO.File.SetLastWriteTimeUtc(files[1], DateTime.UtcNow.AddSeconds(1));
+    var exec = new CompilationExecutor();
+    vm = await MakeVM(files, use_cache: true, executor: exec);
+    Assert.Equal(1, exec.cache_hits);
+    Assert.Equal(1, exec.cache_miss);
+    vm.LoadModule("main");
+    Assert.Equal(1, Execute(vm, "more").Stack.Pop().num);
+    CheckSort(vm);
+  }
+
+  [Fact]
+  public void TestTypeIsInferredForTheResult()
+  {
+    var vm = MakeVM(@"
+    func T pick<T>(bool first, T a, T b) {
+      return first ? a : b
+    }
+
+    func []R map<T, R>([]T arr, func R(T) fn) {
+      []R res = []
+      foreach(T item in arr) {
+        res.Add(fn(item))
+      }
+      return res
+    }
+
+    func T, K both<K, T>(K k, T t) {
+      return t, k
+    }
+
+    func T, K cross<T, K>(T t, K k) {
+      return both(k, t)
+    }
+
+    func swap<T>(ref T a, ref T b) {
+      T tmp = a
+      a = b
+      b = tmp
+    }
+
+    func bool same<T>(T a, T b) {
+      return a == b
+    }
+
+    func int test() {
+      int a = pick(true, 1, 2) + 10
+      []int ints = [1, 2, 3]
+      []string strs = map(ints, func string(int n) { return (string)(n * 2) })
+      string s, int n = cross(""x"", 7)
+      int x = 100
+      int y = 200
+      swap(ref x, ref y)
+      return a + strs.Count + n + x + s.Count + (strs[2] == ""6"" ? 1000 : 0) +
+        (same(""q"", ""q"") && same(1.5, 1.5) && !same(1, 2) ? 5000 : 0)
+    }
+    ");
+    Assert.Equal(11 + 3 + 7 + 200 + 1 + 1000 + 5000, Execute(vm, "test").Stack.Pop().num);
+    CommonChecks(vm);
+  }
+
+  [Fact]
+  public void TestTypeParamIsAnyInTheCode()
+  {
+    var c = Compile("func []T wrap<T>(T a) {\n []T res = []\n return res\n }");
+
+    var expected =
+        new ModuleCompiler()
+          .UseCode()
+          .EmitChain(Opcodes.Frame, new int[] { 2, 1 })
+          .EmitChain(Opcodes.New, new int[] { TypeIdx(c, c.ns.TArr("any")) })
+          .EmitChain(Opcodes.SetVar, new int[] { 1 })
+          .EmitChain(Opcodes.GetVar, new int[] { 1 })
+          .EmitChain(Opcodes.Return)
+      ;
+    AssertEqual(c, expected);
+  }
+
+  [Theory]
+  [InlineData("sort([1, 2], func bool(int a, int b) { return true })", "can't determine type of [..] expression")]
+  [InlineData("[]int arr = [1]\n sort(arr, func bool(string a, string b) { return true })", "incompatible types: 'func bool(int,int)' and 'func bool(string,string)'")]
+  [InlineData("string s = id(1)", "incompatible types: 'string' and 'int'")]
+  [InlineData("id(null)", "incompatible types: 'T' and 'null'")]
+  [InlineData("func int(int) f = id", "generic function 'id' can only be called")]
+  public void TestCallErrors(string code, string error)
+  {
+    AssertError<Exception>(() => Compile(Sort + "func T id<T>(T a) { return a }\n func test() {\n" + code + "\n}"), error);
+  }
+
+  [Theory]
+  [InlineData("func bool f<T>(T a, T b) { return a < b }", "operator '<' cannot be applied")]
+  [InlineData("func T f<T>(T a) { return a + a }", "operator '+' cannot be applied")]
+  [InlineData("func T f<T>(T a) { return null }", "incompatible types: 'T' and 'null'")]
+  [InlineData("func T f<T>(T a) { return 1 }", "incompatible types: 'T' and 'int'")]
+  [InlineData("func T f<T>(T a) { return new T }", "can't create an instance of type parameter 'T'")]
+  [InlineData("func T f<T>(T a) {\n T b\n return b\n }", "must be initialized")]
+  [InlineData("func bool f<T>(T a) { return a is T }", "can't be used in 'is'")]
+  [InlineData("func T f<T>(T a, any b) { return (T)b }", "can't be used in a cast")]
+  [InlineData("func f<T>(T a) { a.foo() }", "type 'T' does not support member access")]
+  [InlineData("func T f<T>(int a) { return f(a) }", "type parameter 'T' can't be inferred")]
+  [InlineData("func f<T, T>(T a) { }", "already defined type parameter 'T'")]
+  [InlineData("func f<T>(T a) { }\n func T g(int a) { return a }", "type 'T' not found")]
+  [InlineData("class A {\n func f<T>(T a) { }\n }", "generic methods are not supported")]
+  public void TestDeclErrors(string code, string error)
+  {
+    AssertError<Exception>(() => Compile(code), error);
+  }
+}

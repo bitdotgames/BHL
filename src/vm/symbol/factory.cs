@@ -54,6 +54,8 @@ public class SymbolFactory : marshall.IFactory
         return new FuncSignature();
       case RefType.CLASS_ID:
         return new RefType();
+      case TypeParamType.CLASS_ID:
+        return new TypeParamType();
       case TupleType.CLASS_ID:
         return new TupleType();
       case Namespace.CLASS_ID:

@@ -231,7 +231,11 @@ funcAttribs
 
 // funcBlock inlined: -1 rule invocation per function
 funcDecl
-  : funcAttribs* FUNC retType? NAME OPEN_PAREN funcParams? CLOSE_PAREN block
+  : funcAttribs* FUNC retType? NAME typeParams? OPEN_PAREN funcParams? CLOSE_PAREN block
+  ;
+
+typeParams
+  : LT NAME (COMMA NAME)* GT
   ;
 
 funcType

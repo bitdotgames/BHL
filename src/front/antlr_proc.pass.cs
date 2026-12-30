@@ -25,6 +25,8 @@ public partial class ANTLR_Processor
     public bhlParser.FuncDeclContext func_ctx;
     public AST_FuncDecl func_ast;
     public FuncSymbolScript func_symb;
+    //null if it's not a generic one
+    public Dictionary<string, ProxyType> type_params;
 
     public bhlParser.ClassDeclContext class_ctx;
     public ClassSymbolScript class_symb;
@@ -642,12 +644,49 @@ public partial class ANTLR_Processor
     if(pass.func_symb == null)
       return;
 
+    ParseTypeParams(pass);
+
+    type_params = pass.type_params;
     pass.func_symb.signature = ParseFuncSignature(
       pass.func_symb.attribs.HasFlag(FuncAttrib.Coro),
       ParseType(pass.func_ctx.retType()),
       pass.func_ctx.funcParams()
     );
+    type_params = null;
 
+    CheckTypeParamsAreInferable(pass);
+  }
+
+  void ParseTypeParams(ParserPass pass)
+  {
+    var ctx = pass.func_ctx.typeParams();
+    if(ctx == null)
+      return;
+
+    pass.type_params = new Dictionary<string, ProxyType>();
+    foreach(var name in ctx.NAME())
+    {
+      LSP_AddSemanticToken(name, SemanticToken.Type);
+      if(!pass.type_params.TryAdd(name.GetText(), new ProxyType(new TypeParamType(name.GetText()))))
+        AddError(name, $"already defined type parameter '{name.GetText()}'");
+    }
+  }
+
+  void CheckTypeParamsAreInferable(ParserPass pass)
+  {
+    if(pass.type_params == null)
+      return;
+
+    var fparams = pass.func_ctx.funcParams()?.funcParamDeclare();
+    foreach(var name in pass.func_ctx.typeParams().NAME())
+    {
+      bool found = false;
+      for(int i = 0; i < fparams?.Length; ++i)
+        found |= fparams[i].assignExp() == null && fparams[i].VARIADIC() == null &&
+          Generics.AnyTypeParam(pass.func_symb.signature.arg_types[i].Get(), tp => tp.GetName() == name.GetText());
+      if(!found)
+        AddError(name, $"type parameter '{name.GetText()}' can't be inferred: no required argument has it");
+    }
   }
 
   //NOTE: a script func is defined into its scope before its signature is parsed, so at that
@@ -913,7 +952,9 @@ public partial class ANTLR_Processor
     //      several of them can finally be told from a redefinition
     CheckSignatureIsFree(pass.func_symb, pass.func_ctx.NAME());
 
+    type_params = pass.type_params;
     ParseFuncParams(pass.func_ctx, pass.func_ast);
+    type_params = null;
 
     ValidateModuleInitFunc(pass);
 
@@ -942,7 +983,9 @@ public partial class ANTLR_Processor
       return;
 
     PushScope(pass.func_ast.symbol);
+    type_params = pass.type_params;
     ParseFuncBlock(pass.func_ctx, pass.func_ctx.block(), pass.func_ctx.retType(), pass.func_ast);
+    type_params = null;
     PopScope();
   }
 
@@ -1249,6 +1292,9 @@ public partial class ANTLR_Processor
       var fd = cm.funcDecl();
       if(fd != null)
       {
+        if(fd.typeParams() != null)
+          AddError(fd.typeParams(), "generic methods are not supported");
+
         if(fd.NAME().GetText() == "this")
         {
           AddError(fd.NAME(), "the keyword 'this' is reserved");

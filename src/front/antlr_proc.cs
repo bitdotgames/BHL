@@ -743,6 +743,10 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
       }
     }
 
+    //NOTE: only a script function is generic: a method of []T has T of the function it's called in
+    if(func_symb is FuncSymbolScript && Generics.HasTypeParams(func_symb.signature))
+      call.type_args = new Dictionary<string, IType>();
+
     var variadic_args = new List<bhlParser.CallArgContext>();
     if(func_symb.attribs.HasFlag(FuncAttrib.VariadicArgs))
       norm_cargs[total_args_num - 1].variadic = true;
@@ -868,8 +872,15 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
             return;
           }
 
+          var param_type = func_arg_type;
+          bool IsUnknown() => call.type_args != null &&
+            Generics.AnyTypeParam(param_type, tp => !call.type_args.ContainsKey(tp.GetName()));
+
+          if(call.type_args != null)
+            func_arg_type = Generics.Substitute(param_type, call.type_args);
+
           PushCallByRef(is_ref);
-          PushJsonType(func_arg_type);
+          PushJsonType(IsUnknown() ? null : func_arg_type);
           PushAST(new AST_Interim());
 
           if(!TryVisit(na.ca))
@@ -900,6 +911,12 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
           PopJsonType();
           PopCallByRef();
 
+          if(call.type_args != null)
+          {
+            Generics.Infer(param_type, Annotate(na.ca).eval_type, call.type_args);
+            func_arg_type = Generics.Substitute(param_type, call.type_args);
+          }
+
           if(!_types.CheckAssign(func_arg_type, Annotate(na.ca), errors))
           {
             PopAST();
@@ -919,6 +936,8 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
 
         var func_arg_symb = func_symb.GetArg(i);
         var varg_arr_type = func_arg_symb.GuessType() as ArrayTypeSymbol;
+        if(call.type_args != null)
+          varg_arr_type = (ArrayTypeSymbol)Generics.Substitute(varg_arr_type, call.type_args);
 
         if(varg_arr_type == null)
         {
@@ -1210,6 +1229,24 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     return tp;
   }
 
+  //of the generic function being processed
+  Dictionary<string, ProxyType> type_params;
+
+  ProxyType ParseTypeName(bhlParser.NsNameContext ctx)
+  {
+    var name = ctx.GetText();
+    if(type_params != null && type_params.TryGetValue(name, out var tp))
+      return tp;
+    return curr_scope.R().T(name);
+  }
+
+  //NOTE: T is 'any' in the runtime, the answer would be wrong
+  void CheckNotErased(bhlParser.TypeContext ctx, ProxyType tp, string what)
+  {
+    if(Generics.HasTypeParams(tp.Get()))
+      AddError(ctx, $"'{tp}' can't be used in {what}: a type parameter is unknown in the runtime");
+  }
+
   ProxyType ParseType(bhlParser.TypeContext ctx)
   {
     var tp = new ProxyType();
@@ -1224,7 +1261,7 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
         return tp;
       }
 
-      tp = curr_scope.R().T(ctx.nsName().GetText());
+      tp = ParseTypeName(ctx.nsName());
     }
     else if(ctx.funcType() != null)
       tp = curr_scope.R().T(ParseFuncSignature(ctx.funcType()));
@@ -1252,7 +1289,7 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
         return tp;
       }
 
-      var ktp = curr_scope.R().T(ctx.mapType().nsName().GetText());
+      var ktp = ParseTypeName(ctx.mapType().nsName());
       if(ktp.Get() == null)
       {
         AddError(ctx, "type '" + ktp + "' not found");
@@ -1646,6 +1683,8 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
 
     var tp = ParseType(ctx.type());
 
+    CheckNotErased(ctx.type(), tp, "'typeof'");
+
     Annotate(ctx).eval_type = Types.Type;
 
     PeekAST().AddChild(new AST_Typeof(tp.Get()));
@@ -1716,6 +1755,12 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     var cl = ParseType(ctx.newExp().type()).Get();
     Annotate(ctx).eval_type = cl;
 
+    if(cl is TypeParamType)
+    {
+      AddError(ctx, $"can't create an instance of type parameter '{cl}'");
+      return null;
+    }
+
     if(cl is ClassSymbolNative csn && csn.creator == null)
     {
       AddError(ctx, "constructor is not defined");
@@ -1768,6 +1813,7 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
   public override object VisitExpTypeCast(bhlParser.ExpTypeCastContext ctx)
   {
     var tp = ParseType(ctx.type());
+    CheckNotErased(ctx.type(), tp, "a cast");
 
     var cast_type = tp.Get();
     bool force_type = NeedToForceCastType(cast_type);
@@ -1857,6 +1903,7 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     LSP_AddSemanticToken(ctx.AS(), SemanticToken.Keyword);
 
     var tp = ParseType(ctx.type());
+    CheckNotErased(ctx.type(), tp, "'as'");
     var cast_type = tp.Get();
     bool force_type = NeedToForceCastType(cast_type);
 
@@ -1881,6 +1928,7 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
     LSP_AddSemanticToken(ctx.IS(), SemanticToken.Keyword);
 
     var tp = ParseType(ctx.type());
+    CheckNotErased(ctx.type(), tp, "'is'");
     var exp = ctx.exp();
 
     Annotate(ctx).eval_type = Types.Bool;
@@ -3025,6 +3073,9 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
         var_ast.AddChild(var_decl_ast);
 
         is_decl = true;
+
+        if(assign_exp == null && var_symb.type.Get() is TypeParamType)
+          AddError(vd_name, $"variable of type parameter '{var_symb.type}' must be initialized: its default value is unknown");
 
         var_ann = var_symb.origin.parsed;
         var_ann.eval_type = var_symb.type.Get();
