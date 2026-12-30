@@ -5,6 +5,12 @@ All notable changes to the BHL Unity package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- Overloads of a function in the same module failed to compile in a build from files with
+  "conflicts with an existing declaration"
+
 ## [3.0.0-beta70]
 
 ### Fixed

@@ -319,6 +319,9 @@ public class Namespace : Symbol, IScope,
       {
         if(seen.TryGetValue(decl.path, out var prev))
         {
+          //NOTE: overloads, a redefinition inside of a module is reported by its own parsing
+          if(decl.module_name == prev.module_name)
+            continue;
           //NOTE: namespaces of the same path merge, anything else under it collides
           if(!decl.is_namespace || !prev.is_namespace)
             return Conflict(prev, decl);
