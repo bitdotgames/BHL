@@ -1915,7 +1915,7 @@ public partial class VM
           byte* bytes)
 #endif
         {
-          int gvar_idx = Bytecode.Decode8(bytes, ref exec.ip);
+          int gvar_idx = (int)Bytecode.Decode24(bytes, ref exec.ip);
           int func_idx = (int)Bytecode.Decode16(bytes, ref exec.ip);
           uint args_bits = Bytecode.Decode32(bytes, ref exec.ip);
 

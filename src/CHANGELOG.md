@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of an imported native module costs the same as a global one
 - A module using a native function at an index the bindings don't have fails to load, not at the call
 
+### Fixed
+- A native method called on a global variable got another variable as `self` (`exec.GetSelfRef()`), so a change
+  it made to a struct-like value was lost. With more than 127 symbols before the variable it didn't compile
+
 ## [3.0.0-beta68]
 
 ### Changed

@@ -700,7 +700,7 @@ public class ModuleCompiler : AST_Visitor
     DeclareOpcode(
       new Definition(
         Opcodes.CallGVarMethodNative,
-        1 /*var idx*/, 2 /*class member idx*/, 4 /*args bits*/
+        3 /*gvar idx*/, 2 /*class member idx*/, 4 /*args bits*/
       )
     );
     DeclareOpcode(
@@ -1649,9 +1649,10 @@ public class ModuleCompiler : AST_Visitor
       {
         if(ast.ctx_var != null && !(ast.ctx_var is FieldSymbol)/*supporting only non nested local calls*/)
         {
+          bool is_gvar = ast.ctx_var.scope is Namespace;
           Emit(
-            ast.ctx_var.scope is Namespace ? Opcodes.CallGVarMethodNative : Opcodes.CallVarMethodNative,
-            new int[] {ast.ctx_var.scope_idx, ast.symb_idx, (int)ast.cargs_bits},
+            is_gvar ? Opcodes.CallGVarMethodNative : Opcodes.CallVarMethodNative,
+            new int[] {is_gvar ? interim.gvar_index.IndexOf(ast.ctx_var) : ast.ctx_var.scope_idx, ast.symb_idx, (int)ast.cargs_bits},
             ast.line_num);
         }
         else

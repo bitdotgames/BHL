@@ -279,4 +279,4 @@ linked namespaces, which are not stored. The header has no `required_bindings`. 
 
 ## [2026-12-30] update | Binary format page is of version 7
 A module lists the native functions it uses (`native_funcs`), `CallGlobNative` is merged into
-`CallNative`. `CompileCacheBlob.VERSION` is 8.
+`CallNative`. `CompileCacheBlob.VERSION` is 9.

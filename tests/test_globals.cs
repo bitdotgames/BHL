@@ -412,6 +412,55 @@ public class TestGlobals : BHL_TestBase
     CommonChecks(vm);
   }
 
+  public class TestNativeStructMethod : BHL_TestBase
+  {
+    [Fact]
+    public async Task TestCallOnGlobalVar()
+    {
+      //together the vars of both modules don't fit into a byte
+      string Vars(string prefix)
+      {
+        string vars = "";
+        for(int i = 0; i < 100; ++i)
+          vars += "int " + prefix + i + "\n";
+        return vars;
+      }
+
+      string bar_bhl = Vars("bar") + @"
+      func dummy() {}
+      IntStruct imported = {n: 100}
+      ";
+
+      string test_bhl = @"
+      import ""bar""
+      IntStruct a = {n: 1}
+      " + Vars("test") + @"
+      IntStruct b = {n: 10}
+
+      func int,int,int test() {
+        a.Add(1)
+        b.Add(2)
+        imported.Add(3)
+        return a.n, b.n, imported.n
+      }
+      ";
+
+      var vm = await MakeVM(new Dictionary<string, string>()
+        {
+          {"test.bhl", test_bhl},
+          {"bar.bhl", bar_bhl},
+        },
+        BindIntStructEncoded
+      );
+      vm.LoadModule("test");
+      var stack = Execute(vm, "test").Stack;
+      Assert.Equal(2, stack.Pop().num);
+      Assert.Equal(12, stack.Pop().num);
+      Assert.Equal(103, stack.Pop().num);
+      CommonChecks(vm);
+    }
+  }
+
   public class TestSetGlobalFromOutside : BHL_TestBase
   {
     [Fact]
