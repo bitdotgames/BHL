@@ -412,9 +412,6 @@ public class AST_VarRead : AST_VarAccess
 {
   public override void Accept(AST_Visitor v) => v.DoVisit(this);
 
-  //of the generic class the field is read from
-  public Dictionary<string, IType> type_args;
-
   public AST_VarRead(int line_num, Symbol symbol, ITerminalNode node = null, bool pass_as_ref = false)
     : base(line_num, symbol, node, pass_as_ref)
   {}
@@ -738,6 +735,9 @@ public class AST_JsonArr : AST_Tree
   public IType type;
   public int line_num;
 
+  //reads what knows T if there's one in the type
+  public AST_VarRead self;
+
   public AST_JsonArr(IType type, int line_num)
   {
     this.type = type;
@@ -756,6 +756,9 @@ public class AST_JsonMap : AST_Tree
 
   public IType type;
   public int line_num;
+
+  //reads what knows T if there's one in the type
+  public AST_VarRead self;
 
   public AST_JsonMap(IType type, int line_num)
   {

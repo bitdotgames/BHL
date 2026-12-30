@@ -120,15 +120,14 @@ public enum Opcodes
   SetRef                = 86,
   GetRefScalar          = 90,
 
-  SetType               = 91,
-  NewGeneric            = 92,
-  TypeofGeneric         = 93,
-  TypeCastGeneric       = 94,
-  TypeAsGeneric         = 95,
-  TypeIsGeneric         = 96,
+  NewGeneric            = 91,
+  TypeofGeneric         = 92,
+  TypeCastGeneric       = 93,
+  TypeAsGeneric         = 94,
+  TypeIsGeneric         = 95,
 
 
-  MAX                   = 97
+  MAX                   = 96
 }
 
 }

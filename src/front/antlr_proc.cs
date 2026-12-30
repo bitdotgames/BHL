@@ -1078,7 +1078,10 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
         return;
 
     if(generic_varg_ast != null)
+    {
       generic_varg_ast.type = Generics.Substitute(generic_varg_ast.type, call.type_args);
+      generic_varg_ast.self = ReadTypesKeeperFor(generic_varg_ast.line_num, generic_varg_ast.type);
+    }
 
     if(CheckTypeArgs(func_symb, cargs, call))
       for(int i = 0; i < hidden_num; ++i)
@@ -1130,6 +1133,7 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
         return false;
 
     ast.type = Generics.Substitute(param, type_args);
+    ast.self = ReadTypesKeeperFor(ctx, ast.type);
     Annotate(ctx).eval_type = ast.type;
     return true;
   }
@@ -1198,7 +1202,12 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
 
   AST_VarRead ReadTypesKeeperFor(ParserRuleContext ctx, IType type)
   {
-    return Generics.HasTypeParams(type) ? ReadTypesKeeper(ctx.Start.Line) : null;
+    return ReadTypesKeeperFor(ctx.Start.Line, type);
+  }
+
+  AST_VarRead ReadTypesKeeperFor(int line, IType type)
+  {
+    return Generics.HasTypeParams(type) ? ReadTypesKeeper(line) : null;
   }
 
   //NOTE: it's an argument of a generic function and a field of a generic class
@@ -1889,7 +1898,7 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
 
       PushJsonType(orig_type);
 
-      var ast = new AST_JsonArr(arr_type, ctx.Start.Line);
+      var ast = new AST_JsonArr(arr_type, ctx.Start.Line) { self = ReadTypesKeeperFor(ctx, arr_type) };
 
       PushAST(ast);
       var vals = ctx.jsonValue();
@@ -1925,7 +1934,7 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
         return null;
       }
 
-      var ast = new AST_JsonMap(curr_type, ctx.Start.Line);
+      var ast = new AST_JsonMap(curr_type, ctx.Start.Line) { self = ReadTypesKeeperFor(ctx, curr_type) };
 
       PushAST(ast);
       var vals = ctx.jsonValue();

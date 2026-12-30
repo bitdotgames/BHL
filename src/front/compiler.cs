@@ -868,12 +868,6 @@ public class ModuleCompiler : AST_Visitor
     );
     DeclareOpcode(
       new Definition(
-        Opcodes.SetType,
-        3 /*type idx*/, 1 /*offset from the stack top*/
-      )
-    );
-    DeclareOpcode(
-      new Definition(
         Opcodes.Inc,
         1 /*local idx*/
       )
@@ -1568,7 +1562,6 @@ public class ModuleCompiler : AST_Visitor
       else
         Emit(Opcodes.GetAttr, new int[] {ast.symb_idx}, ast.line_num);
 
-      EmitResultTypes(ci.field_symb.type.Get(), ast.type_args, ast.line_num);
     }
     else if(ci.is_ref && !ast.pass_as_ref)
       Emit(ast.symbol is ITyped rtyped && Types.IsScalar(rtyped.GetIType()) ?
@@ -1675,25 +1668,6 @@ public class ModuleCompiler : AST_Visitor
     else
       Emit(Opcodes.CallFuncPtr, new int[] {(int)ast.cargs_bits}, ast.line_num);
 
-    EmitResultTypes(((FuncSymbol)ast.symbol).GetReturnType(), ast.type_args, ast.line_num);
-  }
-
-  //NOTE: what a generic function creates as []T is []any there, only the caller knows the actual type
-  void EmitResultTypes(IType ret_type, Dictionary<string, IType> type_args, int line_num)
-  {
-    if(type_args == null)
-      return;
-
-    int num = ret_type is TupleType tuple ? tuple.Count : 1;
-    for(int i = 0; i < num; ++i)
-    {
-      var item = ret_type is TupleType items ? items[i].Get() : ret_type;
-      if(!(item is GenericArrayTypeSymbol || item is GenericMapTypeSymbol) || !Generics.HasTypeParams(item))
-        continue;
-      var actual = Generics.Erase(Generics.Substitute(item, type_args));
-      if(!actual.Equals(Generics.Erase(item)))
-        Emit(Opcodes.SetType, new int[] { AddTypeRef(actual), i }, line_num);
-    }
   }
 
   void EmitCallMethod(AST_CallMethod ast, in CallInfo ci)
@@ -1723,7 +1697,6 @@ public class ModuleCompiler : AST_Visitor
           Emit(Opcodes.CallMethodVirt, new int[] {mfunc._virtual.scope_idx, (int)ast.cargs_bits}, ast.line_num);
         else
           Emit(Opcodes.CallMethod, new int[] {ast.symb_idx, (int)ast.cargs_bits}, ast.line_num);
-        EmitResultTypes(mfunc.GetReturnType(), ast.type_args, ast.line_num);
       }
       else if(mfunc is FuncSymbolNative)
       {
@@ -2089,7 +2062,7 @@ public class ModuleCompiler : AST_Visitor
     if(arr_symb == null)
       throw new Exception("Could not find class binding: " + ast.type.GetName());
 
-    Emit(Opcodes.New, new int[] { AddTypeRef(ast.type) }, ast.line_num);
+    EmitNew(ast.type, ast.self, ast.line_num);
 
     for(int i = 0; i < ast.children.Count; ++i)
     {
@@ -2118,7 +2091,7 @@ public class ModuleCompiler : AST_Visitor
     if(map_symb == null)
       throw new Exception("Could not find class binding: " + ast.type.GetName());
 
-    Emit(Opcodes.New, new int[] { AddTypeRef(ast.type) }, ast.line_num);
+    EmitNew(ast.type, ast.self, ast.line_num);
 
     for(int i = 0; i < ast.children.Count; ++i)
     {

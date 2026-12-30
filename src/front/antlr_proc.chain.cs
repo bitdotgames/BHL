@@ -529,9 +529,6 @@ public partial class ANTLR_Processor
               }
             }
 
-            if(fld_symb != null && ast is AST_VarRead read && !pass_as_ref)
-              read.type_args = Generics.GetClassTypeArgs(_scope as IType);
-
             _curr_type = ActualType(var_symb.type.Get());
             if(_curr_type == null)
               _proc.AddError(_curr_name, "type '" + var_symb.type + "' not found");

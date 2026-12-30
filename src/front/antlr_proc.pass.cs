@@ -954,17 +954,14 @@ public partial class ANTLR_Processor
   //NOTE: goes right after the instance is created, cargs is null for 'new Foo' and '{..}'
   void AddFactories(ParserRuleContext ctx, IType type)
   {
+    var self = ReadTypesKeeperFor(ctx, type);
+    if(PeekAST() is AST_New ast_new)
+      ast_new.self = self;
+    else
+      ((AST_JsonObj)PeekAST()).self = self;
+
     if(!(type is ClassSymbolScript cs && cs.GetGenericDecl() is {} decl))
       return;
-
-    if(Generics.HasTypeParams(type))
-    {
-      var self = ReadTypesKeeper(ctx.Start.Line);
-      if(PeekAST() is AST_New ast_new)
-        ast_new.self = self;
-      else
-        ((AST_JsonObj)PeekAST()).self = self;
-    }
 
     var type_args = cs.GetTypeArgs();
     for(int i = 0; i < type_args.Count; ++i)

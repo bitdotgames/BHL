@@ -594,6 +594,76 @@ public class TestGenericClasses : BHL_TestBase
     }
     func bool is_unit<T : IUnit>(IUnit u, T like) { return u is T && ((T)u).Name() == ""o"" }
 
+    func bool arr<T>(T v) {
+      []T res = [v]
+      any a = res
+      return a is []T
+    }
+    func bool new_arr<T>(T v) {
+      any a = new []T
+      any b = new []T [v]
+      return a is []T && b is []T
+    }
+    func bool map<T>(T v) {
+      [string]T res = [[""a"", v]]
+      any a = res
+      any b = new [T]int
+      return a is [string]T && b is [T]int
+    }
+    func bool in_lambda<T>(T v) {
+      any a = func []T() { return [v] }()
+      return a is []T
+    }
+    func bool def_arg<T>(T v, []T arr = []) {
+      any a = arr
+      return a is []T
+    }
+    func bool vargs<T>(...[]T vs) {
+      any a = vs
+      return a is []T
+    }
+    func bool infer<T>([]T vs) {
+      any a = vs
+      return a is []T
+    }
+    func bool pass<T>(T v) { return vargs(v, v) && infer([v]) }
+    func T make<T : new>() { return new T }
+    func bool make_arr<T>(T v) {
+      any a = make<[]T>()
+      return a is []T
+    }
+    func []float widen<T>(T v, []float to) {
+      []T res = [v]
+      any a = res
+      if(a is []float fs) {
+        fs.Add(1)
+        return fs
+      }
+      return to
+    }
+    func wrong<T>(T v) {
+      []T res = [v]
+      []any a = res
+      a.Add(""s"")
+    }
+    class Holder<T> {
+      []T items
+      [string]T named
+      func bool Fill(T v) {
+        this.items = [v]
+        this.named = [[""a"", v]]
+        any a = this.items
+        any b = this.named
+        return a is []T && b is [string]T
+      }
+      func bool Lit(T v) {
+        Holder<T> h = {items: [v], named: []}
+        any a = h.items
+        any b = h.named
+        return a is []T && b is [string]T
+      }
+    }
+
     func string yes(bool b) { return b ? ""y"" : ""n"" }
 
     func string test() {
@@ -616,6 +686,11 @@ public class TestGenericClasses : BHL_TestBase
   [InlineData("return yes(is_a(1, 2, \"a\")) + yes(is_b(1, \"a\", 2)) + yes(is_a(1, \"a\", 2)) + yes(is_b(1, 2, \"a\")) + yes(both(1, 2, \"a\"))", "yynny")]
   [InlineData("[]int ints = [1]\n return kind(1) + kind(ints) + kind(\"a\")", "intintsother")]
   [InlineData("return yes(is_unit(orc, orc))", "y")]
+  //created arrays and maps
+  [InlineData("return yes(arr(1)) + yes(arr(orc)) + yes(new_arr(1)) + yes(new_arr(\"a\")) + yes(map(1)) + yes(map(orc))", "yyyyyy")]
+  [InlineData("return yes(in_lambda(1)) + yes(def_arg(1)) + yes(vargs(1, 2)) + yes(infer([1])) + yes(pass(1)) + yes(make_arr(1))", "yyyyyy")]
+  [InlineData("var f = widen(2.5, [])\n return (string)f.Count + (string)f[0] + (string)f[1] + (string)widen(1, []).Count", "22.510")]
+  [InlineData("var h = new Holder<int>\n var ok = h.Fill(1) && h.Lit(2)\n any a = h.items\n any b = h.named\n return yes(ok) + yes(a is []int) + yes(b is [string]int)", "yyy")]
   //in a class
   [InlineData("var b = new Box<string, int>\n return yes(b.Has(1)) + yes(b.Has(\"a\")) + yes(b.InLambda(1)) + yes(b.InLambda(\"a\")) + yes(b.Type())", "ynyny")]
   [InlineData("var b = new Box<string, int>\n return yes(b.Same(b)) + yes(b.Flipped(b)) + yes(b.Flipped(new Box<int, string>)) + (string)b.Cast(4)", "yny4")]
@@ -629,6 +704,7 @@ public class TestGenericClasses : BHL_TestBase
   [Theory]
   [InlineData("cast(unit, orc)", "can't be cast to 'Orc'")]
   [InlineData("cast(unit, 1)", "can't be cast to 'int'")]
+  [InlineData("func int() { wrong(1)\n return 1 }()", "'string' can't be stored in '[]int'")]
   [InlineData("(new Box<int, Orc>).Cast(unit)", "can't be cast to 'Orc'")]
   public void TestInvalidCast(string code, string error)
   {

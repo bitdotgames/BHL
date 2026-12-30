@@ -932,7 +932,6 @@ public partial class VM
       op_handlers[(int)Opcodes.TypeAs] = OpcodeTypeAs;
       op_handlers[(int)Opcodes.TypeIs] = OpcodeTypeIs;
       op_handlers[(int)Opcodes.Typeof] = OpcodeTypeof;
-      op_handlers[(int)Opcodes.SetType] = OpcodeSetType;
 
       //NOTE: Of these 2 only Opcode.Inc is used for incrementing a hidden
       //      variable in foreach loop. Opcode.Dec is not used anywhere.
@@ -1054,7 +1053,6 @@ public partial class VM
       op_handlers[(int)Opcodes.TypeAs] = &OpcodeTypeAs;
       op_handlers[(int)Opcodes.TypeIs] = &OpcodeTypeIs;
       op_handlers[(int)Opcodes.Typeof] = &OpcodeTypeof;
-      op_handlers[(int)Opcodes.SetType] = &OpcodeSetType;
 
       //NOTE: Of these 2 only Opcode.Inc is used for incrementing a hidden
       //      variable in foreach loop. Opcode.Dec is not used anywhere.
@@ -2826,24 +2824,6 @@ public partial class VM
 #endif
 
 #if BHL_USE_OPCODE_SWITCH
-          case Opcodes.SetType:
-#else
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        unsafe static void OpcodeSetType(VM vm, ExecState exec, ref Region region, ref Frame frame, byte* bytes)
-#endif
-        {
-          int type_idx = (int)Bytecode.Decode24(bytes, ref exec.ip);
-          int offset = Bytecode.Decode8(bytes, ref exec.ip);
-
-          ref var val = ref exec.stack.Peek(offset + 1);
-          if(val.obj != null)
-            val.type = frame.type_refs[type_idx];
-        }
-#if BHL_USE_OPCODE_SWITCH
-          break;
-#endif
-
-#if BHL_USE_OPCODE_SWITCH
           case Opcodes.DefArg:
 #else
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -3024,7 +3004,7 @@ public partial class VM
           //NOTE: what knows T is replaced with the new instance
           ref var val = ref exec.stack.Peek();
           var self = val;
-          var cls = (ClassSymbolScript)Generics.ResolveOwnType(self, frame.type_refs[type_idx]);
+          var cls = (ClassSymbol)Generics.ResolveOwnType(self, frame.type_refs[type_idx]);
           val = default;
           cls.creator(exec, ref val, cls);
           self._refc?.Release();
