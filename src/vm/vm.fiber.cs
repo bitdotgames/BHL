@@ -68,7 +68,10 @@ public partial class VM : INamedResolver
 
       fb.refs = -1;
 
-      fb.exec.ExitFrames();
+      if(fb.status == BHS.FAILURE)
+        fb.exec.Abort();
+      else
+        fb.exec.ExitFrames();
       fb.vm.fibers_pool.stack.Push(fb);
     }
 
@@ -170,6 +173,9 @@ public partial class VM : INamedResolver
         catch(Exception)
         {
         }
+        //NOTE: it can't go on, but its frames stay until it's released: a host may ask for a stack trace
+        stop_guard = true;
+        exec.status = BHS.FAILURE;
         throw new Error(trace, e);
       }
 #endif

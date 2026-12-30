@@ -28,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - A native method called on a global variable got another variable as `self` (`exec.GetSelfRef()`), so a change
   it made to a struct-like value was lost. With more than 127 symbols before the variable it didn't compile
+- Using a VM after an error of a script could crash the process: `VM.Tick` ran the failed fiber again from the
+  middle of an opcode and could release or tick the others twice, `VM.Execute` ran on what was left of the
+  failed call. A failed fiber is stopped now, its defers are run once it's released: on the next `Tick` or `Stop`
 - A change made to a struct-like value by its native method was lost if called on a static field of a script class
 
 ## [3.0.0-beta68]

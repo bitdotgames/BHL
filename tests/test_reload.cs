@@ -528,11 +528,7 @@ public class TestReload : BHL_TestBase
       "import \"lib\"\n func int test() { return c(7) }\n func int test_ptr() { func int(int) p = c\n return p(8) }");
     vm.Reload(new Module(v2.Load("main", null)));
     foreach(var func in new[] {"test", "test_ptr"})
-    {
       Assert.Contains("which module 'lib' doesn't have", Assert.Throws<VM.Error>(() => Execute(vm, func)).InnerException.Message);
-      //the failed fiber must not be ticked again
-      vm.Stop();
-    }
 
     vm.Reload(new Module(v2.Load("lib", null)));
     vm.RelinkImports("lib");

@@ -251,17 +251,27 @@ public partial class VM : INamedResolver
   static public bool Tick(List<Fiber> fibers, ref Fiber last_fiber)
   {
     int alive = 0;
-    for(int i = 0; i < fibers.Count; ++i)
+    int i = 0;
+    try
     {
-      var fiber = fibers[i];
-      last_fiber = fiber;
-      fiber.Tick();
-      if(fiber.IsStopped())
-        fiber.Release();
-      else
-        fibers[alive++] = fiber;
+      for(; i < fibers.Count; ++i)
+      {
+        var fiber = fibers[i];
+        last_fiber = fiber;
+        fiber.Tick();
+        if(fiber.IsStopped())
+          fiber.Release();
+        else
+          fibers[alive++] = fiber;
+      }
     }
-    fibers.RemoveRange(alive, fibers.Count - alive);
+    finally
+    {
+      //NOTE: only if a fiber has thrown: it's released on the next tick, the ones after it are ticked then
+      for(; i < fibers.Count; ++i)
+        fibers[alive++] = fibers[i];
+      fibers.RemoveRange(alive, fibers.Count - alive);
+    }
 
     return fibers.Count != 0;
   }

@@ -450,6 +450,7 @@ public partial class VM
       catch(Exception)
       {
       }
+      exec.Abort();
       throw new Error(trace, e);
     }
 #endif
@@ -676,6 +677,29 @@ public partial class VM
 #if BHL_PROFILER
       prof_seen = 0;
 #endif
+    }
+
+    //NOTE: after an exception, for the state to be fit for another execution. Defers are run as on a stop,
+    //      one which throws as well is dropped: the original error is what matters
+    internal void Abort()
+    {
+      try
+      {
+        ExitFrames();
+      }
+      catch(Exception)
+      {
+        coroutine = null;
+        for(int i = 0; i < regions.Length; ++i)
+        {
+          if(regions[i].defers != null)
+            regions[i].defers.count = 0;
+        }
+        while(frames_count > 0)
+          frames[--frames_count].ReleaseLocals();
+        regions_count = 0;
+      }
+      stack.ClearAndRelease();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
