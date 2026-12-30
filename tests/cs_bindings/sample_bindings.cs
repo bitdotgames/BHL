@@ -228,6 +228,22 @@ static public partial class SampleCsBindings
       types.ns.Define(fn);
     }
 
+    {
+      var T = new TypeParamType("T", 0);
+      var K = new TypeParamType("K", 1, TypeParamType.COMPARABLE);
+      var fn = new FuncSymbolNative(new Origin(), "SampleTop",
+        new[] { T, K },
+        FuncAttrib.None,
+        types.TArr(types.T(T)),
+        1,
+        null,
+        new FuncArgSymbol("arr", types.TArr(types.T(T)), false),
+        new FuncArgSymbol("key", types.TFunc(false, types.T(K), types.T(T)), false),
+        new FuncArgSymbol("num", types.T("int"), false)
+      );
+      types.ns.Define(fn);
+    }
+
     var ui = types.ns.Nest("SampleUI");
     {
       var fn = new FuncSymbolNative(new Origin(), "Open",

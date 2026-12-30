@@ -757,7 +757,7 @@ public partial class ANTLR_Processor : bhlParserBaseVisitor<object>
 
     if(cargs?.typeArgs() != null)
     {
-      if(call.type_args == null || func_symb.scope is ClassSymbol)
+      if(!Generics.IsGeneric(func_symb))
       {
         AddError(cargs.typeArgs(), $"'{func_symb.name}' is not a generic function");
         return;

@@ -1190,7 +1190,8 @@ class CsParser
 
   CsExpr ParseNew(CsToken t)
   {
-    string type = ParseQualifiedName();
+    //NOTE: new[] {..}, the type is the one of the items
+    string type = Is("[") ? null : ParseQualifiedName();
     var gargs = new List<string>();
     if(Accept("<"))
     {
@@ -1540,13 +1541,14 @@ class CsInterpreter
 
       case CsNewArray na:
       {
-        var elem = ResolveType(na.elem_type);
+        var items = na.items.Select(i => Eval(i, scope)).ToList();
+        var elem = na.elem_type != null ? ResolveType(na.elem_type) : items.FirstOrDefault()?.GetType();
         if(elem == null)
-          throw Error(na.line, $"unknown type '{na.elem_type}'");
-        var arr = Array.CreateInstance(elem, na.items.Count);
-        for(int i = 0; i < na.items.Count; ++i)
+          throw Error(na.line, na.elem_type != null ? $"unknown type '{na.elem_type}'" : "can't determine type of 'new[]'");
+        var arr = Array.CreateInstance(elem, items.Count);
+        for(int i = 0; i < items.Count; ++i)
         {
-          if(!TryConvert(Eval(na.items[i], scope), elem, out var item, out _))
+          if(!TryConvert(items[i], elem, out var item, out _))
             throw Error(na.line, $"array item {i} is not a {elem.Name}");
           arr.SetValue(item, i);
         }

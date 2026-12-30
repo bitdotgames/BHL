@@ -108,7 +108,7 @@ public static class Generics
 
   //NOTE: 'ctx' is what knows the type arguments of the code being executed: 'this' of a generic class
   //      or the hidden argument of a generic function
-  internal static IType ResolveOwnType(in Val ctx, IType type)
+  public static IType ResolveOwnType(in Val ctx, IType type)
   {
     if(ctx.obj is TupleType types)
       return ResolveOwnType(type, types.items, ref types.own_types);

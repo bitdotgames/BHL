@@ -48,6 +48,66 @@ types.ns.Define(fn);
 float result = min(10, 5) // returns 5
 ```
 
+## Generic functions
+
+A function gets type parameters as `TypeParamType[]` after its name. Each one has a name, its position and
+optionally a constraint: `TypeParamType.COMPARABLE` or an interface, `types.T("IFoo")` (`T : new` is not
+supported). Its types are made of them with the same helpers:
+
+```csharp
+var T = new TypeParamType("T", 0);
+var arr_type = types.TArr(types.T(T));
+var fn = new FuncSymbolNative(new Origin(), "Where", new[] { T }, arr_type,
+    delegate(VM.ExecState exec, FuncArgsInfo args_info)
+    {
+        // Peek: what a function called needs stays on the stack until it's done
+        var pred     = (VM.FuncPtr)exec.stack.Peek().obj;
+        var arr      = exec.stack.Peek(2);
+        var type     = (ArrayTypeSymbol)arr.type;
+        // []T with the actual T, e.g. []int; the types are the first argument
+        var res_type = (ArrayTypeSymbol)Generics.ResolveOwnType(exec.stack.Peek(3), arr_type.Get());
+
+        Val res = default;
+        res_type.ArrCreate(exec.vm, ref res);
+        exec.stack.Push(res);
+
+        for(int i = 0; i < type.ArrCount(arr); ++i)
+        {
+            var item = type.ArrGetAt(arr, i);
+            exec.stack.Push(item);
+            exec.stack.Push(item.Clone());
+            exec.Call(pred, 1); // takes 1 argument, leaves the result
+            if(exec.stack.Pop().bval)
+                res_type.ArrAdd(res, item);
+            exec.stack.Pop()._refc?.Release(); // item
+        }
+
+        exec.stack.Pop(); // res
+        exec.stack.Pop()._refc?.Release(); // pred
+        exec.stack.Pop()._refc?.Release(); // arr
+        exec.stack.Pop(); // the types
+        exec.stack.Push(res);
+        return null;
+    },
+    new FuncArgSymbol("arr", arr_type),
+    new FuncArgSymbol("pred", types.TFunc(Types.Bool, types.T(T)))
+);
+types.ns.Define(fn);
+```
+
+```bhl
+[]int big = Where([1, 5, 9], func bool(int n) { return n > 3 }) // [5, 9]
+```
+
+- The callback gets one more argument, the first one: a `TupleType` with the actual types, `types[0].Get()`
+  is the one of `T`. It must be popped as well.
+- One callback serves all types, values are the usual `Val`.
+- `exec.Call` calls a script function right away. It can't be a coroutine.
+- `FuncAttrib` and the number of default arguments go between the type parameters and the callback, as for any
+  other function: `new[] { T }, FuncAttrib.Coro, Types.Void, 0, callback, …`.
+
+See [Generics](generics.md) for how scripts call them.
+
 ## Binding classes
 
 ```csharp
@@ -387,7 +447,7 @@ error naming the file and line:
   and the one conditional `if(<scope>.Resolve(<name>) == null) <statement>` (defines a symbol
   shared by several modules once). No other control flow, no assignments, no lambdas.
 - **Expressions:** literals, casts, `new` of bhl types (`FuncSymbolNative`, `ClassSymbolNative`,
-  `FieldSymbol`, `EnumSymbolNative`…), arrays `new T[] { … }`, `new List<T>() { … }`, the
+  `FieldSymbol`, `EnumSymbolNative`…), arrays `new T[] { … }` and `new[] { … }`, `new List<T>() { … }`, the
   `types.T/TArr/TMap/TTuple/TFunc` helpers, members and methods of bhl objects, enum values
   and `|` of enum flags or integers.
 - **Native lists:** `NativeListTypeSymbol.DefineOnce(types.ns, "List_X", types.T("X"))` defines

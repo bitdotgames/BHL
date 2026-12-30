@@ -221,6 +221,132 @@ public class TestNativeGenerics : BHL_TestBase
     CommonChecks(vm);
   }
 
+  //the example of docs/csharp-bindings.md
+  [Theory]
+  [InlineData("return show(Where([1, 5, 9], func bool(int n) { return n > 3 }))", "5 9 ")]
+  [InlineData("return names(Where(units(), func bool(Unit u) { return u.hp > 1 }))", "ace")]
+  public void TestDocsExample(string code, string result)
+  {
+    var ts_fn = new Action<Types>(types =>
+    {
+      var T = new TypeParamType("T", 0);
+      var arr_type = types.TArr(types.T(T));
+      var fn = new FuncSymbolNative(new Origin(), "Where", new[] { T }, arr_type,
+          delegate(VM.ExecState exec, FuncArgsInfo args_info)
+          {
+              // Peek: what a function called needs stays on the stack until it's done
+              var pred     = (VM.FuncPtr)exec.stack.Peek().obj;
+              var arr      = exec.stack.Peek(2);
+              var type     = (ArrayTypeSymbol)arr.type;
+              // []T with the actual T, e.g. []int; the types are the first argument
+              var res_type = (ArrayTypeSymbol)Generics.ResolveOwnType(exec.stack.Peek(3), arr_type.Get());
+
+              Val res = default;
+              res_type.ArrCreate(exec.vm, ref res);
+              exec.stack.Push(res);
+
+              for(int i = 0; i < type.ArrCount(arr); ++i)
+              {
+                  var item = type.ArrGetAt(arr, i);
+                  exec.stack.Push(item);
+                  exec.stack.Push(item.Clone());
+                  exec.Call(pred, 1); // takes 1 argument, leaves the result
+                  if(exec.stack.Pop().bval)
+                      res_type.ArrAdd(res, item);
+                  exec.stack.Pop()._refc?.Release(); // item
+              }
+
+              exec.stack.Pop(); // res
+              exec.stack.Pop()._refc?.Release(); // pred
+              exec.stack.Pop()._refc?.Release(); // arr
+              exec.stack.Pop(); // the types
+              exec.stack.Push(res);
+              return null;
+          },
+          new FuncArgSymbol("arr", arr_type),
+          new FuncArgSymbol("pred", types.TFunc(Types.Bool, types.T(T)))
+      );
+      types.ns.Define(fn);
+    });
+    var vm = MakeVM(Script + Units + "func string test() {\n" + code + "\n}", ts_fn);
+    Assert.Equal(result, Execute(vm, "test").Stack.Pop().str);
+    CommonChecks(vm);
+  }
+
+  [Theory]
+  [InlineData("f(1.5)", "float7")]
+  [InlineData("f(\"s\", 3)", "string3")]
+  [InlineData("f<any>(1)", "any7")]
+  [InlineData("C.f(true, 3)", "bool3")]
+  [InlineData("C.f<any>(true)", "any7")]
+  public void TestDefaultArgsAndStaticMethod(string call, string result)
+  {
+    var ts_fn = new Action<Types>(ts =>
+    {
+      FuncSymbolNative Make(FuncAttrib attribs)
+      {
+        var T = new TypeParamType("T", 0);
+        return new FuncSymbolNative(new Origin(), "f", new[] { T }, attribs, Types.String, 1, (exec, info) =>
+        {
+          int n = info.IsDefaultArgUsed(0) ? 7 : (int)exec.stack.Pop().num;
+          exec.stack.Pop()._refc?.Release();
+          var types = (TupleType)exec.stack.Pop().obj;
+          exec.stack.Push(types[0].Get().GetName() + n);
+          return null;
+        }, new FuncArgSymbol("v", ts.T(T)), new FuncArgSymbol("n", Types.Int));
+      }
+
+      ts.ns.Define(Make(FuncAttrib.None));
+      var cl = new ClassSymbolNative(new Origin(), "C", (VM.ExecState _, ref Val v, IType type) => v.SetObj(new object(), type));
+      ts.ns.Define(cl);
+      cl.Define(Make(FuncAttrib.Static));
+      cl.Setup();
+    });
+    var vm = MakeVM("func string test() { return " + call + " }", ts_fn);
+    Assert.Equal(result, Execute(vm, "test").Stack.Pop().str);
+    CommonChecks(vm);
+  }
+
+  [Fact]
+  public void TestCoro()
+  {
+    var ts_fn = new Action<Types>(ts =>
+    {
+      var T = new TypeParamType("T", 0);
+      ts.ns.Define(new FuncSymbolNative(new Origin(), "later", new[] { T }, FuncAttrib.Coro, ts.T(T), 0,
+        (exec, _) => CoroutinePool.New<Later>(exec.vm), new FuncArgSymbol("v", ts.T(T))));
+    });
+    var vm = MakeVM("coro func int test() { return yield later(5) }", ts_fn);
+    var fb = vm.Start("test");
+    Assert.True(vm.Tick());
+    Assert.False(vm.Tick());
+    Assert.Equal(5, fb.Stack.Pop().num);
+    CommonChecks(vm);
+  }
+
+  class Later : Coroutine
+  {
+    bool waited;
+
+    public override void Tick(VM.ExecState exec)
+    {
+      if(!waited)
+      {
+        waited = true;
+        exec.status = BHS.RUNNING;
+        return;
+      }
+      var v = exec.stack.Pop();
+      exec.stack.Pop();
+      exec.stack.Push(v);
+    }
+
+    public override void Destruct(VM.ExecState exec)
+    {
+      waited = false;
+    }
+  }
+
   //the types a native function gets
   [Fact]
   public void TestTypeArguments()

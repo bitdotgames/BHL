@@ -700,7 +700,21 @@ public class FuncSymbolNative : FuncSymbol
     Cb cb,
     params FuncArgSymbol[] args
   )
-    : this(origin, name, ret_type, cb, AddTypesArg(type_params, args))
+    : this(origin, name, type_params, FuncAttrib.None, ret_type, 0, cb, args)
+  {
+  }
+
+  public FuncSymbolNative(
+    Origin origin,
+    string name,
+    TypeParamType[] type_params,
+    FuncAttrib attribs,
+    ProxyType ret_type,
+    int default_args_num,
+    Cb cb,
+    params FuncArgSymbol[] args
+  )
+    : this(origin, name, attribs, ret_type, default_args_num, cb, AddTypesArg(type_params, args))
   {
   }
 

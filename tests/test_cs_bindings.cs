@@ -157,6 +157,28 @@ static class Bindings
     Compile(bhl, ts => new CsSourceBindings(new List<string>() { SamplePath() }).Register(ts));
   }
 
+  [Theory]
+  [InlineData("[]string r = SampleTop([\"a\"], func int(string s) { return s.Count })", null)]
+  [InlineData("[]int r = SampleTop<int, float>([1], func float(int n) { return n }, 2)", null)]
+  [InlineData("[]string r = SampleTop([1], func int(int n) { return n })", "incompatible types")]
+  [InlineData("[]int r = SampleTop([1], func string(int n) { return \"\" })", "type 'string' doesn't satisfy 'K : comparable' of 'SampleTop'")]
+  public void GenericFunction(string code, string error)
+  {
+    void Do() => Compile("func test() {\n" + code + "\n}", ts => new CsSourceBindings(new List<string>() { SamplePath() }).Register(ts));
+
+    if(error == null)
+      Do();
+    else
+      AssertError<Exception>(Do, error);
+  }
+
+  [Fact]
+  public void ArrayWithoutATypeNeedsItems()
+  {
+    var e = ReadSourceError(Wrap("var a = new[] { };"));
+    Assert.Contains("can't determine type of 'new[]'", e.Message);
+  }
+
   [Fact]
   public void ReadOnlyFieldIsNotWritableFromScripts()
   {
